@@ -543,7 +543,9 @@ refresh = function(state: State, cx: BlockCx, preferredZoomId: string?)
 	)
 end
 
-local function launchSession(state: State, node: OutcomeNode, mode: "open" | "new" | "auto", cx: BlockCx)
+-- `windowKey` is the Tern window the request came from (`ev.window`; "" is the
+-- first window). Without it tern acts on the first window, not the one you are in.
+local function launchSession(state: State, node: OutcomeNode, mode: "open" | "new" | "auto", cx: BlockCx, windowKey: string?)
 	if state.busyId == node.id then
 		return
 	end
@@ -564,6 +566,10 @@ local function launchSession(state: State, node: OutcomeNode, mode: "open" | "ne
 	elseif mode == "new" then
 		table.insert(argv, "--new")
 	end
+	if windowKey then
+		table.insert(argv, "--window")
+		table.insert(argv, windowKey)
+	end
 	tern.process.run(argv, nil, function(res)
 		state.busyId = nil
 		if res.status ~= 0 then
@@ -575,7 +581,7 @@ local function launchSession(state: State, node: OutcomeNode, mode: "open" | "ne
 		local verb = "Opened agent"
 		if ok and type(decoded) == "table" then
 			if decoded.sessionMode == "focus_pane" then
-				verb = "Focused agent"
+				verb = if type(decoded.movedFromWindow) == "string" then "Brought agent to this window" else "Focused agent"
 			elseif decoded.sessionMode == "resume_session" then
 				verb = "Resumed agent"
 			elseif decoded.sessionMode == "new_session" then
@@ -587,7 +593,13 @@ local function launchSession(state: State, node: OutcomeNode, mode: "open" | "ne
 	end)
 end
 
-local function runWorkflowCheck(state: State, node: OutcomeNode, kind: "dissent" | "review" | "salvage", cx: BlockCx)
+local function runWorkflowCheck(
+	state: State,
+	node: OutcomeNode,
+	kind: "dissent" | "review" | "salvage",
+	cx: BlockCx,
+	windowKey: string?
+)
 	if state.busyId == node.id then
 		return
 	end
@@ -598,18 +610,23 @@ local function runWorkflowCheck(state: State, node: OutcomeNode, kind: "dissent"
 		review = "Align (/review)",
 		salvage = "Salvage (/salvage)",
 	}
+	local argv = {
+		"python3",
+		state.cliPath,
+		"--store",
+		state.storePath,
+		"--json",
+		"adversarial",
+		node.id,
+		kind,
+		"--tern",
+	}
+	if windowKey then
+		table.insert(argv, "--window")
+		table.insert(argv, windowKey)
+	end
 	tern.process.run(
-		{
-			"python3",
-			state.cliPath,
-			"--store",
-			state.storePath,
-			"--json",
-			"adversarial",
-			node.id,
-			kind,
-			"--tern",
-		},
+		argv,
 		nil,
 		function(res)
 			state.busyId = nil
@@ -915,6 +932,7 @@ tern.block.define("tree", {
 	event = function(state: State, ev: any, cx: BlockCx)
 		local action = ev.ev or ev.act or ""
 		local val = type(ev.value) == "string" and ev.value or ""
+		local windowKey: string? = if type(ev.window) == "string" then ev.window else nil
 
 		if action == "zoom" then
 			if val == "" then
@@ -948,18 +966,18 @@ tern.block.define("tree", {
 		elseif action == "launch" then
 			local n = state.byId[val]
 			if n then
-				launchSession(state, n, "auto", cx)
+				launchSession(state, n, "auto", cx, windowKey)
 			end
 		elseif action == "launch_new" then
 			local n = state.byId[val]
 			if n then
-				launchSession(state, n, "new", cx)
+				launchSession(state, n, "new", cx, windowKey)
 			end
 		elseif action == "advisory" then
 			local kind, id = string.match(val, "^([^:]+):(.+)$")
 			local n = id and state.byId[id] or nil
 			if n and (kind == "dissent" or kind == "review" or kind == "salvage") then
-				runWorkflowCheck(state, n, kind :: "dissent" | "review" | "salvage", cx)
+				runWorkflowCheck(state, n, kind :: "dissent" | "review" | "salvage", cx, windowKey)
 			end
 		elseif action == "set_stage" then
 			local id, st = string.match(val, "^([^:]+):(.+)$")

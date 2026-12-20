@@ -264,10 +264,12 @@ def _prepare_launch(
             launch_cwd = str(session_state["savedCwd"])
 
     if effective_mode == "focus_pane":
-        cmd = [tern_bin or "tern", "focus"]
-        if session_state.get("liveWindowKey"):
-            cmd.extend(["--window", str(session_state["liveWindowKey"])])
-        cmd.append(str(session_state["livePaneId"]))
+        cmd = [
+            tern_bin or "tern",
+            "focus",
+            *_tern_window_args(session_state.get("liveWindowKey")),
+            str(session_state["livePaneId"]),
+        ]
     else:
         cmd = _build_omp_cmd(omp_bin, launch_cwd, resume_session_id=resume_target)
 
@@ -297,6 +299,11 @@ def _prepare_launch(
     }
 
 
+def _tern_window_args(window_key: Optional[str]) -> List[str]:
+    """`--window KEY` for a tern command. "" is a real key: Tern's first window."""
+    return [] if window_key is None else ["--window", str(window_key)]
+
+
 def _launch_omp(
     store: OutcomeStore,
     outcome_id: str,
@@ -305,6 +312,7 @@ def _launch_omp(
     dry_run: bool = False,
     in_tern: bool = False,
     emit_json: bool = False,
+    window_key: Optional[str] = None,
 ) -> int:
     info = _prepare_launch(store, outcome_id, mode=mode)
     for w in info["warnings"]:
@@ -320,26 +328,35 @@ def _launch_omp(
         tern_bin = info["ternBin"]
         if not tern_bin:
             raise OutcomeError("Cannot focus Tern pane because `tern` binary was not found on PATH or ~/.local/bin.")
-        focus_cmd = [tern_bin, "focus"]
-        win_key = (info.get("existingSession") or {}).get("liveWindowKey")
-        if win_key:
-            focus_cmd.extend(["--window", str(win_key)])
-        focus_cmd.append(str(info["paneId"]))
-        res = subprocess.run(
-            focus_cmd,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        pane_id = str(info["paneId"])
+        live_win = (info.get("existingSession") or {}).get("liveWindowKey")
+        live_win = None if live_win is None else str(live_win)
+        # Focus happens in the window that asked. An agent living in another Tern
+        # window is brought over first: its block moves into a new tab there and
+        # keeps its id, so the same pane is then focused.
+        moved_from = None
+        if window_key is not None and live_win is not None and live_win != window_key:
+            move_cmd = [tern_bin, "move", "--window", live_win, pane_id, "window", window_key]
+            mv = subprocess.run(move_cmd, capture_output=True, text=True, check=False)
+            if mv.returncode != 0:
+                raise OutcomeError(
+                    f"Could not bring the agent over from Tern window {live_win!r}: "
+                    f"{mv.stderr.strip() or mv.stdout.strip()}"
+                )
+            moved_from = live_win
+        target_win = live_win if window_key is None else window_key
+        focus_cmd = [tern_bin, "focus", *_tern_window_args(target_win), pane_id]
+        res = subprocess.run(focus_cmd, capture_output=True, text=True, check=False)
         if res.returncode != 0:
             raise OutcomeError(
-                f"Could not focus Tern pane {info['paneId']}: {res.stderr.strip() or res.stdout.strip()}"
+                f"Could not focus Tern pane {pane_id}: {res.stderr.strip() or res.stdout.strip()}"
             )
         payload = {
             "outcomeId": outcome_id,
             "title": info["title"],
             "sessionMode": "focus_pane",
             "paneId": info["paneId"],
+            "movedFromWindow": moved_from,
             "cwd": info["cwd"],
             "warnings": info["warnings"],
         }
@@ -363,6 +380,7 @@ def _launch_omp(
             tern_bin,
             "new",
             "tab",
+            *_tern_window_args(window_key),
             "--json",
             "--cwd",
             info["cwd"],
@@ -550,6 +568,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_launch.add_argument("--new", dest="force_new", action="store_true", help="Always start a fresh omp session")
     p_launch.add_argument("--dry-run", action="store_true")
     p_launch.add_argument("--tern", action="store_true", help="Open or focus the session inside Tern")
+    p_launch.add_argument(
+        "--window",
+        dest="window_key",
+        default=None,
+        help='Tern window key to open or focus in (the window that asked; "" is the first window)',
+    )
 
     p_stage = sub.add_parser("stage", help="Set or advance a step's Open Horizons workflow stage (aim -> ... -> ship)")
     p_stage.add_argument("id")
@@ -560,6 +584,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_adv.add_argument("id")
     p_adv.add_argument("kind", choices=list(OH_ADVERSARIAL_KINDS))
     p_adv.add_argument("--tern", action="store_true", help="Open an omp session in Tern seeded with the adversarial skill")
+    p_adv.add_argument("--window", dest="window_key", default=None, help="Tern window key to open the tab in")
     p_adv.add_argument("--dry-run", action="store_true")
     p_adv.add_argument("--verdict", default="launched")
     p_adv.add_argument("--summary", default="")
@@ -779,6 +804,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 dry_run=args.dry_run,
                 in_tern=args.tern,
                 emit_json=args.json,
+                window_key=args.window_key,
             )
 
         if args.cmd == "stage":
@@ -825,7 +851,19 @@ def main(argv: Optional[List[str]] = None) -> int:
                     raise OutcomeError("Cannot open Tern tab because `tern` binary was not found.")
                 cmd = _build_omp_cmd(omp_bin, prep["cwd"], initial_prompt=prompt)
                 env_args = [f"{k}={v}" for k, v in prep["env"].items()]
-                tern_cmd = [tern_bin, "new", "tab", "--json", "--cwd", prep["cwd"], "--", "env", *env_args, *cmd]
+                tern_cmd = [
+                    tern_bin,
+                    "new",
+                    "tab",
+                    *_tern_window_args(args.window_key),
+                    "--json",
+                    "--cwd",
+                    prep["cwd"],
+                    "--",
+                    "env",
+                    *env_args,
+                    *cmd,
+                ]
                 res = subprocess.run(tern_cmd, capture_output=True, text=True, check=False)
                 if res.returncode != 0:
                     detail = res.stderr.strip() or res.stdout.strip() or f"exit {res.returncode}"

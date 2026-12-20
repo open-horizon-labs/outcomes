@@ -299,18 +299,21 @@ def inspect_tern_panes(tern_bin: Optional[str] = None, timeout: float = 1.5) -> 
         return {}
 
     panes: Dict[str, Dict[str, Any]] = {}
-    default_win = os.environ.get("TERN_WINDOW_KEY")
+    # Without TERN_WINDOW_KEY (run by the Tern daemon) `tern inspect` reads the
+    # first window, whose key is "".
+    default_win = os.environ.get("TERN_WINDOW_KEY", "")
     _parse_tern_inspect_payload(first, panes, default_win)
 
     # When invoked from tern-daemon (TERN_WINDOW_KEY unset), `tern inspect` inspects window ""
     # which may be empty while real panes live in numbered windows listed under `clients[].window`.
     extra_windows: List[str] = []
-    seen = {"", default_win or ""}
-    for client in first.get("clients") or []:
-        if not isinstance(client, dict):
-            continue
-        w = str(client.get("window") or "")
-        if w and w not in seen:
+    seen = {default_win}
+    client_windows = [
+        str(client.get("window") or "") for client in first.get("clients") or [] if isinstance(client, dict)
+    ]
+    # The first window ("") keeps its sessions even with no client attached.
+    for w in ["", *client_windows]:
+        if w not in seen:
             seen.add(w)
             extra_windows.append(w)
 
