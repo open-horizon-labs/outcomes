@@ -210,6 +210,18 @@ class SshLogin:
                 self._proc.kill()
 
 
+def open_in_browser(url: str) -> bool:
+    """Open `url` in the user's browser, keeping the browser's own chatter out of the step's lines."""
+    for argv in (["xdg-open", url], ["open", url]):
+        try:
+            subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+            return True
+        except OSError:
+            continue
+    return bool(webbrowser.open(url))
+
+
 def notify(title: str, body: str) -> None:
     """A desktop notification, where there is a way to show one: the step's line is
     not on screen when an agent or the Outcomes pane runs this."""
@@ -232,7 +244,7 @@ def sign_in_provider(
     provider: str,
     *,
     start: Callable[[Transport, str], SshLogin] = SshLogin,
-    open_url: Callable[[str], object] = webbrowser.open,
+    open_url: Callable[[str], object] = open_in_browser,
     tell: Callable[[str, str], None] = notify,
     emit: Callable[[str], None] = print,
     wait: float = 120.0,
@@ -288,7 +300,7 @@ def sign_in_host(
     providers: Sequence[str] = (),
     local_db: Optional[Path] = None,
     start: Callable[[Transport, str], SshLogin] = SshLogin,
-    open_url: Callable[[str], object] = webbrowser.open,
+    open_url: Callable[[str], object] = open_in_browser,
     by_hand: Optional[Callable[[str], bool]] = None,
     tell: Callable[[str, str], None] = notify,
     emit: Callable[[str], None] = print,
@@ -440,7 +452,7 @@ def github_sign_in(
     *,
     runner: Runner = run_local,
     start: Callable[[Transport], SshLogin] = gh_login,
-    open_url: Callable[[str], object] = webbrowser.open,
+    open_url: Callable[[str], object] = open_in_browser,
     copy: Callable[[str], bool] = copy_to_clipboard,
     tell: Callable[[str, str], None] = notify,
     emit: Callable[[str], None] = print,
@@ -479,7 +491,8 @@ def github_sign_in(
             if code is None:
                 time.sleep(0.2)
         if code is None:
-            return "skipped", f"warning: gh on {host} did not offer a sign-in code"
+            said = _ANSI.sub("", login.output()).strip().splitlines()
+            return "skipped", f"warning: gh on {host} did not offer a sign-in code ({said[-1] if said else 'it said nothing'})"
         on_clipboard = copy(code.group(1))
         copied = " (it is on your clipboard)" if on_clipboard else ""
         emit(f"github: setting up {host}: enter the code {code.group(1)}{copied} on GitHub, from the browser tab that "
