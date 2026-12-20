@@ -978,11 +978,15 @@ def snapshot_worktree(repo: Path, fallback_branch: str) -> WorkSnapshot:
     return WorkSnapshot(head=head, branch=branch, wip=wip, tree=tree)
 
 
+class HostHasOwnWork(StepFailed):
+    """The folder on the other machine holds work that did not come from here."""
+
+
 def _carry_repo(transport: Transport, ctx: HostContext, local: Path, rel: str, snap: WorkSnapshot, origin: str) -> str:
     prep = transport.run(_vars(REL=rel, WANT_HEAD=snap.head, WANT_TREE=snap.tree) + _WORK_PREP_SCRIPT, timeout=300)
     info = _fields(prep.stdout)
     if prep.status == 3:
-        raise StepFailed(
+        raise HostHasOwnWork(
             f"On {ctx.host}, {info.get('conflict', 'the copy there has its own changes')}. Nothing was changed there: "
             f"bring that work back here or discard it on {ctx.host}, then run this again."
         )
@@ -999,13 +1003,136 @@ def _carry_repo(transport: Transport, ctx: HostContext, local: Path, rel: str, s
     return "updated"
 
 
+def _saved_session(store: OutcomeStore, step_id: str, sessions: SessionRegistry, worktrees: WorktreeRegistry,
+                   local_host_id: str) -> Dict[str, Any]:
+    """The step's saved conversation on this machine (`savedSessionFile`, `savedSessionId`)."""
+    return resolve_session_state(
+        step_id,
+        session_entries=sessions.for_outcome(step_id),
+        checkpoints=store.list_checkpoints(step_id, limit=8),
+        live_panes={},
+        worktree_paths=worktrees.outcome_paths(step_id, host_id=local_host_id),
+        pane_owners=sessions.pane_owners(),
+    )
+
+
+# A checkout beside the conversation's folder comes along when the agent's own tool
+# calls name it at least this often: enough to be work, not a passing mention.
+_WORKED_IN = 5
+_SESSION_HEADER_LINES = 8
+
+
+def _session_cwd(session_file: Path) -> Optional[Path]:
+    """The folder a saved conversation runs in, from its journal's header."""
+    with session_file.open("rb") as fh:
+        for _ in range(_SESSION_HEADER_LINES):
+            line = fh.readline()
+            if not line:
+                break
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(rec, dict) and rec.get("type") == "session" and rec.get("cwd"):
+                return Path(str(rec["cwd"]))
+    return None
+
+
+def _checkouts_worked_in(session_file: Path, folder: Path) -> List[Path]:
+    """Git checkouts directly inside `folder` that the conversation's agent worked in."""
+    names = {d.name for d in folder.iterdir() if (d / ".git").exists()}
+    if not names:
+        return []
+    prefix = str(folder) + "/"
+    named = re.compile(re.escape(prefix) + r"([A-Za-z0-9._-]+)")
+    needle = prefix.encode("utf-8")
+    counts: Dict[str, int] = {}
+    with session_file.open("rb") as fh:
+        for line in fh:
+            if needle not in line:
+                continue
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            message = rec.get("message") if isinstance(rec, dict) else None
+            content = message.get("content") if isinstance(message, dict) else None
+            if not isinstance(content, list) or message.get("role") != "assistant":
+                continue
+            for part in content:
+                if isinstance(part, dict) and part.get("type") == "toolCall":
+                    for name in set(named.findall(json.dumps(part.get("arguments") or {}))):
+                        counts[name] = counts.get(name, 0) + 1
+    return sorted(folder / name for name in names if counts.get(name, 0) >= _WORKED_IN)
+
+
+def conversation_workspace(session_file: Path, home: Path) -> Optional[Tuple[str, List[Tuple[Path, str]]]]:
+    """Where a conversation works, for a step that names no repositories: its folder
+    relative to the home directory, and the git checkouts to bring with it as (path
+    here, path relative to home). That is the checkout the folder is in, or, for a
+    folder that holds several checkouts, the ones the conversation worked in. None
+    when the conversation runs outside the home directory or in the home directory itself."""
+    cwd = _session_cwd(session_file)
+    if cwd is None or not cwd.is_dir():
+        return None
+    home = home.resolve()
+
+    def under_home(path: Path) -> Optional[str]:
+        try:
+            return path.resolve().relative_to(home).as_posix()
+        except ValueError:
+            return None
+
+    cwd_rel = under_home(cwd)
+    if cwd_rel in (None, "."):
+        return None
+    top = _git(cwd, "rev-parse", "--show-toplevel", check=False)
+    checkouts = [Path(top)] if top else _checkouts_worked_in(session_file, cwd)
+    return cwd_rel, [(c, rel) for c in checkouts for rel in [under_home(c)] if rel]
+
+
+def _carry_workspace(transport: Transport, ctx: HostContext, session_file: Path, home: Path) -> Optional[Tuple[str, str]]:
+    """Bring the folder a conversation works in: the same place under the home
+    directory on the host, with its checkouts as they are here. A checkout that has
+    work of its own on the host is left as it is and said so."""
+    found = conversation_workspace(session_file, home)
+    if found is None:
+        return None
+    cwd_rel, checkouts = found
+    made = transport.run(_vars(REL=cwd_rel) + 'mkdir -p "$HOME/$REL"\n', timeout=60)
+    if not made.ok:
+        raise StepFailed(f"Could not make ~/{cwd_rel} on {ctx.host}: {made.error}")
+    ctx.cwd_rel = cwd_rel
+    did: List[str] = []
+    kept: List[str] = []
+    changed = False
+    for local, rel in checkouts:
+        if not _git_ok(local, "rev-parse", "--verify", "-q", "HEAD"):
+            continue
+        snap = snapshot_worktree(local, "main")
+        try:
+            state = _carry_repo(transport, ctx, local, rel, snap, _git(local, "remote", "get-url", "origin", check=False))
+        except HostHasOwnWork:
+            kept.append(local.name)
+            continue
+        changed = changed or state != "same"
+        dirty = " with uncommitted changes" if snap.tree != _git(local, "rev-parse", f"{snap.head}^{{tree}}") else ""
+        did.append(f"{local.name} on {snap.branch} at {snap.head[:12]}{dirty}" + (" (already there)" if state == "same" else ""))
+    where = f"~/{cwd_rel} on {ctx.host}, the folder this conversation works in"
+    if not did and not kept:
+        return "skipped", f"nothing to bring; the agent starts in {where}"
+    detail = f"{'; '.join(did)} in {where}" if did else f"the agent starts in {where}"
+    if kept:
+        detail = f"warning: left {', '.join(kept)} on {ctx.host} as it is, it has work of its own there; {detail}"
+    return ("done" if changed else "skipped"), detail
+
+
 def carry_work(store: OutcomeStore, step_id: str, transport: Transport, ctx: HostContext, *,
-               worktrees: WorktreeRegistry, local_host_id: str) -> Tuple[str, str]:
+               worktrees: WorktreeRegistry, local_host_id: str, sessions: Optional[SessionRegistry] = None,
+               local_home: Optional[Path] = None) -> Tuple[str, str]:
+    """The step's worktrees; for a step with none here, the folder its conversation works in."""
     node = store.get_node(step_id)
     repos = node.get("repos") or []
-    if not repos:
-        ctx.cwd_rel = ""
-        return "skipped", f"the step has no repositories; its agent starts in the home directory on {ctx.host}"
     plans = []
     for repo in repos:
         local = worktrees.resolve(step_id, local_host_id, repo["name"])
@@ -1013,6 +1140,12 @@ def carry_work(store: OutcomeStore, step_id: str, transport: Transport, ctx: Hos
             plans.append((repo, local))
     if not plans:
         ctx.cwd_rel = ""
+        saved = _saved_session(store, step_id, sessions, worktrees, local_host_id).get("savedSessionFile") if sessions else None
+        carried = _carry_workspace(transport, ctx, Path(saved), local_home or Path.home()) if saved else None
+        if carried:
+            return carried
+        if not repos:
+            return "skipped", f"the step has no repositories; its agent starts in the home directory on {ctx.host}"
         return "skipped", "no worktree of this step on this machine; the agent on the other machine prepares its own"
     did: List[str] = []
     changed = False
@@ -1040,13 +1173,28 @@ def omp_session_dir_name(cwd_rel_to_home: str) -> str:
     return "-" + re.sub(r"[/\\:]", "-", cwd_rel_to_home) if cwd_rel_to_home else "-"
 
 
+# Prints the host copy's `sha` and `last`, the id of its last user or assistant
+# message that says something: the copy has turns of its own exactly when this
+# machine's journal lacks that id. An empty assistant message is what omp writes
+# for a turn cut short by a restart, not a turn.
 _SESSION_CHECK_PY = '''
-import hashlib
+import hashlib, json
 p = os.path.join(os.path.expanduser("~"), sys.argv[1])
 if os.path.isfile(p):
     data = open(p, "rb").read()
-    print("size %d" % len(data))
     print("sha %s" % hashlib.sha256(data).hexdigest())
+    last = ""
+    for line in data.splitlines():
+        if b'"message"' not in line:
+            continue
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            continue
+        msg = rec.get("message") if isinstance(rec, dict) else None
+        if isinstance(msg, dict) and msg.get("role") in ("user", "assistant") and msg.get("content") and rec.get("id"):
+            last = str(rec["id"])
+    print("last %s" % (last or "-"))
 '''
 
 _SESSION_RECORD_PY = '''
@@ -1058,28 +1206,29 @@ reg.record(sys.argv[1], session_id=sys.argv[2], cwd=sys.argv[3])
 
 
 def _for_host_cwd(data: bytes, cwd: str) -> bytes:
-    """The session journal with its header naming the working directory on the host."""
-    first, nl, rest = data.partition(b"\n")
-    try:
-        header = json.loads(first.decode("utf-8"))
-    except ValueError:
-        return data
-    if not isinstance(header, dict) or header.get("type") != "session":
-        return data
-    header["cwd"] = cwd
-    return json.dumps(header, separators=(",", ":")).encode("utf-8") + nl + rest
+    """The session journal with its header naming the working directory on the host.
+    The header is among the first lines, not always the first."""
+    start = 0
+    for _ in range(_SESSION_HEADER_LINES):
+        end = data.find(b"\n", start)
+        line = data[start:] if end == -1 else data[start:end]
+        try:
+            rec = json.loads(line.decode("utf-8"))
+        except ValueError:
+            rec = None
+        if isinstance(rec, dict) and rec.get("type") == "session":
+            rec["cwd"] = cwd
+            tail = b"" if end == -1 else data[end:]
+            return data[:start] + json.dumps(rec, separators=(",", ":")).encode("utf-8") + tail
+        if end == -1:
+            break
+        start = end + 1
+    return data
 
 
 def carry_conversation(store: OutcomeStore, step_id: str, transport: Transport, ctx: HostContext, *,
                        sessions: SessionRegistry, worktrees: WorktreeRegistry, local_host_id: str) -> Tuple[str, str]:
-    state = resolve_session_state(
-        step_id,
-        session_entries=sessions.for_outcome(step_id),
-        checkpoints=store.list_checkpoints(step_id, limit=8),
-        live_panes={},
-        worktree_paths=worktrees.outcome_paths(step_id, host_id=local_host_id),
-        pane_owners=sessions.pane_owners(),
-    )
+    state = _saved_session(store, step_id, sessions, worktrees, local_host_id)
     src = state.get("savedSessionFile")
     if not src:
         return "skipped", f"no saved conversation for this step here; the agent on {ctx.host} starts fresh with the step's context pack"
@@ -1093,10 +1242,7 @@ def carry_conversation(store: OutcomeStore, step_id: str, transport: Transport, 
     ours = hashlib.sha256(data).hexdigest()
     if there.get("sha") == ours:
         status, detail = "skipped", f"the conversation is already on {ctx.host}"
-    elif there.get("sha") and not (
-        int(there.get("size", "0")) < len(data)
-        and hashlib.sha256(data[: int(there.get("size", "0"))]).hexdigest() == there["sha"]
-    ):
+    elif there.get("sha") and there.get("last", "-") != "-" and json.dumps(there["last"]).encode("utf-8") not in data:
         status, detail = "skipped", f"the conversation on {ctx.host} has moved on since; kept it as it is there"
     else:
         with tempfile.TemporaryDirectory(prefix="outcomes-session-") as td:
@@ -1365,24 +1511,24 @@ def _dry_add(host: str, source_repo: Path) -> List[Tuple[str, Action]]:
 
 
 def _dry_continue(store: OutcomeStore, step_id: str, host: str, *, worktrees: WorktreeRegistry,
-                  sessions: SessionRegistry, local_host_id: str) -> List[Tuple[str, Action]]:
+                  sessions: SessionRegistry, local_host_id: str, local_home: Path) -> List[Tuple[str, Action]]:
     node = store.get_node(step_id)
     work: List[str] = []
     for repo in node.get("repos") or []:
         local = worktrees.resolve(step_id, local_host_id, repo["name"])
         if local and local.is_dir():
             work.append(f"{repo['name']} from {local} to ~/{WORKTREES_REL}/{step_id}/{repo['name']}, uncommitted changes included")
-    state = resolve_session_state(
-        step_id,
-        session_entries=sessions.for_outcome(step_id),
-        checkpoints=store.list_checkpoints(step_id, limit=8),
-        live_panes={},
-        worktree_paths=worktrees.outcome_paths(step_id, host_id=local_host_id),
-        pane_owners=sessions.pane_owners(),
-    )
+    state = _saved_session(store, step_id, sessions, worktrees, local_host_id)
+    nothing = f"no worktree to carry; the agent starts in the home directory on {host}"
+    if not work and state.get("savedSessionFile"):
+        found = conversation_workspace(Path(state["savedSessionFile"]), local_home)
+        if found:
+            names = ", ".join(local.name for local, _ in found[1]) or "no repository"
+            nothing = (f"would bring {names} to ~/{found[0]} on {host}, the folder this conversation works in, "
+                       "uncommitted changes included")
     plan = [
         ("tree", f"would merge the tree on {host} into this one and send the result to ~/{STORE_REL} there"),
-        ("work", "would carry " + "; ".join(work) if work else f"no worktree to carry; the agent starts in the home directory on {host}"),
+        ("work", "would carry " + "; ".join(work) if work else nothing),
         ("conversation", f"would copy {state['savedSessionFile']} to {host}" if state.get("savedSessionFile")
          else "no saved conversation; the agent starts fresh with the step's context pack"),
         ("agent", f"would start the step's agent in Tern on {host} and attach it here"),
@@ -1443,6 +1589,7 @@ def continue_on(
     worktrees: WorktreeRegistry,
     sessions: SessionRegistry,
     local_host_id: Optional[str] = None,
+    local_home: Optional[Path] = None,
     runner: Runner = run_local,
     attach_runner: Callable[[Sequence[str], float], int] = run_local_on_terminal,
     can_attach: Optional[bool] = None,
@@ -1461,7 +1608,8 @@ def continue_on(
     report = _new_report(host, dry_run, step=step_id, title=node.get("title"))
     if dry_run:
         actions = _dry_add(host, source_repo) + _dry_continue(
-            store, step_id, host, worktrees=worktrees, sessions=sessions, local_host_id=here
+            store, step_id, host, worktrees=worktrees, sessions=sessions, local_host_id=here,
+            local_home=local_home or Path.home(),
         )
         _run_steps(report, actions, emit)
         return report
@@ -1474,7 +1622,8 @@ def continue_on(
         phone_keys=phone_keys, sign_in=sign_in,
     ) + [
         ("tree", lambda: sync_store(store, transport, ctx)),
-        ("work", lambda: carry_work(store, step_id, transport, ctx, worktrees=worktrees, local_host_id=here)),
+        ("work", lambda: carry_work(store, step_id, transport, ctx, worktrees=worktrees, local_host_id=here,
+                                    sessions=sessions, local_home=local_home)),
         ("conversation", lambda: carry_conversation(store, step_id, transport, ctx, sessions=sessions,
                                                     worktrees=worktrees, local_host_id=here)),
         ("agent", lambda: start_agent_on_host(

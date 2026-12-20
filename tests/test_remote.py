@@ -426,13 +426,28 @@ class ContinueTests(unittest.TestCase):
             from outcomes_core.hydration import find_omp_session_file
             self.assertEqual(find_omp_session_file(host_sessions[0]["sessionId"]), there)
 
+        # Resuming over there only added bookkeeping, and the conversation went on here: it is brought up to date.
+        with there.open("a") as fh:
+            fh.write(json.dumps({"type": "custom", "id": "z0", "data": {"resumed": True}}) + "\n")
+            fh.write(json.dumps({"type": "message", "id": "z-cut", "message": {"role": "assistant", "content": [], "stopReason": "aborted"}}) + "\n")
+        with src.open("a") as fh:
+            fh.write(json.dumps({"type": "message", "id": "l1", "message": {"role": "user", "content": "said here"}}) + "\n")
+        status, detail = carry_conversation(self.store, self.step, self.transport, ctx, sessions=self.sessions,
+                                            worktrees=self.worktrees, local_host_id="laptop")
+        self.assertEqual(status, "done", detail)
+        self.assertIn("said here", there.read_text())
+
         # The conversation went on over there: a re-run keeps it.
         with there.open("a") as fh:
-            fh.write(json.dumps({"type": "message", "text": "said on z"}) + "\n")
+            fh.write(json.dumps({"type": "message", "id": "z1", "message": {"role": "user", "content": "said on z"}}) + "\n")
+        with src.open("a") as fh:
+            fh.write(json.dumps({"type": "message", "id": "l2", "message": {"role": "user", "content": "more here"}}) + "\n")
         status, detail = carry_conversation(self.store, self.step, self.transport, ctx, sessions=self.sessions,
                                             worktrees=self.worktrees, local_host_id="laptop")
         self.assertEqual(status, "skipped")
+        self.assertIn("moved on", detail)
         self.assertIn("said on z", there.read_text())
+        self.assertNotIn("more here", there.read_text())
 
     # -- the whole move ------------------------------------------------------
 
@@ -623,6 +638,73 @@ class ContinueTests(unittest.TestCase):
         self.assertTrue(report["ok"], self.lines)
         self.assertEqual(self.statuses(report)["work"], "skipped")
         self.assertFalse((self.home / ".outcomes" / "worktrees").exists())
+
+    def save_workspace_session(self, folder: Path, worked_in: Dict[str, int]) -> Path:
+        """A conversation running in `folder` whose agent's tool calls name each checkout that often."""
+        sid = str(uuid.uuid4())
+        path = self.sessions_dir / "--ws--" / f"2026-12-20T00-00-00-000Z_{sid}.jsonl"
+        path.parent.mkdir(parents=True)
+        lines = [{"type": "title", "title": "A chat"}, {"type": "session", "id": sid, "cwd": str(folder)}]
+        for name, times in worked_in.items():
+            call = {"type": "toolCall", "name": "bash", "arguments": {"command": f"cd {folder}/{name} && git status"}}
+            lines += [{"type": "message", "message": {"role": "assistant", "content": [call]}}] * times
+        listing = "\n".join(str(p) + "/" for p in sorted(folder.iterdir()))
+        lines.append({"type": "message", "message": {"role": "toolResult", "content": [{"type": "text", "text": listing}]}})
+        path.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+        self.sessions.record(self.step, session_id=sid, cwd=str(folder), host_id="laptop")
+        return path
+
+    def make_checkout(self, path: Path) -> Path:
+        path.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", str(path)], check=True, env=GIT_ENV)
+        (path / "file.txt").write_text("v1\n", encoding="utf-8")
+        git(path, "add", "-A")
+        git(path, "commit", "-q", "-m", "first")
+        return path
+
+    def test_step_without_repositories_brings_the_folder_its_conversation_works_in(self) -> None:
+        install_fake(self.home, "omp", FAKE_OMP)
+        install_fake(self.home, "tern", FAKE_TERN)
+        local_home = self.root / "local"
+        folder = local_home / "src" / "ws"
+        worked = self.make_checkout(folder / "worked")
+        (worked / "new.txt").write_text("not committed\n", encoding="utf-8")
+        self.make_checkout(folder / "mentioned")
+        self.make_checkout(folder / "untouched")
+        self.step = self.store.create_outcome("Think it through")["outcome"]["id"]
+        session = self.save_workspace_session(folder, {"worked": 6, "mentioned": 1})
+
+        report = self.run_continue(local_home=local_home)
+        self.assertTrue(report["ok"], self.lines)
+        self.assertEqual(self.statuses(report)["work"], "done")
+        there = self.home / "src" / "ws"
+        self.assertEqual((there / "worked" / "new.txt").read_text(), "not committed\n")
+        self.assertEqual(sorted(p.name for p in there.iterdir()), ["worked"])
+        # The conversation is filed under the same folder on the host, and says so.
+        copied = self.home / ".omp" / "agent" / "sessions" / "-src-ws" / session.name
+        header = json.loads(copied.read_text().splitlines()[1])
+        self.assertEqual(header["cwd"], str(there))
+
+        again = self.run_continue(local_home=local_home)
+        self.assertTrue(again["ok"], self.lines)
+        self.assertEqual(self.statuses(again)["work"], "skipped")
+
+    def test_folder_checkout_with_its_own_work_on_the_host_is_left_alone(self) -> None:
+        install_fake(self.home, "omp", FAKE_OMP)
+        install_fake(self.home, "tern", FAKE_TERN)
+        local_home = self.root / "local"
+        folder = local_home / "src" / "ws"
+        self.make_checkout(folder / "worked")
+        theirs = self.make_checkout(self.home / "src" / "ws" / "worked")
+        (theirs / "file.txt").write_text("theirs\n", encoding="utf-8")
+        self.step = self.store.create_outcome("Think it through")["outcome"]["id"]
+        self.save_workspace_session(folder, {"worked": 6})
+
+        report = self.run_continue(local_home=local_home)
+        self.assertTrue(report["ok"], self.lines)
+        work = next(s for s in report["steps"] if s["step"] == "work")
+        self.assertIn("warning: left worked on z as it is", work["detail"])
+        self.assertEqual((theirs / "file.txt").read_text(), "theirs\n")
 
     def test_dry_run_changes_nothing_anywhere(self) -> None:
         self.make_dirty()
