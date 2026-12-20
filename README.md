@@ -69,8 +69,8 @@ It prints one line per step and stops at the first one that fails, saying what t
 
 1. Checks that your `ssh` gets into the machine. If it does not, that is the only thing missing.
 2. Adds the machine to Tern (`tern remote setup`), makes Tern there come back after a reboot, installs `omp` (the same version as here, checksum-verified) if it is missing, and copies this version of Outcomes over with its `omp` and Tern plugins. The machine needs `git` and `python3`; nothing is installed with `sudo`, and the machine needs no GitHub access.
-   If the machine's `omp` is not signed in to a provider this computer uses, the machine starts its own sign-in and the provider's page opens in your browser here: approve it and the machine is signed in. Each machine gets a login of its own; no login is copied between machines. Left alone, it moves on after two minutes and the agent there asks you to sign in instead.
-   If this computer is signed in to GitHub with `gh` and the machine is not, the machine signs in to GitHub by itself too (`gh` is installed without `sudo` if missing), so its agent can push and open pull requests. A browser tab opens here that says which machine is asking and shows its one-time code; you enter the code on GitHub. No token is copied.
+   If the machine lacks a sign-in this computer has (a provider `omp` uses, or GitHub with `gh`), the machine starts that sign-in itself (`gh` is installed without `sudo` if missing) and the command prints an `ask:` line for each: a link to open and approve, and for GitHub a code to enter there. Any browser on any device works. Each machine gets logins of its own; nothing is copied between machines. The command opens no browser and does not wait for you, unless you are watching it in a terminal: the rest carries on, and `outcomes swarm sign-in studio` says how the sign-ins went. An agent that ran it gives you the links in its reply.
+   When your browser is not on this computer, a provider's last page does not load. Give its address back with `outcomes swarm sign-in studio --answer PROVIDER=ADDRESS` (or tell the agent).
 3. Shares the tree both ways: what was recorded on either machine is kept on both.
 4. Brings the step's worktrees over as they are, uncommitted and untracked files included (ignored files stay behind), without touching your working tree here. Work changed on the other machine since is never overwritten: it stops and says so.
    A step with no worktree here brings the folder its conversation works in instead: the same place under your home directory there, with the repositories in it that the conversation worked in. A repository that already has work of its own on the other machine is left as it is, and the line says so.
@@ -79,7 +79,7 @@ It prints one line per step and stops at the first one that fails, saying what t
 
 Run it again any time; what is already there is left alone. `--dry-run` lists what it would do and changes nothing.
 
-`outcomes swarm add studio` does only step 2's setup, to get a machine ready. `outcomes swarm sign-in studio` does only the sign-ins (providers and GitHub); run it in a terminal if a provider's page shows a code to type in. `outcomes swarm pair studio` shows a code that pairs a phone with that machine (it works once, for 10 minutes). `outcomes swarm machines` lists the machines a step can continue on. `outcomes swarm peers` lists the machines Tern knows and your Tether Swarm peers.
+`outcomes swarm add studio` does only step 2's setup, to get a machine ready. `outcomes swarm sign-in studio` does only the sign-ins (providers and GitHub), or says how the ones under way went. `outcomes swarm pair studio` shows a code that pairs a phone with that machine (it works once, for 10 minutes). `outcomes swarm machines` lists the machines a step can continue on. `outcomes swarm peers` lists the machines Tern knows and your Tether Swarm peers.
 
 ## Layout
 

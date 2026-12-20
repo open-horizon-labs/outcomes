@@ -13,7 +13,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
@@ -51,7 +51,14 @@ from outcomes_core.remote import (  # noqa: E402
     pair_phone,
     paired_phone_keys,
 )
-from outcomes_core.signin import github_sign_in, sign_in_by_hand, sign_in_host  # noqa: E402
+from outcomes_core.signin import (  # noqa: E402
+    NAMES,
+    SignInState,
+    needed_sign_ins,
+    run_sign_ins,
+    summary,
+    waiting_on_user,
+)
 from outcomes_core.tether_client import local_peer_name  # noqa: E402
 from outcomes_core.store import OH_ADVERSARIAL_KINDS, OH_STAGE_ORDER  # noqa: E402
 
@@ -644,40 +651,83 @@ def _ssh_for(host: str) -> SshTransport:
     return SshTransport(host)
 
 
-def _sign_ins(emit) -> Dict[str, Any]:
-    """The sign-in and github steps for add and continue: each machine signs in itself,
-    the approval happens in the browser here, nothing is copied. When nobody was there
-    to approve the first, the second does not wait for them either."""
-    away = []
+def _sign_in_state(host: str) -> SignInState:
+    return SignInState(Path(os.environ.get("OUTCOMES_SIGN_INS", "~/.outcomes/sign-in")).expanduser(), host)
 
-    def sign_in(transport, ctx):
-        status, detail = sign_in_host(transport, ctx, emit=emit)
-        if "nobody approved" in detail:
-            away.append(True)
-        return status, detail
 
-    def github(transport, ctx):
-        if away:
-            return "skipped", f"warning: nobody is at the browser; sign {ctx.host} in to GitHub later with `outcomes swarm sign-in {ctx.host}`"
-        return github_sign_in(transport, ctx, emit=emit)
+# How long a command a person watches waits for their approvals before it carries
+# on. The sign-ins keep waiting in the background either way.
+_WATCHED_WAIT = 180.0
 
-    return {"sign_in": sign_in, "github": github}
+
+def _sign_ins(transport, ctx, emit, *, targets: Sequence[str] = (), wait: Optional[float] = None) -> Tuple[str, str]:
+    """The sign-in step: have the machine sign in by itself to what it lacks, say what
+    a person has to approve (`ask:` lines with the links), and report.
+
+    The sign-ins run in a process of their own, so this never waits on a person it
+    cannot reach. Run by an agent it returns as soon as the asks are known, for the
+    agent to pass them on in its reply; a later `swarm sign-in HOST` says how they
+    went. At a terminal the person is reading the lines, so it waits a while for them."""
+    host = ctx.host
+    state = _sign_in_state(host)
+    resumed = state.running()
+    if not resumed and not state.over():
+        needed, have = needed_sign_ins(transport, ctx, providers=targets)
+        if not needed:
+            state.clear()
+            return "skipped", have
+        state.begin(needed)
+        helper = subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve()), "swarm", "sign-in", host, "--run"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+        )
+        state.set_pid(helper.pid)
+    if wait is None:
+        wait = _WATCHED_WAIT if sys.stdout.isatty() and not resumed else 0.0
+    if resumed and wait:
+        state.wait(state.over, wait)
+    state.wait(state.settled, 60)
+    asks = state.open_asks()
+    for ask in asks:
+        emit(f"ask: {ask.line()}")
+    if asks and wait and not resumed:
+        answered = waiting_on_user(f"Approve {len(asks)} sign-in{'s' if len(asks) != 1 else ''} for {host}: links in this tab")
+        try:
+            state.wait(state.over, wait)
+        finally:
+            answered()
+    if state.over() or not state.running():
+        results = state.results()
+        state.clear()
+        if not results:
+            return "skipped", f"warning: the sign-ins for {host} stopped before they could ask; run `outcomes swarm sign-in {host}`"
+        return summary(host, results)
+    waiting = ", ".join(NAMES.get(ask.id, ask.id) for ask in state.open_asks())
+    return "asked", (f"{host} waits for you to approve {waiting} at the links above, and carries on meanwhile; "
+                     f"`outcomes swarm sign-in {host}` says how it went")
 
 
 def _sign_in_cmd(args: argparse.Namespace) -> int:
-    """`outcomes swarm sign-in HOST [PROVIDER ...]`: at a terminal, providers whose page
-    shows a code are finished right here."""
+    """`outcomes swarm sign-in HOST [WHAT ...] [--answer WHAT=TEXT]`: begin what the
+    machine lacks, or pass an answer on and say how the ones under way went."""
+    state = _sign_in_state(args.host)
     transport = _ssh_for(args.host)
-    by_hand = (lambda provider: sign_in_by_hand(transport, provider) == 0) if sys.stdin.isatty() else None
     ctx = HostContext(host=args.host)
-    status, detail = sign_in_host(transport, ctx, providers=args.providers, by_hand=by_hand, emit=_step_printer(False))
+    if args.run:  # the process the sign-ins live in; started by `_sign_ins`
+        state.set_pid(os.getpid())
+        run_sign_ins(transport, ctx, state.needed(), announce=state.announce, pasted=state.pasted, finished=state.finished)
+        return 0
+    for item in args.answer or []:
+        what, given, text = item.partition("=")
+        if not given or not text.strip():
+            raise OutcomeError(f"--answer takes WHAT=TEXT, for example --answer {what or 'openai-codex'}=THE_ADDRESS")
+        if not state.running():
+            raise OutcomeError(f"No sign-in is under way for {args.host}. Run `outcomes swarm sign-in {args.host}` for new links.")
+        state.answer(what, text)
+    wait = args.wait if args.wait is not None else (90.0 if args.answer else None)
+    status, detail = _sign_ins(transport, ctx, _step_printer(False), targets=args.targets, wait=wait)
     print(f"sign-in: {status} - {detail}", flush=True)
-    warned = detail.startswith("warning:")
-    if not args.providers:
-        status, detail = github_sign_in(transport, ctx, emit=_step_printer(False))
-        print(f"github: {status} - {detail}", flush=True)
-        warned = warned or detail.startswith("warning:")
-    return 1 if warned else 0
+    return 1 if detail.startswith("warning:") else 0
 
 
 def _continue_cmd(store: OutcomeStore, args: argparse.Namespace) -> int:
@@ -693,7 +743,7 @@ def _continue_cmd(store: OutcomeStore, args: argparse.Namespace) -> int:
         worktrees=WorktreeRegistry(default_registry_path()),
         sessions=SessionRegistry(default_sessions_path()),
         phone_keys=paired_phone_keys(),
-        **_sign_ins(_step_printer(as_json)),
+        sign_in=lambda transport, ctx: _sign_ins(transport, ctx, _step_printer(as_json)),
         dry_run=args.dry_run,
         emit=_step_printer(as_json),
     )
@@ -903,9 +953,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_sw_add.add_argument("--dry-run", action="store_true", help="Print the steps it would take; change nothing")
     p_sw_add.add_argument("--json", dest="cmd_json", action="store_true", help="Print the report as JSON")
     add_continue_args(swarm_sub.add_parser("continue", help="Keep going on a step on another machine: add it, then move the step there"))
-    p_sw_signin = swarm_sub.add_parser("sign-in", help="Sign a machine in to the providers this computer uses, and to GitHub: you approve in your browser, nothing is copied")
+    p_sw_signin = swarm_sub.add_parser("sign-in", help="Have a machine sign in by itself to what this computer uses (omp's providers, GitHub) and say which links to open to approve; nothing is copied")
     p_sw_signin.add_argument("host", help="[user@]HOST[:PORT] as your ssh knows it")
-    p_sw_signin.add_argument("providers", nargs="*", help="Only these providers (default: every one this computer is signed in to)")
+    p_sw_signin.add_argument("targets", nargs="*", metavar="WHAT", help="Only these providers (default: everything this computer is signed in to and the machine is not)")
+    p_sw_signin.add_argument("--answer", action="append", metavar="WHAT=TEXT", help="Pass on what a sign-in's last page gave you: its address, or the code it showed")
+    p_sw_signin.add_argument("--wait", type=float, metavar="SECONDS", help="Wait this long for the approvals before reporting")
+    p_sw_signin.add_argument("--run", action="store_true", help=argparse.SUPPRESS)
     p_sw_pair = swarm_sub.add_parser("pair", help="Show a code that pairs a phone with a machine (works once, for 10 minutes)")
     p_sw_pair.add_argument("host", help="[user@]HOST[:PORT] as your ssh knows it")
     p_sw_move = swarm_sub.add_parser("move", help="Move an outcome's Tether chat to another Swarm peer")
@@ -1248,7 +1301,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             if args.swarm_cmd == "add":
                 as_json = args.json or args.cmd_json
                 report = add_host(args.host, _ssh_for(args.host), source_repo=REPO_ROOT,
-                                  phone_keys=paired_phone_keys(), **_sign_ins(_step_printer(as_json)),
+                                  phone_keys=paired_phone_keys(),
+                                  sign_in=lambda transport, ctx: _sign_ins(transport, ctx, _step_printer(as_json)),
                                   dry_run=args.dry_run, emit=_step_printer(as_json))
                 return _finish_report(report, as_json)
             if args.swarm_cmd == "sign-in":
