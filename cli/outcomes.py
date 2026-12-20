@@ -45,6 +45,7 @@ from outcomes_core.remote import (  # noqa: E402
     SshTransport,
     add_host,
     continue_on,
+    list_machines,
     list_tern_hosts,
     pair_phone,
     paired_phone_keys,
@@ -586,13 +587,70 @@ def _finish_report(report: Dict[str, Any], as_json: bool) -> int:
     return 0
 
 
+def _continue_tab_cmd(store: OutcomeStore, step_id: str, host: str, *, tern_bin: str,
+                      window_key: Optional[str]) -> List[str]:
+    """The tern command that opens a tab running `swarm continue STEP --on HOST`: each
+    step shows there as it happens, the tab closes by itself when the move worked and
+    stays open with the reason when it did not. The tab does not run where the caller
+    does, so the interpreter, this file and the store are absolute."""
+    return [
+        tern_bin,
+        "new",
+        "tab",
+        *_tern_window_args(window_key),
+        "--",
+        sys.executable,
+        str(Path(__file__).resolve()),
+        "--store",
+        str(store.root),
+        "swarm",
+        "continue",
+        step_id,
+        "--on",
+        host,
+    ]
+
+
+def _continue_in_tern(store: OutcomeStore, args: argparse.Namespace, as_json: bool) -> int:
+    title = store.get_node(args.id)["title"]
+    tern_bin = resolve_tern_bin()
+    cmd = _continue_tab_cmd(store, args.id, args.host, tern_bin=tern_bin or "tern", window_key=args.window_key)
+    payload = {"outcomeId": args.id, "title": title, "host": args.host, "cmd": cmd}
+    if args.dry_run:
+        print(json.dumps(payload, indent=2))
+        return 0
+    if not tern_bin:
+        raise OutcomeError(
+            "Cannot open a Tern tab because `tern` was not found (checked TERN_BIN, PATH, ~/.local/bin/tern)."
+        )
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        detail = res.stderr.strip() or res.stdout.strip() or f"exit {res.returncode}"
+        raise OutcomeError(f"Could not open a Tern tab to continue '{title}' on {args.host}: {detail}")
+    print(json.dumps(payload) if as_json else f"Continuing '{title}' on {args.host} in a new Tern tab")
+    return 0
+
+
+def _ssh_for(host: str) -> SshTransport:
+    """The connection to a machine named on the command line. A machine Tern knows is
+    reached at the address Tern stores for it (`user@fqdn`), so it needs no ssh config
+    entry; any other name is used as given."""
+    if "@" not in host:
+        for known in list_tern_hosts():
+            if known["name"] == host and known["address"]:
+                return SshTransport(known["address"])
+    return SshTransport(host)
+
+
 def _continue_cmd(store: OutcomeStore, args: argparse.Namespace) -> int:
     as_json = args.json or args.cmd_json
+    if args.tern:
+        return _continue_in_tern(store, args, as_json)
     report = continue_on(
         store,
         args.id,
         args.host,
-        SshTransport(args.host),
+        _ssh_for(args.host),
         source_repo=REPO_ROOT,
         worktrees=WorktreeRegistry(default_registry_path()),
         sessions=SessionRegistry(default_sessions_path()),
@@ -741,6 +799,13 @@ def main(argv: Optional[List[str]] = None) -> int:
         p.add_argument("--on", dest="host", required=True, help="[user@]HOST[:PORT] as your ssh knows it")
         p.add_argument("--dry-run", action="store_true", help="Print the steps it would take; change nothing")
         p.add_argument("--json", dest="cmd_json", action="store_true", help="Print the report as JSON")
+        p.add_argument("--tern", action="store_true", help="Run it in a new Tern tab that shows each step as it happens")
+        p.add_argument(
+            "--window",
+            dest="window_key",
+            default=None,
+            help='With --tern: Tern window key to open the tab in (the window that asked; "" is the first window)',
+        )
 
     add_continue_args(sub.add_parser("continue", help="Short for `swarm continue`: keep going on a step on another machine"))
 
@@ -793,6 +858,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_swarm = sub.add_parser("swarm", help="Your machines: list them, add one, continue a step on one, pair a phone")
     swarm_sub = p_swarm.add_subparsers(dest="swarm_cmd")
     swarm_sub.add_parser("peers", help="List Tether Swarm peers and the machines Tern knows")
+    swarm_sub.add_parser("machines", help="List the machines a step can continue on: ready ones, then your other computers")
     p_sw_add = swarm_sub.add_parser("add", help="Make a machine your ssh reaches ready to continue steps on")
     p_sw_add.add_argument("host", help="[user@]HOST[:PORT] as your ssh knows it")
     p_sw_add.add_argument("--dry-run", action="store_true", help="Print the steps it would take; change nothing")
@@ -1139,12 +1205,22 @@ def main(argv: Optional[List[str]] = None) -> int:
                 return _continue_cmd(store, args)
             if args.swarm_cmd == "add":
                 as_json = args.json or args.cmd_json
-                report = add_host(args.host, SshTransport(args.host), source_repo=REPO_ROOT,
+                report = add_host(args.host, _ssh_for(args.host), source_repo=REPO_ROOT,
                                   phone_keys=paired_phone_keys(),
                                   dry_run=args.dry_run, emit=_step_printer(as_json))
                 return _finish_report(report, as_json)
             if args.swarm_cmd == "pair":
-                return pair_phone(SshTransport(args.host))
+                return pair_phone(_ssh_for(args.host))
+            if args.swarm_cmd == "machines":
+                machines = list_machines()
+                if args.json:
+                    print(json.dumps({"machines": machines}, indent=2))
+                    return 0
+                for m in machines:
+                    state = "ready" if m["state"] == "ready" else "new, set up on first use"
+                    reach = {True: "online", False: "offline", None: ""}[m["online"]]
+                    print(f"{m['name']:28s} {state:25s} {reach:8s} {m['os'] or ''}".rstrip())
+                return 0
             client = TetherClient()
             if args.swarm_cmd == "peers" or args.swarm_cmd is None:
                 info = client.list_peers()

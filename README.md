@@ -59,6 +59,8 @@ ln -s "$PWD/omp-extension/skills/outcomes" ~/.agents/skills/outcomes
 
 Say "keep going on studio" and the step moves there. Any machine your own `ssh` gets into will do; nothing needs setting up on it first.
 
+In the Outcomes pane, a step's menu (right-click, or the card's "…") lists your machines as "Continue on studio": the ones Tern knows and your other computers on your tailnet. One click does the whole move in a tab that shows each step, and a machine that is new is set up on first use.
+
 ```sh
 outcomes swarm continue STEP --on studio    # or the short form: outcomes continue STEP --on studio
 ```
@@ -74,7 +76,7 @@ It prints one line per step and stops at the first one that fails, saying what t
 
 Run it again any time; what is already there is left alone. `--dry-run` lists what it would do and changes nothing.
 
-`outcomes swarm add studio` does only step 2's setup, to get a machine ready. `outcomes swarm pair studio` shows a code that pairs a phone with that machine (it works once, for 10 minutes). `outcomes swarm peers` lists the machines Tern knows and your Tether Swarm peers.
+`outcomes swarm add studio` does only step 2's setup, to get a machine ready. `outcomes swarm pair studio` shows a code that pairs a phone with that machine (it works once, for 10 minutes). `outcomes swarm machines` lists the machines a step can continue on. `outcomes swarm peers` lists the machines Tern knows and your Tether Swarm peers.
 
 ## Layout
 

@@ -64,6 +64,7 @@ type OutcomeNode = {
 	coherence: CoherenceInfo?,
 	lastCheckpoint: Checkpoint?,
 	adversarialChecks: { AdversarialCheck }?,
+	notes: { any }?,
 	updatedAt: string?,
 }
 
@@ -84,8 +85,9 @@ type State = {
 	showDone: boolean,
 	expanded: { [string]: boolean },
 	busyId: string?,
-	-- The latest answer to a pane asking which agent a step can use (see `offerAgentTabs`).
-	agentChoice: { seq: number, id: string, kind: string, tabs: { any } }?,
+	-- The latest answer to a pane asking which agent a step can use and, for its menu,
+	-- which machines it can continue on (see `offerAgentTabs`).
+	agentChoice: { seq: number, id: string, kind: string, tabs: { any }, machines: { any } }?,
 	choiceSeq: number,
 	lastRetired: { id: string, title: string }?,
 	watcher: TimerHandle?,
@@ -348,6 +350,17 @@ local function reconcileZoom(state: State, preferredZoomId: string?)
 	end
 end
 
+-- `outcomes continue` leaves the note "Continued on <machine>"; while that is the
+-- step's newest note, that machine is where the step runs.
+local function runningOn(n: OutcomeNode): string
+	local notes = n.notes
+	local last = if notes then notes[#notes] else nil
+	if type(last) == "table" and type(last.text) == "string" then
+		return string.match(last.text, "^Continued on (.+)$") or ""
+	end
+	return ""
+end
+
 local function serializeNode(state: State, n: OutcomeNode, includeChildren: boolean, depth: number): any
 	local kids = getChildren(state, n.id)
 	local totalDesc, doneDesc = countDescendants(state, n.id)
@@ -410,6 +423,7 @@ local function serializeNode(state: State, n: OutcomeNode, includeChildren: bool
 		repos = repos,
 		preferredHost = n.preferredHost or "",
 		tetherPeer = n.tetherPeer or n.peer or "",
+		runningOn = runningOn(n),
 		hasLivePane = sess.hasLivePane == true,
 		hasLiveDescendant = hasLiveDescendant(state, n.id),
 		hasExistingSession = sess.hasExisting == true,
@@ -607,16 +621,55 @@ local function clip(text: string, max: number): string
 end
 
 -- Every ask from a pane's agent button or step menu is answered through the model
--- (`agentChoice`), where the pane that asked opens its menu from `tabs`.
-local function answerAgentAsk(state: State, node: OutcomeNode, kind: "pick" | "menu", tabs: { any })
+-- (`agentChoice`), where the pane that asked opens its menu from `tabs` and `machines`.
+local function answerAgentAsk(state: State, node: OutcomeNode, kind: "pick" | "menu", tabs: { any }, machines: { any })
 	state.choiceSeq += 1
-	state.agentChoice = { seq = state.choiceSeq, id = node.id, kind = kind, tabs = tabs }
+	state.agentChoice = { seq = state.choiceSeq, id = node.id, kind = kind, tabs = tabs, machines = machines }
+end
+
+-- The machines a step can continue on, in the order its menu lists them: the ones Tern
+-- knows, then the user's other computers that are on (set up on first use), then the
+-- ones that are off. Read fresh for each menu; when the list does not come, or not
+-- soon enough to keep a menu waiting, there are none.
+local MACHINE_ROWS = 12
+local function readMachines(state: State, done: (machines: { any }) -> ())
+	tern.process.run(
+		{ "python3", state.cliPath, "--store", state.storePath, "--json", "swarm", "machines" },
+		{ timeout_ms = 1500 },
+		function(res)
+			local groups: { { any } } = { {}, {}, {} }
+			local ok, decoded = pcall(tern.json.decode, res.stdout)
+			if res.status == 0 and ok and type(decoded) == "table" and type(decoded.machines) == "table" then
+				for _, m in decoded.machines do
+					if type(m) == "table" and type(m.name) == "string" and type(m.target) == "string" and m.target ~= "" then
+						local offline = m.online == false
+						local new = m.state ~= "ready"
+						table.insert(groups[if offline then 3 elseif new then 2 else 1], {
+							name = clip(m.name, 44),
+							target = m.target,
+							new = new,
+							offline = offline,
+						})
+					end
+				end
+			end
+			local machines = tern.json.array()
+			for _, group in groups do
+				for _, m in group do
+					if #machines < MACHINE_ROWS then
+						table.insert(machines, m)
+					end
+				end
+			end
+			done(machines)
+		end
+	)
 end
 
 -- A step with no agent of its own can take over an agent tab that is already open
 -- in the window that asked; the tabs are read fresh for each ask.
 -- "pick" is the agent button: with nothing to choose from it starts an agent at once.
--- "menu" is the step's menu, which only lists them.
+-- "menu" is the step's menu, which only lists them, and the machines after them.
 local function offerAgentTabs(state: State, node: OutcomeNode, kind: "pick" | "menu", cx: BlockCx, windowKey: string?)
 	if kind == "pick" then
 		if state.busyId == node.id then
@@ -624,6 +677,35 @@ local function offerAgentTabs(state: State, node: OutcomeNode, kind: "pick" | "m
 		end
 		state.busyId = node.id
 		cx:render()
+	end
+	local tabs = tern.json.array()
+	local machines = tern.json.array()
+	-- The menu of a step with an agent of its own has no use for another tab's.
+	local wantTabs = kind == "pick" or not (node.session and node.session.hasLivePane)
+	local waiting = (if wantTabs then 1 else 0) + (if kind == "menu" then 1 else 0)
+	local function answered()
+		waiting -= 1
+		if waiting > 0 then
+			return
+		end
+		answerAgentAsk(state, node, kind, tabs, machines)
+		if kind == "pick" then
+			state.busyId = nil
+			if #tabs == 0 then
+				launchSession(state, node, "auto", cx, windowKey)
+				return
+			end
+		end
+		cx:render()
+	end
+	if kind == "menu" then
+		readMachines(state, function(found)
+			machines = found
+			answered()
+		end)
+	end
+	if not wantTabs then
+		return
 	end
 	local argv = {
 		"python3",
@@ -639,7 +721,6 @@ local function offerAgentTabs(state: State, node: OutcomeNode, kind: "pick" | "m
 		table.insert(argv, windowKey)
 	end
 	tern.process.run(argv, nil, function(res)
-		local tabs = tern.json.array()
 		local ok, decoded = pcall(tern.json.decode, res.stdout)
 		if res.status == 0 and ok and type(decoded) == "table" and decoded.hasLivePane ~= true and type(decoded.agentTabs) == "table" then
 			for _, t in decoded.agentTabs do
@@ -656,15 +737,39 @@ local function offerAgentTabs(state: State, node: OutcomeNode, kind: "pick" | "m
 				})
 			end
 		end
-		answerAgentAsk(state, node, kind, tabs)
-		if kind == "pick" then
-			state.busyId = nil
-			if #tabs == 0 then
-				launchSession(state, node, "auto", cx, windowKey)
-				return
-			end
+		answered()
+	end)
+end
+
+-- One click moves a step to another machine: a tab opens in the window that asked and
+-- runs `outcomes swarm continue`, which sets the machine up if it is new, sends the
+-- tree and the work, and starts the step's agent there. Each step shows in the tab as
+-- it happens. When it worked the tab closes by itself and the machine's own window
+-- opens with the agent; when it did not, the tab stays with the reason.
+local function continueOn(state: State, node: OutcomeNode, target: string, cx: BlockCx, windowKey: string?)
+	local argv = {
+		"python3",
+		state.cliPath,
+		"--store",
+		state.storePath,
+		"--json",
+		"swarm",
+		"continue",
+		node.id,
+		"--on",
+		target,
+		"--tern",
+	}
+	if windowKey then
+		table.insert(argv, "--window")
+		table.insert(argv, windowKey)
+	end
+	tern.process.run(argv, nil, function(res)
+		if res.status ~= 0 then
+			cx:toast("error", "Could not continue on " .. target, friendlyError(res.stderr, node.title))
+		else
+			cx:toast("info", "Continuing on " .. target .. "…", node.title)
 		end
-		cx:render()
 	end)
 end
 
@@ -1078,7 +1183,7 @@ tern.block.define("tree", {
 			local n = state.byId[val]
 			if n then
 				if n.session and n.session.hasLivePane then
-					answerAgentAsk(state, n, "pick", tern.json.array())
+					answerAgentAsk(state, n, "pick", tern.json.array(), tern.json.array())
 					launchSession(state, n, "auto", cx, windowKey)
 				else
 					offerAgentTabs(state, n, "pick", cx, windowKey)
@@ -1098,6 +1203,12 @@ tern.block.define("tree", {
 			local n = state.byId[val]
 			if n then
 				launchSession(state, n, "new", cx, windowKey)
+			end
+		elseif action == "continue_on" then
+			local id, target = string.match(val, "^([^:]+):(.+)$")
+			local n = id and state.byId[id] or nil
+			if n and target then
+				continueOn(state, n, target, cx, windowKey)
 			end
 		elseif action == "attach" then
 			local id, paneId = string.match(val, "^([^:]+):(.+)$")

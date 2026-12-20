@@ -21,7 +21,7 @@ local st = {
 	composer = nil :: { mode: string, targetId: string, title: string, draft: string }?,
 	pendingMenuNode = nil :: any,
 	-- A step's agent button or menu waiting for the service to say which agent tabs
-	-- this window has (`model.agentChoice`, newer than `after`).
+	-- this window has and which machines there are (`model.agentChoice`, newer than `after`).
 	agentAsk = nil :: { kind: string, node: any, anchor: string, coords: { x: number, y: number }?, after: number }?,
 	pendingConfirm = nil :: { act: string, id: string, title: string }?,
 	hoverCanvasId = "" :: string,
@@ -155,9 +155,35 @@ local function agentRows(n: any, tabs: { any }): { any }
 	return rows
 end
 
-local function openNodeMenu(ui: PaneUI, anchorKey: string, n: any, coords: { x: number, y: number }?, tabs: { any })
+-- Menu rows for the machines a step can continue on (`machines`, from the service:
+-- the ones that are ready, then new ones, then the ones that are off). One click does
+-- the whole move, setting a new machine up on the way.
+local function addMachineRows(rows: { any }, machines: { any })
+	if #machines == 0 then
+		return
+	end
+	table.insert(rows, "-")
+	for _, m in machines do
+		local label = "Continue on " .. m.name
+		if m.offline then
+			table.insert(rows, { id = "on:" .. m.target, label = label, keys = "offline", disabled = true })
+		else
+			table.insert(rows, { id = "on:" .. m.target, label = if m.new then label .. " (sets it up first)" else label })
+		end
+	end
+end
+
+local function openNodeMenu(
+	ui: PaneUI,
+	anchorKey: string,
+	n: any,
+	coords: { x: number, y: number }?,
+	tabs: { any },
+	machines: { any }
+)
 	st.pendingMenuNode = n
 	local rows = agentRows(n, tabs)
+	addMachineRows(rows, machines)
 	table.insert(rows, "-")
 	table.insert(rows, { id = "dissent", label = "Challenge (/dissent)" })
 	table.insert(rows, { id = "review", label = "Align (/review)" })
@@ -179,17 +205,14 @@ local function openNodeMenu(ui: PaneUI, anchorKey: string, n: any, coords: { x: 
 	ui.menu(anchorKey, rows, coords)
 end
 
--- A step that has an agent acts at once. Otherwise the service is asked which agent
--- tabs this window has, and `answerAgentAsk` opens the menu when it answers:
--- "pick" (the agent button) offers them, or starts an agent when there are none;
--- "menu" is the step's whole menu with them in it.
+-- The agent button of a step that has an agent acts at once. Otherwise the service is
+-- asked which agent tabs this window has (and, for the menu, which machines there
+-- are), and `answerAgentAsk` opens the menu when it answers:
+-- "pick" (the agent button) offers the tabs, or starts an agent when there are none;
+-- "menu" is the step's whole menu with the tabs and the machines in it.
 local function askAgent(ui: PaneUI, kind: "pick" | "menu", n: any, anchorKey: string, coords: { x: number, y: number }?)
-	if n.hasLivePane then
-		if kind == "menu" then
-			openNodeMenu(ui, anchorKey, n, coords, {})
-		else
-			ui.send("svc", "launch", n.id)
-		end
+	if n.hasLivePane and kind == "pick" then
+		ui.send("svc", "launch", n.id)
 		return
 	end
 	local last = model and model.agentChoice
@@ -206,7 +229,7 @@ local function answerAgentAsk(ui: PaneUI)
 	st.agentAsk = nil
 	local tabs: { any } = choice.tabs or {}
 	if ask.kind == "menu" then
-		openNodeMenu(ui, ask.anchor, ask.node, ask.coords, tabs)
+		openNodeMenu(ui, ask.anchor, ask.node, ask.coords, tabs, choice.machines or {})
 	elseif #tabs > 0 then
 		st.pendingMenuNode = ask.node
 		ui.menu(ask.anchor, agentRows(ask.node, tabs), ask.coords)
@@ -225,6 +248,8 @@ local function handleMenuChoice(ui: PaneUI, choice: string)
 		ui.send("svc", choice, n.id)
 	elseif string.sub(choice, 1, 4) == "use:" then
 		ui.send("svc", "attach", n.id .. ":" .. string.sub(choice, 5))
+	elseif string.sub(choice, 1, 3) == "on:" then
+		ui.send("svc", "continue_on", n.id .. ":" .. string.sub(choice, 4))
 	elseif choice == "dissent" or choice == "review" or choice == "salvage" then
 		ui.send("svc", "advisory", choice .. ":" .. n.id)
 	elseif choice == "nest" then
@@ -776,6 +801,12 @@ local function renderFocusCard(parent: any, n: any, stages: { any }, ui: PaneUI)
 	local goal = (n.strategy and n.strategy ~= "") and n.strategy or n.tactic
 	if goal and goal ~= "" then
 		kit.el(card, "goal", "p", { class = "oc-card-goal", text = goal })
+	end
+
+	-- Where the step runs, once it has been continued on another machine
+	if n.runningOn and n.runningOn ~= "" then
+		local where = kit.el(card, "where", "div", {})
+		kit.el(where, "on", "span", { class = "oc-pill oc-pill-muted", text = "Running on " .. n.runningOn })
 	end
 
 	-- Decision callout OR Waiting below jump bar

@@ -1,5 +1,6 @@
-"""Your machines: `outcomes swarm add HOST`, `outcomes swarm continue STEP --on HOST`
-(short form `outcomes continue`), `outcomes swarm pair HOST`.
+"""Your machines: `outcomes swarm machines`, `outcomes swarm add HOST`,
+`outcomes swarm continue STEP --on HOST` (short form `outcomes continue`),
+`outcomes swarm pair HOST`.
 
 Everything that touches the other machine goes through a `Transport`: run a shell
 script there, push or fetch git refs to or from a repository there, copy a file
@@ -55,6 +56,12 @@ TERN=""
 for c in "${TERN_BIN:-}" "$(command -v tern 2>/dev/null)" "$HOME/.local/bin/tern" /usr/local/bin/tern; do
   if [ -n "$c" ] && [ -f "$c" ] && [ -x "$c" ]; then TERN="$c"; break; fi
 done
+# Tern's remote service runs in the user's login session and keeps its session daemon
+# under XDG_RUNTIME_DIR. A plain ssh command has no such variable and would start a
+# second daemon whose sessions no Tern window can see.
+if [ -z "${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$(id -u)" ]; then
+  XDG_RUNTIME_DIR="/run/user/$(id -u)"; export XDG_RUNTIME_DIR
+fi
 '''
 _GIT_IDENTITY = (
     'GIT_AUTHOR_NAME="${GIT_AUTHOR_NAME:-outcomes}"; GIT_AUTHOR_EMAIL="${GIT_AUTHOR_EMAIL:-outcomes@local}"\n'
@@ -372,12 +379,106 @@ def list_tern_hosts(*, runner: Runner = run_local, tern_bin: Optional[str] = Non
     return parse_tern_hosts(res.stdout) if res.ok else []
 
 
-def _host_listed(hosts: List[Dict[str, str]], host: str) -> bool:
-    def bare(token: str) -> str:
-        return _split_host(token)[0].rpartition("@")[2]
+def _bare_host(token: str) -> str:
+    """`[user@]HOST[:PORT]` -> `HOST`."""
+    return _split_host(token)[0].rpartition("@")[2]
 
-    want = bare(host)
-    return any(want in (bare(h["address"]), h["name"]) for h in hosts)
+
+def _host_listed(hosts: List[Dict[str, str]], host: str) -> bool:
+    want = _bare_host(host)
+    return any(want in (_bare_host(h["address"]), h["name"]) for h in hosts)
+
+
+# -- The machines a step can continue on -----------------------------------------
+
+# Tailscale's `OS` of the devices that are on the tailnet but are not computers.
+_NOT_COMPUTERS = ("ios", "android", "tvos")
+_TAILSCALE_APP = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
+
+
+def resolve_tailscale_bin() -> Optional[str]:
+    """The `tailscale` command line; on macOS it may only exist inside the app."""
+    return shutil.which("tailscale") or (_TAILSCALE_APP if os.access(_TAILSCALE_APP, os.X_OK) else None)
+
+
+def _tailnet(runner: Runner, tailscale_bin: Optional[str]) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    """This machine's entry and every other device's from `tailscale status --json`;
+    ({}, []) when Tailscale is not here or does not answer."""
+    tailscale = tailscale_bin or resolve_tailscale_bin()
+    if not tailscale:
+        return {}, []
+    res = runner([tailscale, "status", "--json"], 10)
+    if not res.ok:
+        return {}, []
+    try:
+        status = json.loads(res.stdout)
+        me, peers = status.get("Self"), status.get("Peer")
+    except (ValueError, AttributeError):
+        return {}, []
+    if not isinstance(me, dict) or not isinstance(peers, dict):
+        return {}, []
+    return me, [p for p in peers.values() if isinstance(p, dict)]
+
+
+def _tailnet_fqdn(device: Dict[str, Any]) -> str:
+    return str(device.get("DNSName") or "").rstrip(".").lower()
+
+
+def _tailnet_short(device: Dict[str, Any]) -> str:
+    """The MagicDNS short name, which is what `ssh` and `tern remote setup` reach it by."""
+    return _tailnet_fqdn(device).partition(".")[0] or str(device.get("HostName") or "").strip()
+
+
+def list_machines(*, runner: Runner = run_local, tern_bin: Optional[str] = None,
+                  tailscale_bin: Optional[str] = None) -> List[Dict[str, Any]]:
+    """The machines a step can continue on, as `{name, target, state, online, os}`.
+
+    `ready`: Tern knows it (`tern remote hosts`); listed first. `new`: another computer of
+    the user's own on the tailnet (not tagged, not a phone or tablet), which `continue`
+    sets up on first use. `target` is what `continue --on` takes. `online` and `os` come
+    from Tailscale and are None for a machine it does not list. Without Tailscale the
+    list is the machines Tern knows.
+    """
+    me, peers = _tailnet(runner, tailscale_bin)
+    here = _tailnet_fqdn(me)
+    machines: List[Dict[str, Any]] = []
+    known: List[Dict[str, Any]] = []
+    for host in list_tern_hosts(runner=runner, tern_bin=tern_bin):
+        address = _bare_host(host["address"]).lower()
+        name = host["name"] or host["address"]
+        peer = next(
+            (p for p in peers
+             if address in (_tailnet_fqdn(p), _tailnet_short(p), *(p.get("TailscaleIPs") or ()))
+             or (host["name"] and host["name"].lower() == _tailnet_short(p))),
+            None,
+        )
+        if peer is not None:
+            known.append(peer)
+        machines.append({
+            "name": name,
+            "target": name,
+            "state": "ready",
+            "online": bool(peer.get("Online")) if peer is not None else None,
+            "os": peer.get("OS") if peer is not None else None,
+        })
+    new: List[Dict[str, Any]] = []
+    owner = me.get("UserID")
+    for peer in peers:
+        short = _tailnet_short(peer)
+        if (
+            owner is None
+            or peer.get("UserID") != owner
+            or peer.get("Tags")
+            or str(peer.get("OS") or "").lower() in _NOT_COMPUTERS
+            or not short
+            or (here and _tailnet_fqdn(peer) == here)
+            or any(peer is k for k in known)
+        ):
+            continue
+        new.append({"name": short, "target": short, "state": "new",
+                    "online": bool(peer.get("Online")), "os": peer.get("OS")})
+    new.sort(key=lambda m: m["name"])
+    return machines + new
 
 
 def ensure_tern_host(host: str, *, runner: Runner, tern_bin: str) -> Tuple[str, str]:
@@ -1014,55 +1115,92 @@ def carry_conversation(store: OutcomeStore, step_id: str, transport: Transport, 
 # -- h. Start the agent on the host and show it ----------------------------------
 
 
-_LIVE_SESSION_PY = '''
+# Where the step's agent is on the host, and which host window a Tern here has open.
+# Prints `window KEY|-`, `attached yes|no`, `state running|absent`, and for a running
+# agent `block ID` and `in KEY|-` (`-` is the host's first window).
+_PLACE_AGENT_PY = '''
 import json, subprocess
-try:
-    out = subprocess.run([os.environ["TERN"], "inspect", "--json"], capture_output=True, text=True, timeout=15).stdout
-    data = json.loads(out or "{}")
-except (OSError, ValueError, subprocess.SubprocessError):
-    data = {}
-for s in (data.get("sessions") or []) if isinstance(data, dict) else []:
-    if isinstance(s, dict) and str(s.get("name") or "") == sys.argv[1]:
-        for tab in s.get("tabs") or []:
-            for b in tab.get("blocks") or []:
-                if isinstance(b, dict) and b.get("live", b.get("exited") is None):
-                    sys.exit(0)
-sys.exit(1)
+
+def inspect(window):
+    try:
+        out = subprocess.run([os.environ["TERN"], "inspect", "--json", "--window", window],
+                             capture_output=True, text=True, timeout=15).stdout
+        data = json.loads(out or "{}")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        data = {}
+    return data if isinstance(data, dict) else {}
+
+def live_block(window):
+    for s in inspect(window).get("sessions") or []:
+        if isinstance(s, dict) and str(s.get("name") or "") == sys.argv[1]:
+            for tab in s.get("tabs") or []:
+                for b in tab.get("blocks") or []:
+                    if isinstance(b, dict) and b.get("live", b.get("exited") is None):
+                        return str(b.get("id"))
+    return None
+
+shown = [str(c.get("window") or "") for c in inspect("").get("clients") or []
+         if isinstance(c, dict) and c.get("kind") == "remote"]
+target = shown[0] if shown else ""
+print("window " + (target or "-"))
+print("attached " + ("yes" if shown else "no"))
+for window in dict.fromkeys([target, ""] + shown):
+    block = live_block(window)
+    if block:
+        print("state running")
+        print("block " + block)
+        print("in " + (window or "-"))
+        break
+else:
+    print("state absent")
 '''
 
 
 def start_agent_on_host(transport: Transport, ctx: HostContext, step_id: str, *,
                         attach_runner: Callable[[Sequence[str], float], int], can_attach: bool,
                         tern_bin: str) -> Tuple[str, str]:
-    """Start the step's agent in the host's Tern so it outlives the connection, then show it here.
+    """Start the step's agent in the host's Tern so it outlives the connection, and put it
+    where the user looks.
 
-    On the host: `tern daemon --login` (starts the session daemon if none runs);
-    unless `tern inspect --json` already shows a session named after the step with
-    a live block, the host's own CLI runs `launch STEP --tern --session-name STEP`,
-    i.e. `tern new session STEP --json --cwd DIR --keep-open -- env OUTCOMES_*=… omp …`
-    with the host's paths. Here: `tern remote attach HOST`, which only works from a
-    Tern pane or a real terminal; elsewhere the user gets the command to run.
+    On the host: `tern daemon --login` (starts the session daemon if none runs). The agent
+    belongs in the host window a Tern here has open (a `remote` client of the host's
+    daemon), else in the host's first window. A running agent is moved there; otherwise the
+    host's own CLI runs `launch STEP --tern --session-name STEP --window KEY`. With a window
+    open here the agent simply appears in it. With none, `tern remote attach HOST` opens
+    one, which only works from a Tern pane or a real terminal; elsewhere the user gets the
+    command to run.
     """
+    step = shlex.quote(step_id)
     script = _PRELUDE + r'''
 [ -n "$TERN" ] || { echo "no tern"; exit 4; }
 "$TERN" daemon --login </dev/null >/dev/null 2>&1
-if TERN="$TERN" ''' + _py_on_host(_LIVE_SESSION_PY, step_id) + r'''then echo "state running"; else
+INFO=$(TERN="$TERN" ''' + _py_on_host(_PLACE_AGENT_PY, step_id) + r''')
+field() { printf '%s\n' "$INFO" | awk -v k="$1" '$1==k {print $2; exit}'; }
+WIN=$(field window); [ "$WIN" = "-" ] && WIN=""
+if [ "$(field state)" = "running" ]; then
+  IN=$(field in); [ "$IN" = "-" ] && IN=""
+  if [ "$IN" != "$WIN" ]; then "$TERN" move --window "$IN" "$(field block)" window "$WIN" --whole-tab </dev/null >/dev/null 2>&1 || true; fi
+  echo "state running"
+else
 ''' + (
         # A step without repositories works in the host's home folder, not beside this code.
-        f'TERN_BIN="$TERN" OMP_BIN="$OMP" OUTCOMES_REPOS_ROOT="$HOME" python3 "$HOME/{OUTCOMES_REL}/cli/outcomes.py" '
-        f"launch {shlex.quote(step_id)} --tern --session-name {shlex.quote(step_id)} || exit 1\n"
-        "echo 'state started'\nfi\n"
-        # The host's window may be showing another session: put this agent in front,
-        # so the window that attaches opens on it.
-        f'"$TERN" focus {shlex.quote(step_id + "/omp")} </dev/null >/dev/null 2>&1 || true\n'
+        f'  TERN_BIN="$TERN" OMP_BIN="$OMP" OUTCOMES_REPOS_ROOT="$HOME" python3 "$HOME/{OUTCOMES_REL}/cli/outcomes.py" '
+        f'launch {step} --tern --session-name {step} --window "$WIN" || exit 1\n'
+        "  echo 'state started'\nfi\n"
+        # The window may be showing another session: put this agent in front.
+        f'"$TERN" focus --window "$WIN" {shlex.quote(step_id + "/omp")} </dev/null >/dev/null 2>&1 || true\n'
+        'echo "attached $(field attached)"\n'
     )
     started = transport.run(script, timeout=120)
     if started.status == 4:
         raise StepFailed(f"Tern is not installed on {ctx.host}. Run `tern remote setup {ctx.host}`, then run this again.")
     if not started.ok:
         raise StepFailed(f"Could not start the step's agent on {ctx.host}: {started.error}")
-    running = _fields(started.stdout).get("state") == "running"
+    info = _fields(started.stdout)
+    running = info.get("state") == "running"
     how = f"its agent already runs in Tern on {ctx.host}" if running else f"started its agent in Tern on {ctx.host}"
+    if info.get("attached") == "yes":
+        return ("skipped" if running else "done"), f"{how}; it is in the {ctx.host} window you have open"
     command = f"tern remote attach {ctx.host}"
     if not can_attach:
         return ("skipped" if running else "done"), f"{how}; to see it here, run in Tern: {command}"

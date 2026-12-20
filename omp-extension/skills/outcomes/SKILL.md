@@ -153,7 +153,10 @@ error. For any other stop, relay the line that failed; it says what to do.
 
 To only get a machine ready, `outcomes swarm add MACHINE`. To use it from a
 phone, `outcomes swarm pair MACHINE` shows a code to scan (it works once, for
-10 minutes). `outcomes swarm peers` lists the machines already known.
+10 minutes). `outcomes swarm machines` lists the machines a step can continue
+on: the ones that are ready, then the user's other computers, which are set up
+on first use. In Tern the same list is in each step's menu as "Continue on
+MACHINE".
 
 ## Rules
 

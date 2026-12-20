@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 import uuid
@@ -32,6 +33,7 @@ from outcomes_core.remote import (
     carry_conversation,
     ensure_tern_host,
     ensure_tools,
+    list_machines,
     pair_phone,
     parse_tern_hosts,
     push_outcomes_code,
@@ -467,7 +469,9 @@ class ContinueTests(unittest.TestCase):
         tern_calls = (self.home / "tern-calls.log").read_text()
         self.assertNotIn("remote install", tern_calls)
         self.assertLess(tern_calls.index("daemon --login"), tern_calls.index("new session"))
-        self.assertIn(f"new session {self.step} --json --cwd {wt} --keep-open -- env OUTCOMES_ACTIVE_ID={self.step}", tern_calls)
+        # No Tern here has the host open: the agent goes to the host's first window (key "").
+        self.assertIn(f"new session {self.step} --window  --json --cwd {wt} --keep-open -- env OUTCOMES_ACTIVE_ID={self.step}", tern_calls)
+        self.assertIn(f"focus --window  {self.step}/omp", tern_calls)
         self.assertIn(f"OUTCOMES_STORE={self.home / '.outcomes' / 'store'}", tern_calls)
         self.assertIn(f"--resume {self.home / '.omp' / 'agent' / 'sessions'}", tern_calls)
 
@@ -637,6 +641,107 @@ class ContinueTests(unittest.TestCase):
         self.assertEqual(tree_state(self.wt), before)
         self.assertEqual(git(self.store.root, "rev-parse", "HEAD"), store_head)
         self.assertEqual(sorted(str(p.relative_to(self.store.root)) for p in self.store.root.rglob("*")), store_files)
+
+
+def tailnet_device(name: str, *, os: str = "linux", online: bool = True, user: int = 1,
+                   tags: List[str] | None = None, dns: str | None = None) -> Dict[str, object]:
+    return {
+        "HostName": name,
+        "DNSName": f"{name}.tail1.ts.net." if dns is None else dns,
+        "OS": os,
+        "Online": online,
+        "UserID": user,
+        "Tags": tags,
+        "TailscaleIPs": ["100.64.0.9"],
+    }
+
+
+TERN_HOSTS = "me@studio.tail1.ts.net\tstudio\nci@runner.tail1.ts.net:2222\trunner\nroot@10.0.0.5\tbox\n"
+TAILNET = {
+    "Self": tailnet_device("laptop"),
+    "Peer": {
+        "k1": tailnet_device("mini", os="macOS"),
+        "k2": tailnet_device("studio"),
+        "k3": tailnet_device("runner", online=False, user=2, tags=["tag:ci"]),
+        "k4": tailnet_device("attic", online=False),
+        "k5": tailnet_device("My Phone", os="iOS", dns="my-phone.tail1.ts.net."),
+        "k6": tailnet_device("tablet", os="android"),
+        "k7": tailnet_device("server", tags=["tag:server"]),
+        "k8": tailnet_device("colleague", user=2),
+        "k9": tailnet_device("laptop"),
+        "k10": tailnet_device("nas", dns=""),
+    },
+}
+
+
+def machines_runner(tailscale: RunResult, tern: RunResult = RunResult(0, TERN_HOSTS)):
+    def run(argv: Sequence[str], timeout: float) -> RunResult:
+        if list(argv[1:]) == ["status", "--json"]:
+            return tailscale
+        if list(argv[1:]) == ["remote", "hosts"]:
+            return tern
+        raise AssertionError(f"unexpected call {list(argv)}")
+
+    return run
+
+
+class MachinesTests(unittest.TestCase):
+    def machines(self, tailscale: RunResult, **kwargs):
+        return list_machines(runner=machines_runner(tailscale, **kwargs), tern_bin="tern", tailscale_bin="tailscale")
+
+    def test_ready_machines_first_then_the_users_other_computers(self) -> None:
+        found = self.machines(RunResult(0, json.dumps(TAILNET)))
+        self.assertEqual(found, [
+            # Tern knows these: ready, also when tagged or not on the tailnet at all.
+            {"name": "studio", "target": "studio", "state": "ready", "online": True, "os": "linux"},
+            {"name": "runner", "target": "runner", "state": "ready", "online": False, "os": "linux"},
+            {"name": "box", "target": "box", "state": "ready", "online": None, "os": None},
+            # The user's other computers; no phone, tablet, tagged machine, somebody
+            # else's machine, or this machine.
+            {"name": "attic", "target": "attic", "state": "new", "online": False, "os": "linux"},
+            {"name": "mini", "target": "mini", "state": "new", "online": True, "os": "macOS"},
+            {"name": "nas", "target": "nas", "state": "new", "online": True, "os": "linux"},
+        ])
+
+    def test_without_tailscale_the_list_is_what_tern_knows(self) -> None:
+        only_tern = [
+            {"name": name, "target": name, "state": "ready", "online": None, "os": None}
+            for name in ("studio", "runner", "box")
+        ]
+        for tailscale in (RunResult(127, "", "tailscale: not found"), RunResult(1, "", "Tailscale is stopped."),
+                          RunResult(0, "not json"), RunResult(0, "[]")):
+            self.assertEqual(self.machines(tailscale), only_tern, tailscale)
+
+    def test_without_tern_the_users_computers_are_still_listed_as_new(self) -> None:
+        found = self.machines(RunResult(0, json.dumps(TAILNET)), tern=RunResult(1, "", "no daemon"))
+        self.assertEqual([(m["name"], m["state"]) for m in found],
+                         [("attic", "new"), ("mini", "new"), ("nas", "new"), ("studio", "new")])
+
+
+class ContinueTabTests(unittest.TestCase):
+    def test_the_tab_runs_continue_by_absolute_paths_in_the_window_that_asked(self) -> None:
+        cli = REPO_ROOT / "cli" / "outcomes.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            store = OutcomeStore(Path(tmp).resolve() / "store")
+            step = store.create_outcome("Ship the thing")["outcome"]["id"]
+            before = git(store.root, "rev-parse", "HEAD")
+
+            def tab_cmd(*window: str) -> List[str]:
+                res = subprocess.run(
+                    [sys.executable, str(cli), "--store", str(store.root), "--json",
+                     "swarm", "continue", step, "--on", "studio", "--tern", *window, "--dry-run"],
+                    capture_output=True, text=True, check=True,
+                )
+                return json.loads(res.stdout)["cmd"]
+
+            cmd = tab_cmd("--window", "w7")
+            run = [sys.executable, str(cli), "--store", str(store.root), "swarm", "continue", step, "--on", "studio"]
+            self.assertEqual(cmd[1:], ["new", "tab", "--window", "w7", "--", *run])
+            self.assertTrue(os.path.isabs(cmd[6]) and os.path.isabs(cmd[7]), cmd)
+            # "" is a real key (Tern's first window); no key leaves the choice to Tern.
+            self.assertEqual(tab_cmd("--window", "")[1:6], ["new", "tab", "--window", "", "--"])
+            self.assertEqual(tab_cmd()[1:4], ["new", "tab", "--"])
+            self.assertEqual(git(store.root, "rev-parse", "HEAD"), before)
 
 
 if __name__ == "__main__":
