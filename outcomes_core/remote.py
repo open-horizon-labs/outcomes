@@ -1467,8 +1467,9 @@ def pair_phone(transport: Transport) -> int:
 
 # -- The whole move --------------------------------------------------------------
 
-ADD_STEPS = ("reach", "tern-host", "at-boot", "phones", "tools", "sign-in", "outcomes")
-# Signs the host in to the providers this computer uses; see `signin.sign_in_host`.
+ADD_STEPS = ("reach", "tern-host", "at-boot", "phones", "tools", "sign-in", "github", "outcomes")
+# Signs the host in to the providers this computer uses (`signin.sign_in_host`) or to
+# GitHub (`signin.github_sign_in`).
 SignIn = Callable[["Transport", "HostContext"], Tuple[str, str]]
 CONTINUE_STEPS = ADD_STEPS + ("tree", "work", "conversation", "agent", "note")
 Action = Callable[[], Tuple[str, str]]
@@ -1505,6 +1506,8 @@ def _dry_add(host: str, source_repo: Path) -> List[Tuple[str, Action]]:
         ("tools", f"would check git and python3 on {host} and install this machine's omp version into ~/.local/bin if omp is missing"),
         ("sign-in", f"would have {host} sign in to the providers this computer uses, each with a login of its own: "
                     "you approve in your browser here, nothing is copied"),
+        ("github", f"would have {host} sign in to GitHub with gh if it is not (installing gh without sudo if missing): "
+                   "you type its one-time code on GitHub's page here, no token is copied"),
         ("outcomes", f"would push Outcomes {head} to ~/{OUTCOMES_REL} on {host} and link its omp and Tern plugins"),
     ]
     return [(step, lambda d=detail: ("skipped", f"dry run: {d}")) for step, detail in plan]
@@ -1539,7 +1542,7 @@ def _dry_continue(store: OutcomeStore, step_id: str, host: str, *, worktrees: Wo
 
 def _add_actions(host: str, transport: Transport, ctx: HostContext, *, source_repo: Path, runner: Runner,
                  tern: str, omp: str, release: OmpRelease, phone_keys: Sequence[str] = (),
-                 sign_in: Optional[SignIn] = None) -> List[Tuple[str, Action]]:
+                 sign_in: Optional[SignIn] = None, github: Optional[SignIn] = None) -> List[Tuple[str, Action]]:
     return [
         ("reach", lambda: reach_host(transport, ctx)),
         ("tern-host", lambda: ensure_tern_host(host, runner=runner, tern_bin=tern)),
@@ -1547,6 +1550,7 @@ def _add_actions(host: str, transport: Transport, ctx: HostContext, *, source_re
         ("phones", lambda: share_phones(transport, ctx, phone_keys)),
         ("tools", lambda: ensure_tools(transport, ctx, runner=runner, omp_bin=omp, omp_release=release)),
         ("sign-in", lambda: sign_in(transport, ctx) if sign_in else ("skipped", "left as it is")),
+        ("github", lambda: github(transport, ctx) if github else ("skipped", "left as it is")),
         ("outcomes", lambda: push_outcomes_code(transport, ctx, source_repo=source_repo)),
     ]
 
@@ -1562,6 +1566,7 @@ def add_host(
     omp_release: Optional[OmpRelease] = None,
     phone_keys: Sequence[str] = (),
     sign_in: Optional[SignIn] = None,
+    github: Optional[SignIn] = None,
     dry_run: bool = False,
     emit: Callable[[str], None] = print,
 ) -> Dict[str, Any]:
@@ -1573,7 +1578,7 @@ def add_host(
         actions = _add_actions(host, transport, HostContext(host=host), source_repo=source_repo, runner=runner,
                                tern=tern_bin or resolve_tern_bin() or "tern", omp=omp_bin or resolve_omp_bin(),
                                release=omp_release or (lambda v: fetch_omp_release(v, runner=runner)),
-                               phone_keys=phone_keys, sign_in=sign_in)
+                               phone_keys=phone_keys, sign_in=sign_in, github=github)
     if _run_steps(report, actions, emit):
         emit(f"To pair another phone with {host}: outcomes swarm pair {host}")
     return report
@@ -1598,6 +1603,7 @@ def continue_on(
     omp_release: Optional[OmpRelease] = None,
     phone_keys: Sequence[str] = (),
     sign_in: Optional[SignIn] = None,
+    github: Optional[SignIn] = None,
     dry_run: bool = False,
     emit: Callable[[str], None] = print,
 ) -> Dict[str, Any]:
@@ -1619,7 +1625,7 @@ def continue_on(
     actions = _add_actions(
         host, transport, ctx, source_repo=source_repo, runner=runner, tern=tern,
         omp=omp_bin or resolve_omp_bin(), release=omp_release or (lambda v: fetch_omp_release(v, runner=runner)),
-        phone_keys=phone_keys, sign_in=sign_in,
+        phone_keys=phone_keys, sign_in=sign_in, github=github,
     ) + [
         ("tree", lambda: sync_store(store, transport, ctx)),
         ("work", lambda: carry_work(store, step_id, transport, ctx, worktrees=worktrees, local_host_id=here,

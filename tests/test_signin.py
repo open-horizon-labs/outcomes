@@ -11,7 +11,7 @@ from urllib.parse import quote
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from outcomes_core.remote import HostContext, RunResult  # noqa: E402
-from outcomes_core.signin import answer_matches, login_link, sign_in_host  # noqa: E402
+from outcomes_core.signin import GITHUB_DEVICE_PAGE, answer_matches, github_sign_in, login_link, sign_in_host  # noqa: E402
 
 
 def free_port() -> int:
@@ -101,13 +101,15 @@ class SignInHostTests(unittest.TestCase):
 
     def sign_in(self, host: FakeHost, *, providers, output: str, open_url, wait: float = 5.0, has_screen: bool = True):
         return sign_in_host(host, HostContext(host="vm"), providers=providers, start=self.start(output),
-                            open_url=open_url, emit=self.lines.append, wait=wait, has_screen=has_screen)
+                            open_url=open_url, tell=lambda title, body: self.lines.append(title),
+                            emit=self.lines.append, wait=wait, has_screen=has_screen)
 
     def test_approving_in_the_browser_signs_the_machine_in_with_its_own_login(self):
         output = omp_output("https://auth.stencil.so/oauth/authorize", self.redirect)
         status, detail = self.sign_in(FakeHost(), providers=["stencil"], output=output,
                                       open_url=self.browser("code=c0de&state=st4te"))
         self.assertEqual((status, detail), ("done", "vm signed in to stencil with logins of its own"))
+        self.assertIn("setting up vm: approve Stencil", self.lines[0])
         self.assertEqual(self.logins[0].answers, [f"{self.redirect}?code=c0de&state=st4te"])
         self.assertTrue(self.logins[0].closed)
 
@@ -148,6 +150,110 @@ class SignInHostTests(unittest.TestCase):
         self.assertEqual(status, "skipped")
         self.assertIn("vm still needs stencil", detail)
         self.assertEqual(self.logins, [])
+
+
+class GhLogin:
+    """Stands in for `gh auth login --web` on the other machine."""
+
+    def __init__(self, result: Optional[int]) -> None:
+        self.result = result
+        self.closed = False
+
+    def output(self) -> str:
+        return "\n! First copy your one-time code: AB12-CD34\nOpen this URL to continue in your web browser: https://github.com/login/device\n"
+
+    def running(self) -> bool:
+        return True
+
+    def wait(self, seconds: float) -> Optional[int]:
+        return self.result
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class GhHost:
+    """A machine whose gh is `missing`, `signed-out` or `signed-in`; keeps the scripts it was sent."""
+
+    def __init__(self, gh: str) -> None:
+        self.gh = gh
+        self.scripts: List[str] = []
+
+    def run(self, script: str, timeout: float = 60) -> RunResult:
+        self.scripts.append(script)
+        if "auth status" in script:
+            return RunResult(0, f"gh {self.gh}\n")
+        return RunResult(0, "ok\n")
+
+
+class GithubSignInTests(unittest.TestCase):
+    def setUp(self):
+        self.lines: List[str] = []
+        self.opened: List[str] = []
+        self.copied: List[str] = []
+        self.login = GhLogin(0)
+
+    def here(self, signed_in: bool = True):
+        def runner(argv, timeout):
+            if list(argv[1:3]) == ["auth", "status"]:
+                return RunResult(0 if signed_in else 1, "")
+            return RunResult(0, "gh version 2.106.1 (2026-12-03)\n")
+        return runner
+
+    def browser(self, url: str) -> bool:
+        """Keeps what the opened page says: the page is gone once the step ends."""
+        with urllib.request.urlopen(url) as page:
+            self.opened.append(page.read().decode())
+        return True
+
+    def sign_in(self, host: GhHost, **kwargs):
+        return github_sign_in(
+            host, HostContext(host="vm"), runner=kwargs.pop("runner", self.here()), start=lambda transport: self.login,
+            open_url=self.browser, copy=lambda text: self.copied.append(text) or True,
+            tell=lambda title, body: self.lines.append(title), emit=self.lines.append, wait=1.0, has_screen=True, **kwargs,
+        )
+
+    def test_the_machine_signs_in_itself_and_the_code_is_typed_here(self):
+        host = GhHost("signed-out")
+        status, detail = self.sign_in(host)
+        self.assertEqual(status, "done", detail)
+        self.assertEqual(self.copied, ["AB12-CD34"])
+        # The tab that opens says which machine asks, why, the code, and leads on to GitHub.
+        page = self.opened[0]
+        for said in ("Setting up vm", "push and open pull requests", "AB12-CD34", "already on your clipboard",
+                     f'href="{GITHUB_DEVICE_PAGE}"'):
+            self.assertIn(said, page)
+        self.assertIn("setting up vm: enter the code AB12-CD34", self.lines[0])
+        self.assertTrue(any("auth setup-git" in s for s in host.scripts))
+        self.assertFalse(any("releases/download" in s for s in host.scripts))
+        self.assertTrue(self.login.closed)
+
+    def test_gh_is_installed_first_when_the_machine_has_none(self):
+        host = GhHost("missing")
+        status, detail = self.sign_in(host)
+        self.assertEqual(status, "done", detail)
+        install = next(s for s in host.scripts if "releases/download" in s)
+        self.assertTrue(install.startswith("V=2.106.1\n"))
+
+    def test_machine_already_signed_in_is_left_alone(self):
+        status, detail = self.sign_in(GhHost("signed-in"))
+        self.assertEqual((status, self.opened), ("skipped", []))
+        self.assertIn("already signed in", detail)
+
+    def test_nothing_happens_when_this_computer_has_no_github_login(self):
+        host = GhHost("signed-out")
+        status, _ = self.sign_in(host, runner=self.here(signed_in=False))
+        self.assertEqual((status, host.scripts), ("skipped", []))
+
+    def test_nobody_typing_the_code_is_a_warning(self):
+        self.login = GhLogin(None)
+        host = GhHost("signed-out")
+        status, detail = self.sign_in(host)
+        self.assertEqual(status, "skipped")
+        self.assertIn("nobody entered the code", detail)
+        self.assertFalse(any("auth setup-git" in s for s in host.scripts))
+        self.assertTrue(host.scripts[-1].startswith("pkill "), "the machine's waiting sign-in is stopped")
+        self.assertTrue(self.login.closed)
 
 
 if __name__ == "__main__":

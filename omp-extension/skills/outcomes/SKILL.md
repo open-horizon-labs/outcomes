@@ -149,7 +149,11 @@ give the user that command to run in Tern.
 
 A `sign-in:` line that says to approve in the browser means a tab opened in the
 user's browser on this computer: tell them to approve it there. That signs the
-other machine in with a login of its own; nothing is copied. A provider whose
+other machine in with a login of its own; nothing is copied. A `github:` line
+with a code means the same for GitHub: a tab opened that shows the code and why,
+and the user enters it on GitHub. The command waits while the user does this, so
+tell them before you run it that browser tabs will open asking them to approve
+the new machine. A provider whose
 page shows a code to type in is finished by the user in a terminal with
 `outcomes swarm sign-in MACHINE PROVIDER`.
 

@@ -51,7 +51,7 @@ from outcomes_core.remote import (  # noqa: E402
     pair_phone,
     paired_phone_keys,
 )
-from outcomes_core.signin import sign_in_by_hand, sign_in_host  # noqa: E402
+from outcomes_core.signin import github_sign_in, sign_in_by_hand, sign_in_host  # noqa: E402
 from outcomes_core.tether_client import local_peer_name  # noqa: E402
 from outcomes_core.store import OH_ADVERSARIAL_KINDS, OH_STAGE_ORDER  # noqa: E402
 
@@ -644,9 +644,24 @@ def _ssh_for(host: str) -> SshTransport:
     return SshTransport(host)
 
 
-def _sign_in(emit):
-    """The sign-in step for add and continue: approve in the browser here, nothing copied."""
-    return lambda transport, ctx: sign_in_host(transport, ctx, emit=emit)
+def _sign_ins(emit) -> Dict[str, Any]:
+    """The sign-in and github steps for add and continue: each machine signs in itself,
+    the approval happens in the browser here, nothing is copied. When nobody was there
+    to approve the first, the second does not wait for them either."""
+    away = []
+
+    def sign_in(transport, ctx):
+        status, detail = sign_in_host(transport, ctx, emit=emit)
+        if "nobody approved" in detail:
+            away.append(True)
+        return status, detail
+
+    def github(transport, ctx):
+        if away:
+            return "skipped", f"warning: nobody is at the browser; sign {ctx.host} in to GitHub later with `outcomes swarm sign-in {ctx.host}`"
+        return github_sign_in(transport, ctx, emit=emit)
+
+    return {"sign_in": sign_in, "github": github}
 
 
 def _sign_in_cmd(args: argparse.Namespace) -> int:
@@ -654,10 +669,15 @@ def _sign_in_cmd(args: argparse.Namespace) -> int:
     shows a code are finished right here."""
     transport = _ssh_for(args.host)
     by_hand = (lambda provider: sign_in_by_hand(transport, provider) == 0) if sys.stdin.isatty() else None
-    status, detail = sign_in_host(transport, HostContext(host=args.host), providers=args.providers,
-                                  by_hand=by_hand, emit=_step_printer(False))
-    print(f"sign-in: {status} - {detail}")
-    return 1 if detail.startswith("warning:") else 0
+    ctx = HostContext(host=args.host)
+    status, detail = sign_in_host(transport, ctx, providers=args.providers, by_hand=by_hand, emit=_step_printer(False))
+    print(f"sign-in: {status} - {detail}", flush=True)
+    warned = detail.startswith("warning:")
+    if not args.providers:
+        status, detail = github_sign_in(transport, ctx, emit=_step_printer(False))
+        print(f"github: {status} - {detail}", flush=True)
+        warned = warned or detail.startswith("warning:")
+    return 1 if warned else 0
 
 
 def _continue_cmd(store: OutcomeStore, args: argparse.Namespace) -> int:
@@ -673,7 +693,7 @@ def _continue_cmd(store: OutcomeStore, args: argparse.Namespace) -> int:
         worktrees=WorktreeRegistry(default_registry_path()),
         sessions=SessionRegistry(default_sessions_path()),
         phone_keys=paired_phone_keys(),
-        sign_in=_sign_in(_step_printer(as_json)),
+        **_sign_ins(_step_printer(as_json)),
         dry_run=args.dry_run,
         emit=_step_printer(as_json),
     )
@@ -883,7 +903,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_sw_add.add_argument("--dry-run", action="store_true", help="Print the steps it would take; change nothing")
     p_sw_add.add_argument("--json", dest="cmd_json", action="store_true", help="Print the report as JSON")
     add_continue_args(swarm_sub.add_parser("continue", help="Keep going on a step on another machine: add it, then move the step there"))
-    p_sw_signin = swarm_sub.add_parser("sign-in", help="Sign a machine in to the providers this computer uses: you approve in your browser, nothing is copied")
+    p_sw_signin = swarm_sub.add_parser("sign-in", help="Sign a machine in to the providers this computer uses, and to GitHub: you approve in your browser, nothing is copied")
     p_sw_signin.add_argument("host", help="[user@]HOST[:PORT] as your ssh knows it")
     p_sw_signin.add_argument("providers", nargs="*", help="Only these providers (default: every one this computer is signed in to)")
     p_sw_pair = swarm_sub.add_parser("pair", help="Show a code that pairs a phone with a machine (works once, for 10 minutes)")
@@ -1228,7 +1248,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             if args.swarm_cmd == "add":
                 as_json = args.json or args.cmd_json
                 report = add_host(args.host, _ssh_for(args.host), source_repo=REPO_ROOT,
-                                  phone_keys=paired_phone_keys(), sign_in=_sign_in(_step_printer(as_json)),
+                                  phone_keys=paired_phone_keys(), **_sign_ins(_step_printer(as_json)),
                                   dry_run=args.dry_run, emit=_step_printer(as_json))
                 return _finish_report(report, as_json)
             if args.swarm_cmd == "sign-in":
