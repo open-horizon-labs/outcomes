@@ -1,0 +1,11 @@
+{
+  "name": "@open-horizon-labs/outcomes-omp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Tern-native Outcome-first S&T plugin for omp (@oh-my-pi/pi-tui overlay, widget, checkpoints, and Tern tab launcher)",
+  "omp": {
+    "extensions": [
+      "./outcomes-plugin.tsx"
+    ]
+  }
+}

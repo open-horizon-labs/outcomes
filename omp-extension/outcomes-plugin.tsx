@@ -1,0 +1,897 @@
+/** @jsxImportSource @oh-my-pi/pi-tui */
+/**
+ * Tern-native `omp` Outcome Plugin (`@oh-my-pi/pi-tui` JSX + TSP nodes).
+ *
+ * Grounded in Goldratt's / Muness's Strategy & Tactics (S&T) Trees:
+ * - `/outcomes` (and `Alt+O`) opens a native `pi-tui` JSX overlay (`ctx.ui.custom` with `{ overlay: true }`)
+ *   supporting N-level zoomable S&T tree traversal:
+ *   * Root overview (focusId == null) -> zoom into any Step X (`→`/`l`)
+ *   * Zoomed view: progressive Ancestor Spine (depth 0..d-1, no parent siblings), full S&T Step card
+ *     (Strategy, Tactic, Necessity, Tactic Justification, Sufficiency), and direct children (`+ Nest S&T step`
+ *     available even at leaves).
+ *   * Every level supports: Bind here (`b`), Open existing session (`o`), Start new session (`N`),
+ *     Edit S&T (`e`), Nest S&T step (`s`), Steer (`t`), Pause (`p`), Promote (`P`), Archive (`x`).
+ * - Pinned widget (`ctx.ui.setWidget("outcomes", ..., { placement: "aboveEditor" })`) shows bound step + depth.
+ * - `context` hook injects the bound Outcome Context Pack without polluting the transcript.
+ * - `session_start` & `agent_end` record real `omp` session ID + `$TERN_PANE` in `sessions.json` and
+ *   emit fast (<50ms) deterministic boundary checkpoints back to the Outcome Store.
+ */
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { spawn, spawnSync } from "node:child_process";
+import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
+import { computed, signal } from "@oh-my-pi/pi-tui";
+
+interface SessionState {
+	hasExisting?: boolean;
+	hasLivePane?: boolean;
+	livePaneId?: string | null;
+	working?: boolean;
+	savedSessionId?: string | null;
+	savedCwd?: string | null;
+	tetherChatId?: string | null;
+	peer?: string | null;
+	summary?: string;
+}
+
+interface OutcomeCoherence {
+	directChildren?: number;
+	descendantCount?: number;
+	activeChildren: number;
+	needsJudgment: boolean;
+	decisionPrompt?: string;
+	pendingDecisions?: Array<{ id: string; title: string; question?: string }>;
+	blocked: boolean;
+	blockedSteps?: Array<{ id: string; title: string; reason?: string }>;
+	stGaps: string[];
+	driftFlags: string[];
+	sufficiencySummary?: string;
+	checkpointCount: number;
+	latestCheckpoint?: {
+		recordedAt: string;
+		hostId: string;
+		lastDecision?: string;
+		openBlocker?: string;
+		nextStep?: string;
+	} | null;
+}
+
+interface OutcomeNode {
+	id: string;
+	title: string;
+	parentId: string | null;
+	depth: number;
+	strategy: string;
+	tactic: string;
+	disposition: string;
+	status: string;
+	ohStage: string;
+	necessity: string;
+	parallelAssumption: string;
+	sufficiency?: string;
+	sufficiencyGroup: string;
+	invalidationSignal: string;
+	repos: Array<{ name: string; role: string; localPath?: string }>;
+	capabilityTags: string[];
+	peer?: string;
+	session?: SessionState;
+	coherence?: OutcomeCoherence;
+}
+
+interface OutcomeSnapshot {
+	revision: number;
+	activeRootCount: number;
+	tetherOnline?: boolean;
+	nodes: OutcomeNode[];
+}
+
+interface OverlayAction {
+	kind:
+		| "bind"
+		| "open_existing"
+		| "start_new"
+		| "add_root"
+		| "nest"
+		| "edit_st"
+		| "steer"
+		| "pause"
+		| "archive"
+		| "promote";
+	node?: OutcomeNode;
+	revision: number;
+	focusId?: string | null;
+}
+
+function gitProbe(cwd: string, args: string[]): string {
+	try {
+		const res = spawnSync("git", ["-C", cwd, ...args], {
+			encoding: "utf8",
+			timeout: 800,
+			stdio: ["ignore", "pipe", "ignore"],
+		});
+		return res.status === 0 ? (res.stdout || "").trim() : "";
+	} catch {
+		return "";
+	}
+}
+
+function detectOhStage(cwd: string): string {
+	try {
+		const ohDir = path.join(cwd, ".oh");
+		if (!fs.existsSync(ohDir)) return "";
+		const files = fs
+			.readdirSync(ohDir)
+			.filter(f => f.endsWith(".md"))
+			.map(f => ({ f, mtime: fs.statSync(path.join(ohDir, f)).mtimeMs }))
+			.sort((a, b) => b.mtime - a.mtime);
+		if (!files.length) return "";
+		const text = fs.readFileSync(path.join(ohDir, files[0].f), "utf8");
+		const order = [
+			["## Ship", "ship"],
+			["## Review", "review"],
+			["## Execute", "execute"],
+			["## Solution Space", "solution-space"],
+			["## Problem Weave", "problem-weave"],
+			["## Problem Space", "problem-space"],
+			["## Problem Statement", "problem-statement"],
+			["## Aim", "aim"],
+		] as const;
+		for (const [heading, stage] of order) {
+			if (text.includes(heading)) return stage;
+		}
+	} catch {
+		// Fail open
+	}
+	return "";
+}
+
+function statusCue(node: OutcomeNode): { label: string; style: string } {
+	const coh = node.coherence;
+	if (node.status === "blocked") return { label: "BLOCKED", style: "error" };
+	if (node.status === "needs_judgment") return { label: "DECISION NEEDED", style: "warning" };
+	if (coh?.blockedSteps && coh.blockedSteps.length > 0) {
+		return { label: `${coh.blockedSteps.length} BLOCKED BELOW`, style: "error" };
+	}
+	if (coh?.pendingDecisions && coh.pendingDecisions.length > 0) {
+		return { label: `${coh.pendingDecisions.length} DECISION BELOW`, style: "warning" };
+	}
+	if (node.status === "active") return { label: "ACTIVE", style: "success" };
+	return { label: node.status.toUpperCase(), style: "dim" };
+}
+
+function ancestorChain(byId: Map<string, OutcomeNode>, id: string): OutcomeNode[] {
+	const chain: OutcomeNode[] = [];
+	let cur = byId.get(id);
+	const seen = new Set<string>([id]);
+	while (cur?.parentId) {
+		if (seen.has(cur.parentId)) break;
+		seen.add(cur.parentId);
+		const parent = byId.get(cur.parentId);
+		if (!parent) break;
+		chain.unshift(parent);
+		cur = parent;
+	}
+	return chain;
+}
+
+export default function outcomesPlugin(pi: ExtensionAPI) {
+	const storeDir = process.env.OUTCOMES_STORE || path.join(os.homedir(), ".outcomes", "store");
+	const cliPath = process.env.OUTCOMES_CLI || path.resolve(__dirname, "..", "cli", "outcomes.py");
+	const hostId = process.env.OUTCOMES_HOST_ID || os.hostname();
+	let activeOutcomeId = (process.env.OUTCOMES_ACTIVE_ID || "").trim();
+	let packPath = (process.env.OUTCOMES_PACK_PATH || "").trim();
+	let injected = false;
+
+	function runCli(args: string[]): { ok: boolean; stdout: string; stderr: string } {
+		const res = spawnSync("python3", [cliPath, "--store", storeDir, ...args], {
+			encoding: "utf8",
+			timeout: 6000,
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+		return {
+			ok: res.status === 0,
+			stdout: (res.stdout || "").trim(),
+			stderr: (res.stderr || "").trim(),
+		};
+	}
+
+	function loadSnapshot(includeArchived = false): OutcomeSnapshot | null {
+		const args = ["--json", "list"];
+		if (includeArchived) args.push("--all");
+		const res = runCli(args);
+		if (!res.ok || !res.stdout) return null;
+		try {
+			return JSON.parse(res.stdout) as OutcomeSnapshot;
+		} catch {
+			return null;
+		}
+	}
+
+	function recordLiveSession(outcomeId: string, ctx: ExtensionContext) {
+		if (!outcomeId) return;
+		const sid = String(ctx.sessionManager?.getSessionId?.() || "");
+		const paneId = (process.env.TERN_PANE || "").trim();
+		const args = [cliPath, "--store", storeDir, "session-record", outcomeId, "--cwd", ctx.cwd];
+		if (sid) args.push("--session-id", sid);
+		if (paneId) args.push("--pane-id", paneId);
+		try {
+			const child = spawn("python3", args, { stdio: "ignore", detached: true });
+			child.unref();
+		} catch {
+			// Never block session lifecycle
+		}
+	}
+
+	function resolveOutcomeForCwd(cwd: string): string {
+		if (activeOutcomeId) return activeOutcomeId;
+		const res = runCli(["match-cwd", cwd]);
+		if (res.ok && res.stdout) {
+			activeOutcomeId = res.stdout;
+			packPath = path.join(storeDir, "packs", activeOutcomeId, "general.md");
+		}
+		return activeOutcomeId;
+	}
+
+	function updateWidget(ctx: ExtensionContext) {
+		if (!ctx.hasUI) return;
+		const oid = resolveOutcomeForCwd(ctx.cwd);
+		if (!oid) {
+			ctx.ui.setWidget("outcomes", undefined);
+			ctx.ui.setStatus?.("outcomes", "outcome:unbound");
+			return;
+		}
+		const snap = loadSnapshot(false);
+		const node = snap?.nodes.find(n => n.id === oid);
+		ctx.ui.setStatus?.("outcomes", `outcome:${oid}`);
+		if (!node) {
+			ctx.ui.setWidget("outcomes", [`Outcome: ${oid}`], { placement: "aboveEditor" });
+			return;
+		}
+		const cue = statusCue(node);
+		const blocker = node.coherence?.latestCheckpoint?.openBlocker;
+		const gaps = node.coherence?.stGaps?.length ?? 0;
+		ctx.ui.setWidget(
+			"outcomes",
+			() => (
+				<row>
+					<text
+						spans={[
+							{ t: `L${node.depth} [${cue.label}] `, s: cue.style },
+							{ t: node.title, s: "bold" },
+							{ t: ` · ${node.disposition} · ${node.ohStage || "aim"}`, s: "dim" },
+							...(gaps > 0 ? [{ t: ` · ${gaps} S&T gap(s)`, s: "warning" }] : []),
+							...(blocker ? [{ t: ` · BLOCKER: ${blocker}`, s: "error" }] : []),
+						]}
+					/>
+				</row>
+			),
+			{ placement: "aboveEditor" },
+		);
+	}
+
+	function emitCheckpoint(cwd: string, sessionId: string, decision: string) {
+		if (!activeOutcomeId) return;
+		const branch = gitProbe(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]);
+		const head = gitProbe(cwd, ["rev-parse", "--short", "HEAD"]);
+		const dirty = Boolean(gitProbe(cwd, ["status", "--porcelain"]));
+		const ohStage = detectOhStage(cwd);
+		const paneId = (process.env.TERN_PANE || "").trim();
+		const args = [
+			cliPath,
+			"--store",
+			storeDir,
+			"checkpoint",
+			activeOutcomeId,
+			"--session-id",
+			sessionId,
+			"--host-id",
+			hostId,
+			"--cwd",
+			cwd,
+			"--branch",
+			branch,
+			"--head",
+			head,
+			"--oh-stage",
+			ohStage,
+			"--decision",
+			decision.slice(0, 240),
+			"--surface",
+			"pc-omp-plugin",
+		];
+		if (paneId) args.push("--pane-id", paneId);
+		if (dirty) args.push("--dirty");
+		try {
+			const child = spawn("python3", args, { stdio: "ignore", detached: true });
+			child.unref();
+		} catch {
+			// Never block agent_end
+		}
+	}
+
+	async function launchInTern(ctx: ExtensionContext, node: OutcomeNode, mode: "open" | "new" | "auto"): Promise<void> {
+		const res = runCli(["--json", "launch", node.id, "--mode", mode, "--tern"]);
+		if (res.ok) {
+			try {
+				const parsed = JSON.parse(res.stdout) as { sessionMode?: string; cwd?: string };
+				const verb =
+					parsed.sessionMode === "focus_pane"
+						? "Focused live session"
+						: parsed.sessionMode === "resume_session"
+							? "Resumed saved session"
+							: "Started new session";
+				ctx.ui.notify(`${verb} for '${node.title}' (${parsed.cwd || ""})`, "info");
+				return;
+			} catch {
+				ctx.ui.notify(`Opened session for '${node.title}' in Tern`, "info");
+				return;
+			}
+		}
+		ctx.ui.notify(res.stderr || `Could not launch session for ${node.title}`, "error");
+	}
+
+	async function openOutcomesOverlay(ctx: ExtensionContext): Promise<void> {
+		if (!ctx.hasUI) {
+			const snap = loadSnapshot(false);
+			ctx.ui.notify(snap ? `Outcomes: ${snap.nodes.length}` : "Outcome store unavailable", "info");
+			return;
+		}
+
+		let keepOpen = true;
+		let persistedFocusId: string | null = activeOutcomeId || null;
+
+		while (keepOpen) {
+			keepOpen = false;
+			const snap = loadSnapshot(false);
+			if (!snap) {
+				ctx.ui.notify(`Could not read Outcome Store at ${storeDir}`, "error");
+				return;
+			}
+
+			const byId = new Map<string, OutcomeNode>();
+			const byParent = new Map<string | null, OutcomeNode[]>();
+			for (const n of snap.nodes) {
+				byId.set(n.id, n);
+				const pid = n.parentId ?? null;
+				const list = byParent.get(pid) ?? [];
+				list.push(n);
+				byParent.set(pid, list);
+			}
+
+			const initialFocus = persistedFocusId && byId.has(persistedFocusId) ? persistedFocusId : null;
+
+			const action = await ctx.ui.custom<OverlayAction | undefined>(
+				(_ui, _theme, keybindings, done) => {
+					const focusId = signal<string | null>(initialFocus);
+					const visibleList = computed<OutcomeNode[]>(() => {
+						const fid = focusId();
+						return byParent.get(fid) ?? [];
+					});
+					const selectedId = signal<string>(visibleList()[0]?.id ?? "");
+
+					const focusedNode = computed<OutcomeNode | undefined>(() => {
+						const fid = focusId();
+						return fid ? byId.get(fid) : undefined;
+					});
+
+					const activeNode = computed<OutcomeNode | undefined>(() => {
+						const f = focusedNode();
+						if (f) return f;
+						const list = visibleList();
+						return list.find(n => n.id === selectedId()) ?? list[0];
+					});
+
+					const zoomInto = (id: string) => {
+						if (!byId.has(id)) return;
+						focusId.set(id);
+						const kids = byParent.get(id) ?? [];
+						selectedId.set(kids[0]?.id ?? "");
+					};
+
+					const zoomUp = () => {
+						const fid = focusId();
+						if (!fid) return;
+						const cur = byId.get(fid);
+						const parentId = cur?.parentId ?? null;
+						focusId.set(parentId && byId.has(parentId) ? parentId : null);
+						selectedId.set(fid);
+					};
+
+					const handleKey = (key: string): boolean => {
+						if (keybindings.matches(key, "app.interrupt") || key === "escape" || key === "q") {
+							done(undefined);
+							return true;
+						}
+						if (key === "left" || key === "h" || key === "backspace") {
+							zoomUp();
+							return true;
+						}
+						if (key === "0") {
+							const prev = focusId();
+							focusId.set(null);
+							if (prev) {
+								const chain = ancestorChain(byId, prev);
+								selectedId.set(chain[0]?.id ?? prev);
+							}
+							return true;
+						}
+						if (key === "right" || key === "l") {
+							const picked = visibleList().find(n => n.id === selectedId());
+							if (picked) {
+								zoomInto(picked.id);
+								return true;
+							}
+							return false;
+						}
+						if (key === "a") {
+							done({ kind: "add_root", revision: snap.revision, focusId: focusId() });
+							return true;
+						}
+						const cur = activeNode();
+						if (!cur) return false;
+						if (key === "b") {
+							done({ kind: "bind", node: cur, revision: snap.revision, focusId: focusId() });
+							return true;
+						}
+						if (key === "o") {
+							done({
+								kind: cur.session?.hasExisting ? "open_existing" : "start_new",
+								node: cur,
+								revision: snap.revision,
+								focusId: focusId(),
+							});
+							return true;
+						}
+						if (key === "N") {
+							done({ kind: "start_new", node: cur, revision: snap.revision, focusId: focusId() });
+							return true;
+						}
+						if (key === "e") {
+							done({ kind: "edit_st", node: cur, revision: snap.revision, focusId: focusId() });
+							return true;
+						}
+						if (key === "s") {
+							done({ kind: "nest", node: cur, revision: snap.revision, focusId: focusId() });
+							return true;
+						}
+						if (key === "t") {
+							done({ kind: "steer", node: cur, revision: snap.revision, focusId: focusId() });
+							return true;
+						}
+						if (key === "p") {
+							done({ kind: "pause", node: cur, revision: snap.revision, focusId: focusId() });
+							return true;
+						}
+						if (key === "x") {
+							done({ kind: "archive", node: cur, revision: snap.revision, focusId: focusId() });
+							return true;
+						}
+						if (key === "P") {
+							done({ kind: "promote", node: cur, revision: snap.revision, focusId: focusId() });
+							return true;
+						}
+						return false;
+					};
+
+					return (
+						<col onKey={handleKey}>
+							<card title="Outcomes S&T Tree">
+								<text
+									spans={[
+										{
+											t: "→/Enter zoom in · ← up · 0 roots · b bind · o open/start · N new · e edit S&T · s nest step · t steer · q close",
+											s: "dim",
+										},
+									]}
+								/>
+								{() => {
+									const f = focusedNode();
+									if (!f) return null;
+									const chain = ancestorChain(byId, f.id);
+									return (
+										<col>
+											{chain.map((anc, idx) => {
+												const isParent = idx === chain.length - 1;
+												return (
+													<text
+														spans={[
+															{ t: `L${anc.depth} `, s: "dim" },
+															{ t: isParent ? `Parent: ${anc.title}` : anc.strategy || anc.title, s: isParent ? "bold" : "dim" },
+															...(isParent && anc.tactic ? [{ t: ` · T: ${anc.tactic}`, s: "dim" }] : []),
+														]}
+													/>
+												);
+											})}
+										</col>
+									);
+								}}
+								{() => {
+									const cur = activeNode();
+									if (!cur) return null;
+									const cue = statusCue(cur);
+									const gaps = cur.coherence?.stGaps ?? [];
+									const cp = cur.coherence?.latestCheckpoint;
+									const suf = (cur.sufficiency || cur.coherence?.sufficiencySummary || "").trim();
+									return (
+										<col>
+											<text
+												spans={[
+													{ t: `\nL${cur.depth} ${cur.title} `, s: "bold" },
+													{ t: `(${cur.id}) `, s: "dim" },
+													{ t: `[${cue.label}]`, s: cue.style },
+													...(cur.id === activeOutcomeId ? [{ t: " ★ bound", s: "accent" }] : []),
+												]}
+											/>
+											<text spans={[{ t: `Strategy (S):    ${cur.strategy || "(not written — press e)"}` }]} />
+											<text spans={[{ t: `Tactic   (T):    ${cur.tactic || "(not written — press e)"}` }]} />
+											<text spans={[{ t: `Necessity (N):   ${cur.necessity || "(not written)"}`, s: "dim" }]} />
+											<text spans={[{ t: `Justification:   ${cur.parallelAssumption || "(not written)"}`, s: "dim" }]} />
+											<text spans={[{ t: `Sufficiency:     ${suf || "(not written)"}`, s: "dim" }]} />
+											<text
+												spans={[
+													{
+														t: `Session: ${cur.session?.summary || "No session yet"} · Repos: ${cur.repos.map(r => r.name).join(", ") || "workspace"}`,
+														s: "dim",
+													},
+												]}
+											/>
+											{gaps.length > 0 ? (
+												<text spans={[{ t: `S&T gaps: ${gaps.join(", ")}`, s: "warning" }]} />
+											) : null}
+											{cp?.openBlocker ? (
+												<text spans={[{ t: `Blocked: ${cp.openBlocker}`, s: "error" }]} />
+											) : cp?.nextStep ? (
+												<text spans={[{ t: `Next: ${cp.nextStep}`, s: "accent" }]} />
+											) : null}
+										</col>
+									);
+								}}
+								{() => {
+									const list = visibleList();
+									const heading = focusedNode()
+										? `\nNested S&T steps under L${focusedNode()!.depth} (${list.length})`
+										: `\nTop-level S&T steps (${list.length})`;
+									const items = list.map(n => {
+										const cue = statusCue(n);
+										const desc = n.coherence?.descendantCount ?? 0;
+										const boundMark = n.id === activeOutcomeId ? "★ " : "";
+										const sessTag = n.session?.hasLivePane
+											? "live"
+											: n.session?.savedSessionId
+												? "saved"
+												: "—";
+										return {
+											id: n.id,
+											label: `${boundMark}L${n.depth} [${cue.label}] ${n.title}${desc > 0 ? ` (+${desc})` : ""}`,
+											detail: `${sessTag} · ${n.tactic || n.disposition}`,
+										};
+									});
+									return (
+										<col>
+											<text spans={[{ t: heading, s: "bold" }]} />
+											{items.length > 0 ? (
+												<picker
+													items={items}
+													selected={selectedId}
+													onSelect={(id: string) => selectedId.set(id)}
+													onActivate={(id: string) => zoomInto(id)}
+												/>
+											) : (
+												<text
+													spans={[
+														{
+															t: focusedNode()
+																? "Leaf S&T step — press 's' to nest a child S&T step beneath it."
+																: "No active S&T steps — press 'a' to add your first top-level step.",
+															s: "dim",
+														},
+													]}
+												/>
+											)}
+										</col>
+									);
+								}}
+							</card>
+						</col>
+					);
+				},
+				{ overlay: true },
+			);
+
+			if (!action) return;
+			persistedFocusId = action.focusId ?? null;
+
+			if (action.kind === "bind" && action.node) {
+				activeOutcomeId = action.node.id;
+				packPath = path.join(storeDir, "packs", activeOutcomeId, "general.md");
+				injected = false;
+				recordLiveSession(activeOutcomeId, ctx);
+				updateWidget(ctx);
+				ctx.ui.notify(`Bound this session to L${action.node.depth} '${action.node.title}'`, "info");
+				return;
+			}
+			if (action.kind === "open_existing" && action.node) {
+				await launchInTern(ctx, action.node, "open");
+				return;
+			}
+			if (action.kind === "start_new" && action.node) {
+				await launchInTern(ctx, action.node, "new");
+				return;
+			}
+			if (action.kind === "add_root") {
+				const title = await ctx.ui.input("New top-level S&T step title");
+				if (title?.trim()) {
+					const res = runCli(["add", title.trim(), "--expected-revision", String(action.revision)]);
+					ctx.ui.notify(res.ok ? res.stdout : res.stderr, res.ok ? "info" : "error");
+				}
+				keepOpen = true;
+			} else if (action.kind === "nest" && action.node) {
+				const title = await ctx.ui.input(`Nest child S&T step under '${action.node.title}'`);
+				if (title?.trim()) {
+					const res = runCli([
+						"add",
+						title.trim(),
+						"--parent",
+						action.node.id,
+						"--expected-revision",
+						String(action.revision),
+					]);
+					ctx.ui.notify(res.ok ? res.stdout : res.stderr, res.ok ? "info" : "error");
+					persistedFocusId = action.node.id;
+				}
+				keepOpen = true;
+			} else if (action.kind === "edit_st" && action.node) {
+				const field = await ctx.ui.input(
+					"Field to edit (strategy | tactic | necessity | pa | sufficiency | title)",
+				);
+				const cleanField = (field || "").trim().toLowerCase();
+				const flagMap: Record<string, string> = {
+					strategy: "--strategy",
+					tactic: "--tactic",
+					necessity: "--necessity",
+					pa: "--tactic-justification",
+					justification: "--tactic-justification",
+					sufficiency: "--sufficiency",
+					title: "--title",
+				};
+				if (cleanField && flagMap[cleanField]) {
+					const val = await ctx.ui.input(`New ${cleanField} for '${action.node.title}'`);
+					if (val !== undefined) {
+						const res = runCli([
+							"edit",
+							action.node.id,
+							flagMap[cleanField],
+							val.trim(),
+							"--expected-revision",
+							String(action.revision),
+						]);
+						ctx.ui.notify(res.ok ? res.stdout : res.stderr, res.ok ? "info" : "error");
+					}
+				}
+				keepOpen = true;
+			} else if (action.kind === "steer" && action.node) {
+				const intent = await ctx.ui.input(`Steer '${action.node.title}'`);
+				if (intent?.trim()) {
+					const res = runCli([
+						"steer",
+						action.node.id,
+						"steer",
+						intent.trim(),
+						"--source",
+						"omp-overlay",
+						"--expected-revision",
+						String(action.revision),
+					]);
+					ctx.ui.notify(res.ok ? res.stdout : res.stderr, res.ok ? "info" : "error");
+				}
+				keepOpen = true;
+			} else if (action.kind === "pause" && action.node) {
+				const res = runCli([
+					"steer",
+					action.node.id,
+					"pause",
+					"",
+					"--source",
+					"omp-overlay",
+					"--expected-revision",
+					String(action.revision),
+				]);
+				ctx.ui.notify(res.ok ? res.stdout : res.stderr, res.ok ? "info" : "error");
+				keepOpen = true;
+			} else if (action.kind === "archive" && action.node) {
+				const ok = await ctx.ui.confirm("Archive S&T step?", `Archive '${action.node.title}' (${action.node.id})?`);
+				if (ok) {
+					const res = runCli(["archive", action.node.id, "--expected-revision", String(action.revision)]);
+					ctx.ui.notify(res.ok ? res.stdout : res.stderr, res.ok ? "info" : "error");
+					if (res.ok && persistedFocusId === action.node.id) {
+						persistedFocusId = action.node.parentId;
+					}
+				}
+				keepOpen = true;
+			} else if (action.kind === "promote" && action.node) {
+				const res = runCli([
+					"promote",
+					action.node.id,
+					"--disposition",
+					"selected",
+					"--expected-revision",
+					String(action.revision),
+				]);
+				ctx.ui.notify(res.ok ? res.stdout : res.stderr, res.ok ? "info" : "error");
+				keepOpen = true;
+			}
+		}
+	}
+
+	pi.on("session_start", async (_event, ctx) => {
+		const oid = resolveOutcomeForCwd(ctx.cwd);
+		if (oid) {
+			recordLiveSession(oid, ctx);
+		}
+		updateWidget(ctx);
+		if (!oid && ctx.mode === "tui") {
+			ctx.ui.notify("Unbound session. Press Alt+O or run /outcomes to bind an S&T step.", "info");
+		}
+	});
+
+	pi.on("session_switch", async (_event, ctx) => {
+		const oid = resolveOutcomeForCwd(ctx.cwd);
+		if (oid) {
+			recordLiveSession(oid, ctx);
+		}
+		updateWidget(ctx);
+	});
+
+	pi.on("context", async ({ messages }, ctx) => {
+		if (injected) return;
+		const oid = resolveOutcomeForCwd(ctx.cwd);
+		if (!oid) return;
+		const p = packPath || path.join(storeDir, "packs", oid, "general.md");
+		try {
+			if (!fs.existsSync(p)) return;
+			const packText = fs.readFileSync(p, "utf8").trim();
+			if (!packText) return;
+			const idx = messages.findLastIndex(m => m.role === "user");
+			if (idx < 0) return;
+			injected = true;
+			const note = `\n\n[Active Outcome Context Pack (${oid}) — align work to this S&T lineage:\n${packText}\n]`;
+			const view = messages.slice();
+			const content = view[idx].content;
+			view[idx] = {
+				...view[idx],
+				content: typeof content === "string" ? content + note : [...content, { type: "text", text: note }],
+			};
+			return { messages: view };
+		} catch {
+			return;
+		}
+	});
+
+	pi.on("agent_end", async (event: unknown, ctx) => {
+		const oid = resolveOutcomeForCwd(ctx.cwd);
+		if (!oid) return;
+		const sid = String(ctx.sessionManager?.getSessionId?.() || process.pid);
+		const rawText =
+			event && typeof event === "object" && "lastAssistantText" in event && typeof event.lastAssistantText === "string"
+				? event.lastAssistantText
+				: "";
+		const summary = rawText.split("\n")[0] || "";
+		emitCheckpoint(ctx.cwd, sid, summary);
+		updateWidget(ctx);
+	});
+
+	pi.registerShortcut("alt+o", {
+		description: "Open Outcomes S&T overlay",
+		handler: async ctx => {
+			await openOutcomesOverlay(ctx);
+		},
+	});
+
+	pi.registerCommand("outcomes", {
+		description: "Open the N-level zoomable Outcomes S&T overlay",
+		handler: async (_args, ctx) => {
+			await openOutcomesOverlay(ctx);
+		},
+	});
+
+	pi.registerCommand("outcome-bind", {
+		description: "Bind this omp session to an S&T step id",
+		handler: async (args, ctx) => {
+			const oid = args.trim();
+			if (!oid) {
+				await openOutcomesOverlay(ctx);
+				return;
+			}
+			activeOutcomeId = oid;
+			packPath = path.join(storeDir, "packs", oid, "general.md");
+			injected = false;
+			recordLiveSession(oid, ctx);
+			updateWidget(ctx);
+			ctx.ui.notify(`Bound session to S&T step ${oid}`, "info");
+		},
+	});
+
+	const z = pi.zod;
+	pi.registerTool({
+		name: "outcome_tree",
+		label: "Outcome S&T Tree",
+		description:
+			"Read or update the live N-level S&T Outcomes tree (list, detail, add/nest sub-step, edit Goal/Approach/Why needed/Why this way/Covers goal?, steer/record decision, advance OH stage, mark done/archive). Tern refreshes automatically.",
+		parameters: z.object({
+			action: z.enum(["list", "detail", "add", "edit", "steer", "stage", "done", "archive"]),
+			id: z.string().optional().describe("Step id (defaults to active bound step for detail/edit/steer/stage/done/archive, or parent id for add)"),
+			title: z.string().optional().describe("Step title (for add or edit)"),
+			parentId: z.string().optional().describe("Parent step id when adding a nested sub-step"),
+			strategy: z.string().optional().describe("Goal (Strategy: what & why)"),
+			tactic: z.string().optional().describe("Approach (Tactic: how)"),
+			necessity: z.string().optional().describe("Why needed (Necessity)"),
+			justification: z.string().optional().describe("Why this way (Tactic justification)"),
+			sufficiency: z.string().optional().describe("Covers goal? (Sufficiency across children)"),
+			invalidation: z.string().optional().describe("Stop if (Invalidation signal)"),
+			stance: z.enum(["steer", "note", "pause", "hypothesize"]).optional().describe("Stance for steer action"),
+			text: z.string().optional().describe("Decision, steer, or note text"),
+			stage: z.enum(["aim", "problem-space", "problem-statement", "problem-weave", "solution-space", "execute", "ship", "next"]).optional(),
+		}),
+		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+			const targetId = params.id || resolveOutcomeForCwd(ctx.cwd) || "";
+			let argv: string[] = [];
+			if (params.action === "list") {
+				argv = ["list"];
+			} else if (params.action === "detail") {
+				if (!targetId) return { content: [{ type: "text", text: "Provide an outcome id or bind this session first." }] };
+				argv = ["--json", "detail", targetId];
+			} else if (params.action === "add") {
+				if (!params.title?.trim()) return { content: [{ type: "text", text: "Missing required `title`." }] };
+				argv = ["--json", "add", params.title.trim()];
+				const pid = params.parentId || params.id;
+				if (pid) argv.push("--parent", pid);
+				if (params.strategy) argv.push("--strategy", params.strategy);
+				if (params.tactic) argv.push("--tactic", params.tactic);
+				if (params.necessity) argv.push("--necessity", params.necessity);
+				if (params.justification) argv.push("--pa", params.justification);
+				if (params.sufficiency) argv.push("--sufficiency", params.sufficiency);
+				if (params.invalidation) argv.push("--invalidation", params.invalidation);
+			} else if (params.action === "edit") {
+				if (!targetId) return { content: [{ type: "text", text: "Missing step `id`." }] };
+				argv = ["--json", "edit", targetId];
+				if (params.title) argv.push("--title", params.title);
+				if (params.strategy) argv.push("--strategy", params.strategy);
+				if (params.tactic) argv.push("--tactic", params.tactic);
+				if (params.necessity) argv.push("--necessity", params.necessity);
+				if (params.justification) argv.push("--tactic-justification", params.justification);
+				if (params.sufficiency) argv.push("--sufficiency", params.sufficiency);
+				if (params.invalidation) argv.push("--invalidation", params.invalidation);
+			} else if (params.action === "steer") {
+				if (!targetId || !params.text?.trim()) return { content: [{ type: "text", text: "Need step `id` and `text`." }] };
+				argv = ["--json", "steer", targetId, params.stance || "steer", params.text.trim(), "--source", "omp-agent"];
+			} else if (params.action === "stage") {
+				if (!targetId || !params.stage) return { content: [{ type: "text", text: "Need step `id` and `stage`." }] };
+				argv = ["--json", "stage", targetId, params.stage];
+			} else if (params.action === "done" || params.action === "archive") {
+				if (!targetId) return { content: [{ type: "text", text: "Missing step `id`." }] };
+				argv = ["--json", "archive", targetId, "--status", params.action === "done" ? "done" : "archived"];
+			}
+			const res = runCli(argv);
+			updateWidget(ctx);
+			return {
+				content: [{ type: "text", text: res.ok ? res.stdout : `Error: ${res.stderr}` }],
+				details: { ok: res.ok, action: params.action, targetId },
+			};
+		},
+	});
+
+	pi.registerCommand("outcome-split", {
+		description: "Nest a child S&T step under the active step",
+		handler: async (args, ctx) => {
+			const oid = resolveOutcomeForCwd(ctx.cwd);
+			if (!oid || !args.trim()) {
+				ctx.ui.notify("Usage: /outcome-split <nested S&T step title> (requires bound step)", "warning");
+				return;
+			}
+			const res = runCli(["add", args.trim(), "--parent", oid]);
+			ctx.ui.notify(res.ok ? res.stdout || `Nested child S&T step under ${oid}` : res.stderr, res.ok ? "info" : "error");
+			updateWidget(ctx);
+		},
+	});
+}
