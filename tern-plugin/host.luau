@@ -84,6 +84,9 @@ type State = {
 	showDone: boolean,
 	expanded: { [string]: boolean },
 	busyId: string?,
+	-- The latest answer to a pane asking which agent a step can use (see `offerAgentTabs`).
+	agentChoice: { seq: number, id: string, kind: string, tabs: { any } }?,
+	choiceSeq: number,
 	lastRetired: { id: string, title: string }?,
 	watcher: TimerHandle?,
 	unmounted: boolean,
@@ -490,6 +493,7 @@ local function buildModel(state: State): any
 		here = state.here,
 		tetherOnline = state.tetherOnline,
 		busyId = state.busyId or "",
+		agentChoice = state.agentChoice,
 		viewMode = state.viewMode,
 		showDone = state.showDone,
 		doneInScope = doneInScope,
@@ -591,6 +595,111 @@ local function launchSession(state: State, node: OutcomeNode, mode: "open" | "ne
 		cx:toast("info", verb, node.title)
 		refresh(state, cx, state.zoomId)
 	end)
+end
+
+-- Clip to `max` characters (not bytes) for a menu label.
+local function clip(text: string, max: number): string
+	local past = utf8.offset(text, max + 1)
+	if not past or past > #text then
+		return text
+	end
+	return string.sub(text, 1, (utf8.offset(text, max) :: number) - 1) .. "…"
+end
+
+-- Every ask from a pane's agent button or step menu is answered through the model
+-- (`agentChoice`), where the pane that asked opens its menu from `tabs`.
+local function answerAgentAsk(state: State, node: OutcomeNode, kind: "pick" | "menu", tabs: { any })
+	state.choiceSeq += 1
+	state.agentChoice = { seq = state.choiceSeq, id = node.id, kind = kind, tabs = tabs }
+end
+
+-- A step with no agent of its own can take over an agent tab that is already open
+-- in the window that asked; the tabs are read fresh for each ask.
+-- "pick" is the agent button: with nothing to choose from it starts an agent at once.
+-- "menu" is the step's menu, which only lists them.
+local function offerAgentTabs(state: State, node: OutcomeNode, kind: "pick" | "menu", cx: BlockCx, windowKey: string?)
+	if kind == "pick" then
+		if state.busyId == node.id then
+			return
+		end
+		state.busyId = node.id
+		cx:render()
+	end
+	local argv = {
+		"python3",
+		state.cliPath,
+		"--store",
+		state.storePath,
+		"--json",
+		"agent-tabs",
+		node.id,
+	}
+	if windowKey then
+		table.insert(argv, "--window")
+		table.insert(argv, windowKey)
+	end
+	tern.process.run(argv, nil, function(res)
+		local tabs = tern.json.array()
+		local ok, decoded = pcall(tern.json.decode, res.stdout)
+		if res.status == 0 and ok and type(decoded) == "table" and decoded.hasLivePane ~= true and type(decoded.agentTabs) == "table" then
+			for _, t in decoded.agentTabs do
+				-- A menu holds 64 rows; no window has this many agents to choose from.
+				if #tabs == 24 then
+					break
+				end
+				table.insert(tabs, {
+					pane = tostring(t.paneId),
+					title = if type(t.title) == "string" then clip(t.title, 44) else "",
+					tab = tonumber(t.tab) or 0,
+					onScreen = t.onScreen == true,
+					onStep = if type(t.outcomeTitle) == "string" then clip(t.outcomeTitle, 32) else "",
+				})
+			end
+		end
+		answerAgentAsk(state, node, kind, tabs)
+		if kind == "pick" then
+			state.busyId = nil
+			if #tabs == 0 then
+				launchSession(state, node, "auto", cx, windowKey)
+				return
+			end
+		end
+		cx:render()
+	end)
+end
+
+local function attachAgentTab(state: State, node: OutcomeNode, paneId: string, cx: BlockCx)
+	if state.busyId == node.id then
+		return
+	end
+	state.busyId = node.id
+	cx:render()
+	tern.process.run(
+		{ "python3", state.cliPath, "--store", state.storePath, "--json", "attach", node.id, "--pane-id", paneId },
+		nil,
+		function(res)
+			state.busyId = nil
+			if res.status ~= 0 then
+				cx:toast("error", "Could not use that agent", friendlyError(res.stderr, node.title))
+				refresh(state, cx, state.zoomId)
+				return
+			end
+			local ok, decoded = pcall(tern.json.decode, res.stdout)
+			local agent = "that agent"
+			local from = ""
+			if ok and type(decoded) == "table" then
+				if type(decoded.paneTitle) == "string" and decoded.paneTitle ~= "" then
+					agent = clip(decoded.paneTitle, 44)
+				end
+				if type(decoded.movedFromTitle) == "string" then
+					from = decoded.movedFromTitle
+				end
+			end
+			local text = if from ~= "" then string.format("Moved %s from %s", agent, from) else "Now using " .. agent
+			cx:toast("info", text, node.title)
+			refresh(state, cx, state.zoomId)
+		end
+	)
 end
 
 local function runWorkflowCheck(
@@ -892,6 +1001,8 @@ tern.block.define("tree", {
 			showDone = type(saved) == "table" and saved.showDone == true,
 			expanded = {},
 			busyId = nil,
+			agentChoice = nil,
+			choiceSeq = 0,
 			lastRetired = nil,
 			watcher = nil,
 			unmounted = false,
@@ -966,12 +1077,33 @@ tern.block.define("tree", {
 		elseif action == "launch" then
 			local n = state.byId[val]
 			if n then
-				launchSession(state, n, "auto", cx, windowKey)
+				if n.session and n.session.hasLivePane then
+					answerAgentAsk(state, n, "pick", tern.json.array())
+					launchSession(state, n, "auto", cx, windowKey)
+				else
+					offerAgentTabs(state, n, "pick", cx, windowKey)
+				end
+			end
+		elseif action == "agent_menu" then
+			local n = state.byId[val]
+			if n then
+				offerAgentTabs(state, n, "menu", cx, windowKey)
+			end
+		elseif action == "launch_resume" then
+			local n = state.byId[val]
+			if n then
+				launchSession(state, n, "open", cx, windowKey)
 			end
 		elseif action == "launch_new" then
 			local n = state.byId[val]
 			if n then
 				launchSession(state, n, "new", cx, windowKey)
+			end
+		elseif action == "attach" then
+			local id, paneId = string.match(val, "^([^:]+):(.+)$")
+			local n = id and state.byId[id] or nil
+			if n and paneId then
+				attachAgentTab(state, n, paneId, cx)
 			end
 		elseif action == "advisory" then
 			local kind, id = string.match(val, "^([^:]+):(.+)$")

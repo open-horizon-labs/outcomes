@@ -20,6 +20,9 @@ local st = {
 	detailsOpen = false,
 	composer = nil :: { mode: string, targetId: string, title: string, draft: string }?,
 	pendingMenuNode = nil :: any,
+	-- A step's agent button or menu waiting for the service to say which agent tabs
+	-- this window has (`model.agentChoice`, newer than `after`).
+	agentAsk = nil :: { kind: string, node: any, anchor: string, coords: { x: number, y: number }?, after: number }?,
 	pendingConfirm = nil :: { act: string, id: string, title: string }?,
 	hoverCanvasId = "" :: string,
 }
@@ -111,18 +114,56 @@ local function statusChipInfo(n: any): (string?, string?)
 	return nil, nil
 end
 
-local function openNodeMenu(ui: PaneUI, anchorKey: string, n: any, coords: { x: number, y: number }?)
+-- Menu rows for a step's agent. A step with no agent of its own can use an agent
+-- tab already open in this window (`tabs`, from the service) or start one.
+local function agentRows(n: any, tabs: { any }): { any }
+	if n.hasLivePane or #tabs == 0 then
+		return {
+			{ id = "launch", label = agentActionLabel(n) },
+			{ id = "launch_new", label = "Start new agent session" },
+		}
+	end
+	local titleCount: { [string]: number } = {}
+	for _, t in tabs do
+		titleCount[t.title] = (titleCount[t.title] or 0) + 1
+	end
+	-- Agents on screen now come first (the service orders them so), marked and set apart
+	-- from the tabs behind them: "this one" is usually the one you are looking at.
+	local rows: { any } = {}
+	for i, t in tabs do
+		if i > 1 and tabs[i - 1].onScreen and not t.onScreen then
+			table.insert(rows, "-")
+		end
+		local name: string = t.title
+		if name == "" then
+			name = "the agent in tab " .. tostring(t.tab)
+		elseif titleCount[t.title] > 1 then
+			name ..= " · tab " .. tostring(t.tab)
+		end
+		local label = "Use " .. name
+		if t.onStep ~= "" then
+			label ..= " (now on " .. t.onStep .. ")"
+		end
+		-- A non-breaking space: the menu draws space-separated `keys` as separate caps.
+		table.insert(rows, { id = "use:" .. t.pane, label = label, keys = if t.onScreen then "on\u{A0}screen" else nil })
+	end
+	table.insert(rows, "-")
+	if n.hasExistingSession then
+		table.insert(rows, { id = "launch_resume", label = "Resume this step's agent" })
+	end
+	table.insert(rows, { id = "launch_new", label = "Start a new agent" })
+	return rows
+end
+
+local function openNodeMenu(ui: PaneUI, anchorKey: string, n: any, coords: { x: number, y: number }?, tabs: { any })
 	st.pendingMenuNode = n
-	local rows: { any } = {
-		{ id = "launch", label = agentActionLabel(n) },
-		{ id = "launch_new", label = "Start new agent session" },
-		"-",
-		{ id = "dissent", label = "Challenge (/dissent)" },
-		{ id = "review", label = "Align (/review)" },
-		{ id = "salvage", label = "Salvage (/salvage)" },
-		"-",
-		{ id = "nest", label = "Add sub-step" },
-	}
+	local rows = agentRows(n, tabs)
+	table.insert(rows, "-")
+	table.insert(rows, { id = "dissent", label = "Challenge (/dissent)" })
+	table.insert(rows, { id = "review", label = "Align (/review)" })
+	table.insert(rows, { id = "salvage", label = "Salvage (/salvage)" })
+	table.insert(rows, "-")
+	table.insert(rows, { id = "nest", label = "Add sub-step" })
 	if n.needsAttention and not n.isDone then
 		table.insert(rows, { id = "decide", label = "Record decision" })
 	end
@@ -138,6 +179,40 @@ local function openNodeMenu(ui: PaneUI, anchorKey: string, n: any, coords: { x: 
 	ui.menu(anchorKey, rows, coords)
 end
 
+-- A step that has an agent acts at once. Otherwise the service is asked which agent
+-- tabs this window has, and `answerAgentAsk` opens the menu when it answers:
+-- "pick" (the agent button) offers them, or starts an agent when there are none;
+-- "menu" is the step's whole menu with them in it.
+local function askAgent(ui: PaneUI, kind: "pick" | "menu", n: any, anchorKey: string, coords: { x: number, y: number }?)
+	if n.hasLivePane then
+		if kind == "menu" then
+			openNodeMenu(ui, anchorKey, n, coords, {})
+		else
+			ui.send("svc", "launch", n.id)
+		end
+		return
+	end
+	local last = model and model.agentChoice
+	st.agentAsk = { kind = kind, node = n, anchor = anchorKey, coords = coords, after = last and last.seq or 0 }
+	ui.send("svc", kind == "menu" and "agent_menu" or "launch", n.id)
+end
+
+local function answerAgentAsk(ui: PaneUI)
+	local ask = st.agentAsk
+	local choice = model and model.agentChoice
+	if not ask or not choice or choice.seq <= ask.after or choice.id ~= ask.node.id or choice.kind ~= ask.kind then
+		return
+	end
+	st.agentAsk = nil
+	local tabs: { any } = choice.tabs or {}
+	if ask.kind == "menu" then
+		openNodeMenu(ui, ask.anchor, ask.node, ask.coords, tabs)
+	elseif #tabs > 0 then
+		st.pendingMenuNode = ask.node
+		ui.menu(ask.anchor, agentRows(ask.node, tabs), ask.coords)
+	end
+end
+
 local function handleMenuChoice(ui: PaneUI, choice: string)
 	local n = st.pendingMenuNode
 	st.pendingMenuNode = nil
@@ -145,9 +220,11 @@ local function handleMenuChoice(ui: PaneUI, choice: string)
 		return
 	end
 	if choice == "launch" then
-		ui.send("svc", "launch", n.id)
-	elseif choice == "launch_new" then
-		ui.send("svc", "launch_new", n.id)
+		askAgent(ui, "pick", n, "shell/menu-host", nil)
+	elseif choice == "launch_new" or choice == "launch_resume" then
+		ui.send("svc", choice, n.id)
+	elseif string.sub(choice, 1, 4) == "use:" then
+		ui.send("svc", "attach", n.id .. ":" .. string.sub(choice, 5))
 	elseif choice == "dissent" or choice == "review" or choice == "salvage" then
 		ui.send("svc", "advisory", choice .. ":" .. n.id)
 	elseif choice == "nest" then
@@ -570,14 +647,14 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 		swipe = { right = "zoom", left = "agent" },
 		on = {
 			contextmenu = function(u, ev)
-				openNodeMenu(u, "shell/menu-host", n, { x = ev.clientX, y = ev.clientY })
+				askAgent(u, "menu", n, "shell/menu-host", { x = ev.clientX, y = ev.clientY })
 			end,
-			swipe = function(u, ev)
+			swipe = function(u, ev, rowNode)
 				local val = ev.value or ""
 				if string.find(val, "commit right", 1, true) then
 					u.send("svc", "zoom", n.id)
 				elseif string.find(val, "commit left", 1, true) then
-					u.send("svc", "launch", n.id)
+					askAgent(u, "pick", n, rowNode.key, nil)
 				end
 			end,
 		},
@@ -667,8 +744,8 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 		title = agentActionLabel(n),
 		["aria-label"] = agentActionLabel(n),
 		on = {
-			click = function(u)
-				u.send("svc", "launch", n.id)
+			click = function(u, _ev, btnNode)
+				askAgent(u, "pick", n, btnNode.key, nil)
 			end,
 		},
 	})
@@ -782,8 +859,8 @@ local function renderFocusCard(parent: any, n: any, stages: { any }, ui: PaneUI)
 		class = n.hasLivePane and "oc-btn oc-btn-live" or "oc-btn oc-btn-primary",
 		disabled = isBusy,
 		on = {
-			click = function(u)
-				u.send("svc", "launch", n.id)
+			click = function(u, _ev, btnNode)
+				askAgent(u, "pick", n, btnNode.key, nil)
 			end,
 		},
 	})
@@ -811,7 +888,7 @@ local function renderFocusCard(parent: any, n: any, stages: { any }, ui: PaneUI)
 		["aria-label"] = "More actions",
 		on = {
 			click = function(u, _ev, btnNode)
-				openNodeMenu(u, btnNode.key, n, nil)
+				askAgent(u, "menu", n, btnNode.key, nil)
 			end,
 		},
 	})
@@ -1215,6 +1292,7 @@ return {
 		end
 		model = nextModel
 		renderTree(ui)
+		answerAgentAsk(ui)
 	end,
 
 	event = function(ui: PaneUI, ev: PaneEvent)

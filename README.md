@@ -12,7 +12,7 @@ Grounded in [S&T trees](https://muness.com/posts/on-s-and-t-trees/):
 
 - **Every step, at any depth,** pairs a **Strategy** (what and why) with a **Tactic** (how), plus why it is necessary, why this way and not another, what would prove it wrong, and how its sub-steps together cover it.
 - **Zoom to stay oriented.** Zooming into a step keeps the direct path back to the root and drops everything else, so local work stays tied to the reason for it. Tern has a Tree view and a Map view; `omp` has an overlay.
-- **An agent at every step.** Open the step's existing session or start a new one. Sessions run in a per-step git worktree and receive the step's context pack.
+- **An agent at every step.** Open the step's existing session, start a new one, or in Tern hand the step an agent that is already open in the window. New sessions run in a per-step git worktree; every session on a step receives its context pack.
 - **Decisions surface upward.** A step waiting on you is marked at every level above it.
 - **Tether Swarm aware.** Lists Swarm peers and moves a step's chat between them; falls back to local sessions when Tether is offline.
 
@@ -43,7 +43,7 @@ A sub-step cannot be marked *selected* until it says why it is necessary, why th
 
 **Challenge at any stage.** From a step in Tern, **Challenge**, **Align** and **Salvage** open a new agent session seeded with `/dissent`, `/review` or `/salvage` and the step's context pack. The verdict is recorded on the step, shown in its details, and included in every later context pack.
 
-**Every session starts with the reasoning.** A step's context pack is generated Markdown: the path from the root down to the step, its sub-steps and their coverage, its stage, earlier challenges, recent notes, and the latest checkpoints. The `omp` extension injects it into the session's context without adding it to the transcript.
+**Every session starts with the reasoning.** A step's context pack is generated Markdown: the path from the root down to the step, its sub-steps and their coverage, its stage, earlier challenges, recent notes, and the latest checkpoints. The `omp` extension gives it to the agent as a hidden message when the session takes a step, and again when the session is handed a different one.
 
 **Skills travel with the work.** A repo on a step can list skills; hydrating the step's worktree links them into `<worktree>/.agents/skills/`.
 
@@ -60,7 +60,7 @@ ln -s "$PWD/omp-extension/skills/outcomes" ~/.agents/skills/outcomes
 - **`outcomes_core/`** — Python 3.9+, standard library only. The Git-backed outcome store (N-level steps, the *selected* gate, a revision file other tools watch, notes and steers, append-only checkpoints, an archive guard for dirty worktrees, context packs); worktree hydration (`git worktree` plus `mise`, venv and skills; `ovnfs` optional); the session registry; capability-tagged dispatch; the Tether client.
 - **`tern-plugin/`** — Tern plugin (`plugin.toml`, `host.luau` service, `ui.luau` + `pane.css` client UI, `window.luau` commands): the Outcomes block with a **Tree** view (done steps hidden until **Show done** or `h`) and a **Map** view (`m`), the focused step's card with its stage, an agent at every step, and adding sub-steps.
 - **`omp-extension/`** — `omp` plugin: `/outcomes` and `Alt+O` open the tree overlay; a widget above the editor shows the bound step; `/outcome-bind` and `/outcome-split`; the `outcome_tree` tool; context pack injection; session recording and a checkpoint at the end of each turn; the `outcomes` skill.
-- **`cli/outcomes.py`** — the headless CLI, text or `--json`: `list`, `detail`, `add`, `edit`, `steer`, `promote`, `sufficiency`, `stage`, `adversarial`, `checkpoint`, `session-record`, `pack`, `hydrate`, `launch`, `archive`, `match-cwd`, `dispatch-plan`, `swarm`.
+- **`cli/outcomes.py`** — the headless CLI, text or `--json`: `list`, `detail`, `add`, `edit`, `steer`, `promote`, `sufficiency`, `stage`, `adversarial`, `checkpoint`, `session-record`, `pack`, `hydrate`, `launch`, `agent-tabs`, `attach`, `archive`, `match-cwd`, `match-pane`, `dispatch-plan`, `swarm`.
 
 ## Install
 

@@ -21,6 +21,7 @@ from .hydration import (
     resolve_omp_bin,
     resolve_session_state,
     resolve_tern_bin,
+    window_agent_tabs,
 )
 from .dispatch import (
     CapabilityHost,
@@ -60,5 +61,6 @@ __all__ = [
     "resolve_omp_bin",
     "resolve_session_state",
     "resolve_tern_bin",
+    "window_agent_tabs",
     "resolve_tether_url",
 ]

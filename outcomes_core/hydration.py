@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 _SESSION_FILE_ID_RE = re.compile(r"_([0-9a-fA-F-]{8,})\.jsonl$")
+# Icon-font glyphs omp puts in front of a title; a menu drawn in another font shows them as boxes.
+_PRIVATE_USE_RE = re.compile("[\ue000-\uf8ff\U000f0000-\U0010fffd]")
 
 
 def _utc_now() -> str:
@@ -173,14 +175,36 @@ class SessionRegistry:
         host_id: Optional[str] = None,
         tether_chat_id: Optional[str] = None,
         peer: Optional[str] = None,
+        exclusive: bool = False,
     ) -> Dict[str, Any]:
+        """Record a pane, session or chat on a step.
+
+        `exclusive` makes the pane and the session serve this step only: their ids
+        leave every other step's entries first (a session serves one step at a time).
+        """
         data = self._load()
-        entries: List[Dict[str, Any]] = list(data.setdefault("sessions", {}).get(outcome_id) or [])
+        sessions: Dict[str, Any] = data.setdefault("sessions", {})
+        entries: List[Dict[str, Any]] = list(sessions.get(outcome_id) or [])
         now = _utc_now()
         host = host_id or default_host_id()
         pane_str = str(pane_id).strip() if pane_id is not None and str(pane_id).strip() else None
         sid_str = str(session_id).strip() if session_id is not None and str(session_id).strip() else None
         chat_str = str(tether_chat_id).strip() if tether_chat_id is not None and str(tether_chat_id).strip() else None
+
+        if exclusive and (pane_str or sid_str):
+            for other_id in [k for k in sessions if k != outcome_id]:
+                kept: List[Dict[str, Any]] = []
+                for e in sessions[other_id] or []:
+                    if pane_str and e.get("paneId") == pane_str:
+                        e = {**e, "paneId": None}
+                    if sid_str and e.get("sessionId") == sid_str:
+                        e = {**e, "sessionId": None}
+                    if e.get("paneId") or e.get("sessionId") or e.get("tetherChatId"):
+                        kept.append(e)
+                if kept:
+                    sessions[other_id] = kept
+                else:
+                    del sessions[other_id]
 
         match_idx: Optional[int] = None
         for idx, e in enumerate(entries):
@@ -221,9 +245,28 @@ class SessionRegistry:
             }
 
         entries.insert(0, entry)
-        data["sessions"][outcome_id] = entries[:10]
+        sessions[outcome_id] = entries[:10]
         self._save(data)
         return entry
+
+    def pane_owners(self, sessions: Optional[Dict[str, List[Dict[str, Any]]]] = None) -> Dict[str, str]:
+        """Pane id -> the step it is recorded on (`sessions`: an `all()` already read).
+
+        Registries written before panes were exclusive can name a pane twice; the
+        entry updated last wins.
+        """
+        owners: Dict[str, str] = {}
+        stamps: Dict[str, str] = {}
+        for oid, entries in (self.all() if sessions is None else sessions).items():
+            for e in entries:
+                pid = e.get("paneId")
+                if not pid:
+                    continue
+                stamp = str(e.get("updatedAt") or "")
+                if str(pid) not in owners or stamp > stamps[str(pid)]:
+                    owners[str(pid)] = oid
+                    stamps[str(pid)] = stamp
+        return owners
 
     def for_outcome(self, outcome_id: str) -> List[Dict[str, Any]]:
         data = self._load()
@@ -249,6 +292,7 @@ def _parse_tern_inspect_payload(data: Dict[str, Any], panes: Dict[str, Dict[str,
             "exited": p.get("exited"),
             "live": p.get("exited") is None,
             "working": bool(p.get("working", False)),
+            "quietMs": p.get("quiet_ms"),
             "ompSessionFile": omp_file or None,
             "sessionId": m.group(1) if m else None,
         }
@@ -267,9 +311,55 @@ def _parse_tern_inspect_payload(data: Dict[str, Any], panes: Dict[str, Dict[str,
                         "exited": blk.get("exited"),
                         "live": bool(blk.get("live", blk.get("exited") is None)),
                         "working": False,
+                        "quietMs": None,
                         "ompSessionFile": None,
                         "sessionId": None,
                     }
+                panes[pid].update(
+                    tabNumber=tab.get("number"),
+                    tabName=str(tab.get("name") or ""),
+                    onScreen=bool(sess.get("shown")) and bool(tab.get("shown")),
+                    focused=bool(blk.get("focused")),
+                )
+
+
+def window_agent_tabs(
+    live_panes: Dict[str, Dict[str, Any]],
+    window_key: str,
+    pane_owners: Optional[Dict[str, str]] = None,
+) -> List[Dict[str, Any]]:
+    """The omp agents open in one Tern window, each with the step it serves (`outcomeId`, or None).
+
+    Named as their tab is: the tab's own name when it has one, else the agent's title.
+    Tern reports no focus history, so the order is the nearest it gives: the tab on
+    screen first, then the block each other tab would focus, then the most recently active.
+    """
+    owners = pane_owners or {}
+    found = [
+        p
+        for p in live_panes.values()
+        if p.get("live") and p.get("sessionId") and (p.get("windowKey") or "") == window_key
+    ]
+    found.sort(
+        key=lambda p: (
+            not p.get("onScreen"),
+            not p.get("focused"),
+            p["quietMs"] if isinstance(p.get("quietMs"), (int, float)) else float("inf"),
+        )
+    )
+    return [
+        {
+            "paneId": p["paneId"],
+            "title": p.get("tabName") or _PRIVATE_USE_RE.sub("", p.get("title") or "").strip(),
+            "tab": p.get("tabNumber"),
+            "working": bool(p.get("working")),
+            "onScreen": bool(p.get("onScreen")),
+            "sessionId": p["sessionId"],
+            "cwd": p.get("cwd") or "",
+            "outcomeId": owners.get(p["paneId"]),
+        }
+        for p in found
+    ]
 
 
 def inspect_tern_panes(tern_bin: Optional[str] = None, timeout: float = 1.5) -> Dict[str, Dict[str, Any]]:
@@ -371,8 +461,23 @@ def resolve_session_state(
     live_panes: Dict[str, Dict[str, Any]],
     worktree_paths: Optional[List[Path]] = None,
     tether_chats: Optional[List[Dict[str, Any]]] = None,
+    pane_owners: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
-    """Summarize live Tern pane, saved omp session, and Tether chat state for one step."""
+    """Summarize live Tern pane, saved omp session, and Tether chat state for one step.
+
+    `pane_owners` (`SessionRegistry.pane_owners()`) keeps a tab that serves another step
+    out of this one: neither its pane nor the session running in it counts here.
+    """
+    # Panes recorded on another step, and the sessions running in them right now.
+    elsewhere = {pid for pid, oid in (pane_owners or {}).items() if oid != outcome_id}
+    busy_sessions = {
+        pinfo["sessionId"]
+        for pid, pinfo in live_panes.items()
+        if pid in elsewhere and pinfo.get("live") and pinfo.get("sessionId")
+    }
+
+    def resumable(sid: Any) -> bool:
+        return sid not in busy_sessions and _is_resumable_session_id(sid)
     live_pane_id: Optional[str] = None
     live_pane_title: Optional[str] = None
     live_window_key: Optional[str] = None
@@ -395,7 +500,7 @@ def resolve_session_state(
                 saved_session_id = pinfo.get("sessionId")
             if not saved_cwd and pinfo.get("cwd"):
                 saved_cwd = pinfo.get("cwd")
-        if not saved_session_id and _is_resumable_session_id(entry.get("sessionId")):
+        if not saved_session_id and resumable(entry.get("sessionId")):
             saved_session_id = str(entry["sessionId"]).strip()
         if not saved_cwd and entry.get("cwd"):
             saved_cwd = str(entry["cwd"])
@@ -408,7 +513,7 @@ def resolve_session_state(
     if live_pane_id is None and worktree_paths:
         wt_resolved = [p.expanduser().resolve() for p in worktree_paths]
         for pid, pinfo in live_panes.items():
-            if not pinfo.get("live") or not pinfo.get("cwd"):
+            if pid in elsewhere or not pinfo.get("live") or not pinfo.get("cwd"):
                 continue
             try:
                 pcwd = Path(pinfo["cwd"]).expanduser().resolve()
@@ -427,7 +532,7 @@ def resolve_session_state(
 
     # Fall back to checkpoints for resumable sessionId / cwd
     for cp in reversed(checkpoints or []):
-        if not saved_session_id and _is_resumable_session_id(cp.get("sessionId")):
+        if not saved_session_id and resumable(cp.get("sessionId")):
             saved_session_id = str(cp["sessionId"]).strip()
         if not saved_cwd and cp.get("cwd"):
             saved_cwd = str(cp["cwd"])

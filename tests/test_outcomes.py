@@ -7,6 +7,7 @@ Covers:
 - Append-only deterministic boundary checkpoints + Context Pack freshness
 - Parallel worktree hydration + unborn git repo fallback + empty-repos workspace fallback + dirty-worktree archive guard
 - SessionRegistry, live Tern pane resolution, and absolute `omp` binary discovery under restricted daemon PATH
+- Agent tabs of a Tern window from `tern inspect`, and handing one to a step (attach, move, checkpoint guard)
 - Direct Tether HTTP client (swarm peers, chat start, move) + graceful offline degradation
 - Local-first capability-tagged hardware dispatch + offline portable fallback
 """
@@ -23,6 +24,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
+from unittest import mock
 
 from outcomes_core import (
     CapabilityHost,
@@ -35,8 +37,10 @@ from outcomes_core import (
     WorktreeRegistry,
     build_dispatch_plan,
     hydrate_outcome,
+    inspect_tern_panes,
     resolve_omp_bin,
     resolve_session_state,
+    window_agent_tabs,
 )
 from outcomes_core.hydration import dirty_worktrees_for_outcome
 
@@ -386,6 +390,214 @@ class OutcomeCoreTests(unittest.TestCase):
         st_none = resolve_session_state("step-empty", session_entries=[], checkpoints=[], live_panes={})
         self.assertFalse(st_none["hasExisting"])
         self.assertEqual(st_none["summary"], "No session yet")
+
+    @staticmethod
+    def _pane_session_id(pane_id: int) -> str:
+        return f"01a29099-05e8-70f5-82ed-72dc3d95{pane_id:04d}"
+
+    def _fake_tern(self) -> Path:
+        """A stand-in `tern` that answers `inspect --json [--window KEY]` from canned payloads.
+
+        First window (""): agents in panes 101, 102 (on screen, working) and 104 (in a tab the
+        user named "Scratch"), the Outcomes pane 103, a shell 105 and an agent that exited, 106.
+        Window "2": one agent, pane 201.
+        """
+
+        def pane(pid: int, title: str, *, agent: bool = True, quiet: int = 0, working: bool = False, exited: Any = None) -> Dict[str, Any]:
+            return {
+                "pane": pid,
+                "title": title,
+                "cwd": f"/tmp/pane-{pid}",
+                "exited": exited,
+                "working": working,
+                "quiet_ms": quiet,
+                "omp_session_file": f"/tmp/omp/2026-12-20T08-00-00Z_{self._pane_session_id(pid)}.jsonl" if agent else None,
+            }
+
+        def tab(number: int, shown: bool, blocks: List[Tuple[int, bool]], name: Any = None) -> Dict[str, Any]:
+            return {
+                "number": number,
+                "name": name,
+                "shown": shown,
+                "blocks": [{"id": pid, "focused": focused} for pid, focused in blocks],
+            }
+
+        clients = [{"window": "", "kind": "window"}, {"window": "2", "kind": "window"}]
+        first = {
+            "sessions": [
+                {
+                    "name": "Default",
+                    "shown": True,
+                    "tabs": [
+                        tab(1, False, [(101, True)]),
+                        tab(2, True, [(102, True), (103, False)]),
+                        tab(3, False, [(104, True), (105, False)], name="Scratch"),
+                        tab(4, False, [(106, True)]),
+                    ],
+                }
+            ],
+            "panes": [
+                pane(101, "\U000f0567 API: draft the client", quiet=900),
+                pane(102, "\U000f06a5 PLUGIN: wire the menu", quiet=5, working=True),
+                pane(103, "Outcomes", agent=False),
+                pane(104, "omp", quiet=50),
+                pane(105, "zsh", agent=False),
+                pane(106, "omp", exited=0),
+            ],
+            "clients": clients,
+        }
+        second = {
+            "sessions": [{"name": "Default", "shown": True, "tabs": [tab(1, True, [(201, True)])]}],
+            "panes": [pane(201, "DOCS: tidy the README")],
+            "clients": clients,
+        }
+        bin_dir = self.root / "fake-tern"
+        bin_dir.mkdir()
+        (bin_dir / "inspect-first.json").write_text(json.dumps(first), encoding="utf-8")
+        (bin_dir / "inspect-2.json").write_text(json.dumps(second), encoding="utf-8")
+        fake = bin_dir / "tern"
+        fake.write_text(
+            "#!/bin/sh\n"
+            "win=first\n"
+            'while [ $# -gt 0 ]; do [ "$1" = --window ] && win="${2:-first}"; shift; done\n'
+            'cat "$(dirname "$0")/inspect-$win.json"\n',
+            encoding="utf-8",
+        )
+        fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+        return fake
+
+    def test_window_agent_tabs_from_tern_inspect(self) -> None:
+        fake = self._fake_tern()
+        with mock.patch.dict(os.environ, {"TERN_WINDOW_KEY": ""}):
+            panes = inspect_tern_panes(str(fake))
+
+        # Only live agents of the asked window: the tab on screen first, then the most recently
+        # active; named by the tab's own name when it has one, else the title without its icon.
+        tabs = window_agent_tabs(panes, "", {"104": "step-x"})
+        self.assertEqual([t["paneId"] for t in tabs], ["102", "104", "101"])
+        self.assertEqual([t["title"] for t in tabs], ["PLUGIN: wire the menu", "Scratch", "API: draft the client"])
+        self.assertEqual([t["tab"] for t in tabs], [2, 3, 1])
+        self.assertEqual([t["outcomeId"] for t in tabs], [None, "step-x", None])
+        self.assertEqual([t["working"] for t in tabs], [True, False, False])
+        self.assertEqual([t["onScreen"] for t in tabs], [True, False, False])
+        self.assertEqual(tabs[0]["sessionId"], self._pane_session_id(102))
+        self.assertEqual(tabs[0]["cwd"], "/tmp/pane-102")
+
+        self.assertEqual([t["paneId"] for t in window_agent_tabs(panes, "2")], ["201"])
+        self.assertEqual(window_agent_tabs(panes, "7"), [])
+
+    def test_session_registry_moves_a_tab_between_steps(self) -> None:
+        sid = self._pane_session_id(501)
+        sess_dir = self.root / "omp-sessions" / "-tmp-a"
+        sess_dir.mkdir(parents=True)
+        (sess_dir / f"2026-12-20T08-00-00Z_{sid}.jsonl").write_text('{"type":"session"}\n', encoding="utf-8")
+        worktree = self.root / "worktrees" / "step-a"
+        worktree.mkdir(parents=True)
+
+        sreg = SessionRegistry(self.root / "sessions.json")
+        sreg.record("step-a", pane_id="501", session_id=sid, cwd=str(worktree), tether_chat_id="chat-1", peer="mini")
+        self.assertEqual(sreg.pane_owners(), {"501": "step-a"})
+
+        # Attaching the tab to another step takes its pane and session from the first one,
+        # which keeps what is still its own (the Tether chat).
+        sreg.record("step-b", pane_id="501", session_id=sid, cwd=str(worktree), exclusive=True)
+        self.assertEqual(sreg.pane_owners(), {"501": "step-b"})
+        (left,) = sreg.for_outcome("step-a")
+        self.assertIsNone(left["paneId"])
+        self.assertIsNone(left["sessionId"])
+        self.assertEqual(left["tetherChatId"], "chat-1")
+
+        live_panes = {
+            "501": {"paneId": "501", "title": "omp", "cwd": str(worktree), "live": True, "working": False, "sessionId": sid}
+        }
+        with mock.patch.dict(os.environ, {"OMP_SESSIONS_DIR": str(self.root / "omp-sessions")}):
+            # The step it left shows no agent: not through the worktree the tab still sits in,
+            # and not as a session to resume while that session runs for the other step.
+            st_a = resolve_session_state(
+                "step-a",
+                session_entries=sreg.for_outcome("step-a"),
+                checkpoints=[{"sessionId": sid, "cwd": str(worktree)}],
+                live_panes=live_panes,
+                worktree_paths=[worktree],
+                pane_owners=sreg.pane_owners(),
+            )
+            st_b = resolve_session_state(
+                "step-b",
+                session_entries=sreg.for_outcome("step-b"),
+                checkpoints=[],
+                live_panes=live_panes,
+                pane_owners=sreg.pane_owners(),
+            )
+            # Once the tab is closed the session is free again for the step that checkpointed in it.
+            st_a_closed = resolve_session_state(
+                "step-a",
+                session_entries=sreg.for_outcome("step-a"),
+                checkpoints=[{"sessionId": sid, "cwd": str(worktree)}],
+                live_panes={},
+                pane_owners=sreg.pane_owners(),
+            )
+        self.assertFalse(st_a["hasLivePane"])
+        self.assertIsNone(st_a["savedSessionId"])
+        self.assertTrue(st_b["hasLivePane"])
+        self.assertEqual(st_b["livePaneId"], "501")
+        self.assertEqual(st_a_closed["savedSessionId"], sid)
+
+        # A step left with nothing of its own drops out of the registry.
+        sreg.record("step-c", pane_id="501", session_id=sid, exclusive=True)
+        self.assertNotIn("step-b", sreg.all())
+        self.assertEqual(sreg.pane_owners(), {"501": "step-c"})
+
+    def test_cli_attaches_an_open_agent_tab_and_moves_it(self) -> None:
+        fake = self._fake_tern()
+        step_a = self.store.create_outcome("Step A")["outcome"]["id"]
+        step_b = self.store.create_outcome("Step B")["outcome"]["id"]
+        cli_path = Path(__file__).resolve().parents[1] / "cli" / "outcomes.py"
+        env = {k: v for k, v in os.environ.items() if k not in ("TERN_WINDOW_KEY", "TERN_PANE")}
+        env.update(
+            OUTCOMES_STORE=str(self.store.root),
+            OUTCOMES_SESSIONS=str(self.root / "sessions.json"),
+            OUTCOMES_REGISTRY=str(self.root / "worktrees.json"),
+            OMP_SESSIONS_DIR=str(self.root / "omp-sessions"),
+            TERN_BIN=str(fake),
+        )
+
+        def cli(*args: str, ok: bool = True) -> Any:
+            res = subprocess.run(["python3", str(cli_path), "--json", *args], capture_output=True, text=True, env=env)
+            self.assertEqual(res.returncode == 0, ok, res.stderr or res.stdout)
+            return json.loads(res.stdout) if ok else res.stderr
+
+        attached = cli("attach", step_a, "--pane-id", "102")
+        self.assertEqual(attached["paneTitle"], "PLUGIN: wire the menu")
+        self.assertEqual(attached["sessionId"], self._pane_session_id(102))
+        self.assertTrue(attached["working"])
+        self.assertEqual(attached["movedFromId"], "")
+        self.assertEqual(cli("match-pane", "102"), {"outcomeId": step_a})
+        self.assertTrue(cli("agent-tabs", step_a, "--window", "")["hasLivePane"])
+
+        # What another step is offered in each window: Step A's agent says whose it is.
+        offer = cli("agent-tabs", step_b, "--window", "")
+        self.assertFalse(offer["hasLivePane"])
+        self.assertEqual(
+            [(t["paneId"], t["outcomeTitle"]) for t in offer["agentTabs"]],
+            [("102", "Step A"), ("104", ""), ("101", "")],
+        )
+        self.assertEqual([t["paneId"] for t in cli("agent-tabs", step_b, "--window", "2")["agentTabs"]], ["201"])
+
+        # Taking it for Step B moves it: one step at a time.
+        moved = cli("attach", step_b, "--pane-id", "102")
+        self.assertEqual((moved["movedFromId"], moved["movedFromTitle"]), (step_a, "Step A"))
+        self.assertEqual(cli("match-pane", "102"), {"outcomeId": step_b})
+        self.assertFalse(cli("agent-tabs", step_a, "--window", "")["hasLivePane"])
+        self.assertTrue(cli("agent-tabs", step_b, "--window", "")["hasLivePane"])
+
+        # A checkpoint from a session that still reports to Step A does not take the tab back.
+        cli("checkpoint", step_a, "--session-id", attached["sessionId"], "--pane-id", "102", "--cwd", "/tmp/pane-102")
+        self.assertEqual(cli("match-pane", "102"), {"outcomeId": step_b})
+
+        self.assertIn("That tab is closed", cli("attach", step_b, "--pane-id", "106", ok=False))
+        self.assertIn("That tab is closed", cli("attach", step_b, "--pane-id", "999", ok=False))
+        self.assertIn("No agent is running in that tab", cli("attach", step_b, "--pane-id", "105", ok=False))
+        self.assertEqual(cli("match-pane", "105"), {"outcomeId": None})
 
     def test_tether_client_live_http_and_offline_degradation(self) -> None:
         recorded: List[Tuple[str, str, Any]] = []

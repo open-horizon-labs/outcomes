@@ -33,6 +33,7 @@ from outcomes_core import (  # noqa: E402
     resolve_omp_bin,
     resolve_session_state,
     resolve_tern_bin,
+    window_agent_tabs,
 )
 from outcomes_core.hydration import (  # noqa: E402
     default_host_id,
@@ -227,6 +228,7 @@ def _prepare_launch(
         checkpoints=checkpoints,
         live_panes=live_panes,
         worktree_paths=wt_reg.outcome_paths(outcome_id),
+        pane_owners=sess_reg.pane_owners(),
     )
 
     omp_bin = resolve_omp_bin()
@@ -437,6 +439,80 @@ def _launch_omp(
     return subprocess.call(info["cmd"], cwd=info["cwd"], env={**os.environ, **info["env"]})
 
 
+def _step_title(store: OutcomeStore, outcome_id: Optional[str]) -> str:
+    """A step's title for a label; "" when there is no such step (any more)."""
+    if not outcome_id:
+        return ""
+    try:
+        return str(store.get_node(outcome_id).get("title") or outcome_id)
+    except OutcomeError:
+        return ""
+
+
+def _agent_tabs(store: OutcomeStore, outcome_id: str, window_key: Optional[str]) -> Dict[str, Any]:
+    """What a step's agent action has to choose from: whether the step has a live agent
+    of its own, and the agent tabs open in the window that asked."""
+    node = store.get_node(outcome_id)
+    sess_reg = SessionRegistry(default_sessions_path())
+    owners = sess_reg.pane_owners()
+    live_panes = inspect_tern_panes()
+    state = resolve_session_state(
+        outcome_id,
+        session_entries=sess_reg.for_outcome(outcome_id),
+        checkpoints=store.list_checkpoints(outcome_id, limit=8),
+        live_panes=live_panes,
+        worktree_paths=WorktreeRegistry(default_registry_path()).outcome_paths(outcome_id),
+        pane_owners=owners,
+    )
+    # Run by the Tern daemon there is no TERN_WINDOW_KEY: tern then means the first window ("").
+    win = os.environ.get("TERN_WINDOW_KEY", "") if window_key is None else window_key
+    tabs = [t for t in window_agent_tabs(live_panes, win, owners) if t["paneId"] != state["livePaneId"]]
+    for t in tabs:
+        t["outcomeTitle"] = _step_title(store, t["outcomeId"] if t["outcomeId"] != outcome_id else None)
+    return {
+        "outcomeId": outcome_id,
+        "title": node["title"],
+        "hasLivePane": state["hasLivePane"],
+        "agentTabs": tabs,
+    }
+
+
+def _attach_agent_tab(store: OutcomeStore, outcome_id: str, pane_id: str) -> Dict[str, Any]:
+    """Hand an agent tab that is already open to a step, taking it from the step it served.
+
+    Nothing is typed into the tab, so a turn in progress is left alone: the session
+    registry now names this step for the pane, and the omp extension running there
+    follows it (`match-pane`) before its next model call and its next checkpoint.
+    """
+    node = store.get_node(outcome_id)
+    panes = inspect_tern_panes()
+    if not panes:
+        raise OutcomeError("Could not read Tern's tabs. Try again.")
+    pane = panes.get(pane_id)
+    if not pane or not pane.get("live"):
+        raise OutcomeError("That tab is closed. Choose another tab or start a new agent.")
+    sess_reg = SessionRegistry(default_sessions_path())
+    owners = sess_reg.pane_owners()
+    tab = next(
+        (t for t in window_agent_tabs(panes, pane.get("windowKey") or "", owners) if t["paneId"] == pane_id),
+        None,
+    )
+    if tab is None:
+        raise OutcomeError("No agent is running in that tab now. Choose another tab or start a new agent.")
+    sess_reg.record(outcome_id, pane_id=pane_id, session_id=tab["sessionId"], cwd=tab["cwd"], exclusive=True)
+    moved_from = tab["outcomeId"] if tab["outcomeId"] != outcome_id else None
+    return {
+        "outcomeId": outcome_id,
+        "title": node["title"],
+        "paneId": pane_id,
+        "paneTitle": tab["title"],
+        "sessionId": tab["sessionId"],
+        "working": tab["working"],
+        "movedFromId": moved_from or "",
+        "movedFromTitle": _step_title(store, moved_from),
+    }
+
+
 def _enrich_snapshot(
     store: OutcomeStore,
     snap: Dict[str, Any],
@@ -446,6 +522,7 @@ def _enrich_snapshot(
     wt_reg = WorktreeRegistry(default_registry_path())
     sess_reg = SessionRegistry(default_sessions_path())
     all_sessions = sess_reg.all()
+    pane_owners = sess_reg.pane_owners(all_sessions)
 
     skip_tern = fast or os.environ.get("OUTCOMES_SKIP_TERN", "").strip() in ("1", "true", "yes")
     skip_tether = fast or os.environ.get("OUTCOMES_SKIP_TETHER", "").strip() in ("1", "true", "yes")
@@ -468,6 +545,7 @@ def _enrich_snapshot(
             live_panes=live_panes,
             worktree_paths=wt_reg.outcome_paths(oid),
             tether_chats=tether_st.get("chats"),
+            pane_owners=pane_owners,
         )
         n["session"] = sess_state
         n["peer"] = sess_state.get("peer") or here
@@ -628,6 +706,22 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_arch.add_argument("--force", action="store_true")
     p_arch.add_argument("--expected-revision", type=int, default=None)
 
+    p_tabs = sub.add_parser("agent-tabs", help="List the agent tabs open in a Tern window that a step could use")
+    p_tabs.add_argument("id")
+    p_tabs.add_argument(
+        "--window",
+        dest="window_key",
+        default=None,
+        help='Tern window key to look in (the window that asked; "" is the first window)',
+    )
+
+    p_attach = sub.add_parser("attach", help="Hand an agent tab that is already open to a step")
+    p_attach.add_argument("id")
+    p_attach.add_argument("--pane-id", required=True, help="Tern pane the agent runs in (see `agent-tabs`)")
+
+    p_mpane = sub.add_parser("match-pane", help="Resolve the step a Tern pane's agent serves")
+    p_mpane.add_argument("pane_id", nargs="?", default=os.environ.get("TERN_PANE", ""))
+
     p_match = sub.add_parser("match-cwd", help="Resolve bound outcome id for a cwd (orphan detection)")
     p_match.add_argument("cwd", nargs="?", default=os.getcwd())
 
@@ -769,13 +863,16 @@ def main(argv: Optional[List[str]] = None) -> int:
                 next_step=args.next_step,
                 surface=args.surface,
             )
-            SessionRegistry(default_sessions_path()).record(
-                args.id,
-                pane_id=args.pane_id or None,
-                session_id=args.session_id or None,
-                cwd=args.cwd,
-                host_id=args.host_id,
-            )
+            sess_reg = SessionRegistry(default_sessions_path())
+            # A checkpoint never moves a tab between steps; only binding or attaching does.
+            if sess_reg.pane_owners().get(args.pane_id, args.id) == args.id:
+                sess_reg.record(
+                    args.id,
+                    pane_id=args.pane_id or None,
+                    session_id=args.session_id or None,
+                    cwd=args.cwd,
+                    host_id=args.host_id,
+                )
             print(json.dumps(res, indent=2) if args.json else f"Checkpoint {res['checkpoint']['id']} (rev {res['revision']})")
             return 0
 
@@ -788,6 +885,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 cwd=args.cwd,
                 tether_chat_id=args.tether_chat_id or None,
                 peer=args.peer or None,
+                exclusive=True,
             )
             print(json.dumps(entry, indent=2) if args.json else f"Recorded session for {args.id}")
             return 0
@@ -914,6 +1012,30 @@ def main(argv: Optional[List[str]] = None) -> int:
                 expected_revision=args.expected_revision,
             )
             print(json.dumps(res, indent=2) if args.json else f"{args.status} {args.id} (rev {res['revision']})")
+            return 0
+
+        if args.cmd == "agent-tabs":
+            payload = _agent_tabs(store, args.id, args.window_key)
+            if args.json:
+                print(json.dumps(payload, indent=2))
+            else:
+                for t in payload["agentTabs"]:
+                    on = f"  (now on {t['outcomeTitle']})" if t["outcomeTitle"] else ""
+                    print(f"{t['paneId']}  {t['title'] or 'tab ' + str(t['tab'])}{on}")
+            return 0
+
+        if args.cmd == "attach":
+            payload = _attach_agent_tab(store, args.id, args.pane_id.strip())
+            print(
+                json.dumps(payload, indent=2)
+                if args.json
+                else f"{payload['paneTitle'] or 'The agent in that tab'} now works on {payload['title']}"
+            )
+            return 0
+
+        if args.cmd == "match-pane":
+            oid = SessionRegistry(default_sessions_path()).pane_owners().get(args.pane_id.strip())
+            print(json.dumps({"outcomeId": oid}) if args.json else (oid or ""))
             return 0
 
         if args.cmd == "match-cwd":

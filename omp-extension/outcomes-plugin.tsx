@@ -15,6 +15,8 @@
  * - `context` hook injects the bound Outcome Context Pack without polluting the transcript.
  * - `session_start` & `agent_end` record real `omp` session ID + `$TERN_PANE` in `sessions.json` and
  *   emit fast (<50ms) deterministic boundary checkpoints back to the Outcome Store.
+ * - The Outcomes pane in Tern can hand this tab's agent to another step while it runs (`attach`): the
+ *   session follows what `sessions.json` says for its `$TERN_PANE`, with nothing typed into it.
  */
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -179,9 +181,13 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 	const storeDir = process.env.OUTCOMES_STORE || path.join(os.homedir(), ".outcomes", "store");
 	const cliPath = process.env.OUTCOMES_CLI || path.resolve(__dirname, "..", "cli", "outcomes.py");
 	const hostId = process.env.OUTCOMES_HOST_ID || os.hostname();
+	const sessionsPath = process.env.OUTCOMES_SESSIONS || path.join(os.homedir(), ".outcomes", "sessions.json");
+	const ternPane = (process.env.TERN_PANE || "").trim();
 	let activeOutcomeId = (process.env.OUTCOMES_ACTIVE_ID || "").trim();
 	let packPath = (process.env.OUTCOMES_PACK_PATH || "").trim();
-	let injected = false;
+	// The step whose context pack this session has been given.
+	let packSentFor = "";
+	let sessionsStamp = -1;
 
 	function runCli(args: string[]): { ok: boolean; stdout: string; stderr: string } {
 		const res = spawnSync("python3", [cliPath, "--store", storeDir, ...args], {
@@ -208,22 +214,62 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		}
 	}
 
+	function bindStep(outcomeId: string) {
+		activeOutcomeId = outcomeId;
+		packPath = path.join(storeDir, "packs", outcomeId, "general.md");
+	}
+
+	/**
+	 * Take the step `sessions.json` names for this Tern pane, when the file changed since the last
+	 * look: that is where the Outcomes pane's "Use this agent" lands. The next model call then
+	 * carries that step's Context Pack and the next checkpoint goes to it.
+	 */
+	function followAttachedStep() {
+		if (!ternPane) return;
+		let stamp: number;
+		try {
+			stamp = fs.statSync(sessionsPath).mtimeMs;
+		} catch {
+			return;
+		}
+		if (stamp === sessionsStamp) return;
+		sessionsStamp = stamp;
+		const res = runCli(["match-pane", ternPane]);
+		if (res.ok && res.stdout && res.stdout !== activeOutcomeId) bindStep(res.stdout);
+	}
+
+	function sessionRecordArgs(outcomeId: string, ctx: ExtensionContext): string[] {
+		const sid = String(ctx.sessionManager?.getSessionId?.() || "");
+		const args = ["session-record", outcomeId, "--cwd", ctx.cwd];
+		if (sid) args.push("--session-id", sid);
+		if (ternPane) args.push("--pane-id", ternPane);
+		return args;
+	}
+
 	function recordLiveSession(outcomeId: string, ctx: ExtensionContext) {
 		if (!outcomeId) return;
-		const sid = String(ctx.sessionManager?.getSessionId?.() || "");
-		const paneId = (process.env.TERN_PANE || "").trim();
-		const args = [cliPath, "--store", storeDir, "session-record", outcomeId, "--cwd", ctx.cwd];
-		if (sid) args.push("--session-id", sid);
-		if (paneId) args.push("--pane-id", paneId);
 		try {
-			const child = spawn("python3", args, { stdio: "ignore", detached: true });
+			const child = spawn("python3", [cliPath, "--store", storeDir, ...sessionRecordArgs(outcomeId, ctx)], {
+				stdio: "ignore",
+				detached: true,
+			});
 			child.unref();
 		} catch {
 			// Never block session lifecycle
 		}
 	}
 
+	/**
+	 * The user binds this session to a step from inside it. Recorded before returning, so the next
+	 * look at `sessions.json` (`followAttachedStep`) finds this step, not the one the pane served.
+	 */
+	function bindSession(outcomeId: string, ctx: ExtensionContext) {
+		bindStep(outcomeId);
+		runCli(sessionRecordArgs(outcomeId, ctx));
+	}
+
 	function resolveOutcomeForCwd(cwd: string): string {
+		followAttachedStep();
 		if (activeOutcomeId) return activeOutcomeId;
 		const res = runCli(["match-cwd", cwd]);
 		if (res.ok && res.stdout) {
@@ -276,7 +322,6 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		const head = gitProbe(cwd, ["rev-parse", "--short", "HEAD"]);
 		const dirty = Boolean(gitProbe(cwd, ["status", "--porcelain"]));
 		const ohStage = detectOhStage(cwd);
-		const paneId = (process.env.TERN_PANE || "").trim();
 		const args = [
 			cliPath,
 			"--store",
@@ -300,7 +345,7 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 			"--surface",
 			"pc-omp-plugin",
 		];
-		if (paneId) args.push("--pane-id", paneId);
+		if (ternPane) args.push("--pane-id", ternPane);
 		if (dirty) args.push("--dirty");
 		try {
 			const child = spawn("python3", args, { stdio: "ignore", detached: true });
@@ -603,10 +648,7 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 			persistedFocusId = action.focusId ?? null;
 
 			if (action.kind === "bind" && action.node) {
-				activeOutcomeId = action.node.id;
-				packPath = path.join(storeDir, "packs", activeOutcomeId, "general.md");
-				injected = false;
-				recordLiveSession(activeOutcomeId, ctx);
+				bindSession(action.node.id, ctx);
 				updateWidget(ctx);
 				ctx.ui.notify(`Bound this session to L${action.node.depth} '${action.node.title}'`, "info");
 				return;
@@ -743,29 +785,28 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		updateWidget(ctx);
 	});
 
-	pi.on("context", async ({ messages }, ctx) => {
-		if (injected) return;
+	// The step's reasoning goes into the transcript as one hidden message before the agent
+	// starts: when the session first has a step, and again when it is handed another one.
+	pi.on("before_agent_start", async (_event, ctx) => {
+		const before = activeOutcomeId;
 		const oid = resolveOutcomeForCwd(ctx.cwd);
-		if (!oid) return;
-		const p = packPath || path.join(storeDir, "packs", oid, "general.md");
+		if (oid !== before) updateWidget(ctx);
+		if (!oid || oid === packSentFor) return;
+		let text = "";
 		try {
-			if (!fs.existsSync(p)) return;
-			const packText = fs.readFileSync(p, "utf8").trim();
-			if (!packText) return;
-			const idx = messages.findLastIndex(m => m.role === "user");
-			if (idx < 0) return;
-			injected = true;
-			const note = `\n\n[Active Outcome Context Pack (${oid}) — align work to this S&T lineage:\n${packText}\n]`;
-			const view = messages.slice();
-			const content = view[idx].content;
-			view[idx] = {
-				...view[idx],
-				content: typeof content === "string" ? content + note : [...content, { type: "text", text: note }],
-			};
-			return { messages: view };
+			text = fs.readFileSync(packPath || path.join(storeDir, "packs", oid, "general.md"), "utf8").trim();
 		} catch {
 			return;
 		}
+		if (!text) return;
+		packSentFor = oid;
+		return {
+			message: {
+				customType: "outcome-context-pack",
+				content: `[Active Outcome Context Pack (${oid}) — align work to this S&T lineage:\n${text}\n]`,
+				display: false,
+			},
+		};
 	});
 
 	pi.on("agent_end", async (event: unknown, ctx) => {
@@ -803,10 +844,7 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 				await openOutcomesOverlay(ctx);
 				return;
 			}
-			activeOutcomeId = oid;
-			packPath = path.join(storeDir, "packs", oid, "general.md");
-			injected = false;
-			recordLiveSession(oid, ctx);
+			bindSession(oid, ctx);
 			updateWidget(ctx);
 			ctx.ui.notify(`Bound session to S&T step ${oid}`, "info");
 		},

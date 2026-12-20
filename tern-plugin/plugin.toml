@@ -1,7 +1,7 @@
 schema = 1
 id = "outcomes"
 name = "Outcomes"
-version = "0.2.0"
+version = "0.3.0"
 description = "Spatial Strategy & Tactic tree and agent workspace for Tern."
 service = "host.luau"
 window = "window.luau"

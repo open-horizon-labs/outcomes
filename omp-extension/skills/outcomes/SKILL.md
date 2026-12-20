@@ -63,6 +63,8 @@ Then bind the session so checkpoints and the stage follow it:
 
 - omp: ask the user to run `/outcome-bind STEP_ID` (the status line then shows
   `outcome:STEP_ID`).
+- In Tern, the user can instead pick this agent's tab from the step's agent menu in
+  the Outcomes pane ("Use …"); the session follows at its next message.
 - Opening the step's agent from the Outcomes pane in Tern binds it for you and
   works in a worktree at `~/.outcomes/worktrees/STEP_ID/NAME`.
 - For a worktree without opening an agent: `outcomes hydrate STEP_ID`.
