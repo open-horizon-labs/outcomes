@@ -1,0 +1,17 @@
+schema = 1
+id = "outcomes"
+name = "Outcomes"
+version = "0.2.0"
+description = "Spatial Strategy & Tactic tree and agent workspace for Tern."
+service = "host.luau"
+window = "window.luau"
+
+[ui.main]
+entry = "ui.luau"
+styles = ["pane.css"]
+
+[[blocks]]
+id = "tree"
+title = "Outcomes"
+icon = "target"
+ui = "main"

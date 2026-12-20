@@ -1,0 +1,1181 @@
+/* Tern Outcomes — Spatial Strategy & Tactic Atlas
+ * Scoped automatically by Tern to .plugin-mount[data-plugin=outcomes][data-ui=main].
+ * Built exclusively on Tern theme tokens (--bg-*, --t*, --l*, --accent, --ok, --warn, --bad).
+ */
+
+.oc-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  color: var(--t1);
+  font-family: var(--font-ui, system-ui, -apple-system, sans-serif);
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+.oc-shell svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.oc-host-anchor {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* ----------------------------------------------------------------- Top Bar */
+
+.oc-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--l1);
+  flex-shrink: 0;
+}
+
+.oc-topbar-left,
+.oc-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.oc-brand {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--t1);
+}
+
+.oc-nav-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px 4px 5px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--t2);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.oc-nav-back:hover {
+  background: var(--fill-2);
+  color: var(--t1);
+}
+
+/* Segmented Tree | Map control */
+.oc-seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--fill-1);
+  border: 1px solid var(--l1);
+  gap: 2px;
+}
+
+.oc-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--t3);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.oc-seg-btn:hover {
+  color: var(--t1);
+}
+
+.oc-seg-on {
+  background: var(--bg-3);
+  color: var(--t1);
+  box-shadow: 0 1px 2px color-mix(in srgb, #000 18%, transparent);
+}
+
+.oc-seg-ic {
+  display: inline-flex;
+  width: 13px;
+  height: 13px;
+}
+
+/* ----------------------------------------------------------------- Body */
+
+.oc-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 16px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* -------------------------------------------------------- Ancestor Spine */
+
+.oc-spine {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  margin-bottom: -4px;
+}
+
+.oc-ancestor {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  border: 1px solid var(--l1);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--bg-2) 60%, transparent);
+  color: var(--t2);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.oc-ancestor[data-tier="2"] {
+  opacity: 0.84;
+  margin-inline: 8px;
+}
+
+.oc-ancestor[data-tier="3"] {
+  opacity: 0.68;
+  margin-inline: 16px;
+}
+
+.oc-ancestor:hover {
+  opacity: 1;
+  background: var(--bg-2);
+  border-color: var(--l2);
+  color: var(--t1);
+}
+
+.oc-ancestor-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.oc-ancestor-stage {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--t3);
+  font-variant-numeric: tabular-nums;
+}
+
+.oc-spine-stem {
+  display: flex;
+  justify-content: center;
+  height: 12px;
+  color: var(--l3);
+}
+
+.oc-spine-stem svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* ------------------------------------------------------------ Focus Card */
+
+.oc-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+  border-radius: 12px;
+  background: var(--bg-2);
+  border: 1px solid var(--l2);
+}
+
+.oc-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.oc-card-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.3;
+  color: var(--t1);
+}
+
+.oc-card-goal {
+  margin: -4px 0 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--t2);
+  max-width: 65ch;
+  user-select: text;
+}
+
+/* Decision callout */
+.oc-callout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 9px;
+}
+
+.oc-callout-warn {
+  background: color-mix(in srgb, var(--warn) 10%, var(--bg-2));
+  border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);
+}
+
+.oc-callout-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.oc-callout-icon {
+  flex-shrink: 0;
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+  color: var(--warn);
+}
+
+.oc-callout-text {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--t1);
+  user-select: text;
+}
+
+/* Waiting below jump strip */
+.oc-wait-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--warn) 26%, transparent);
+  background: color-mix(in srgb, var(--warn) 7%, var(--bg-2));
+  color: var(--t1);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.oc-wait-bar:hover {
+  background: color-mix(in srgb, var(--warn) 13%, var(--bg-2));
+  border-color: color-mix(in srgb, var(--warn) 42%, transparent);
+}
+
+.oc-wait-lbl {
+  flex-shrink: 0;
+  font-weight: 600;
+  color: var(--warn);
+}
+
+.oc-wait-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--t2);
+}
+
+.oc-wait-go {
+  flex-shrink: 0;
+  width: 14px;
+  height: 14px;
+  color: var(--warn);
+}
+
+/* ----------------------------------------------------- 5-Stage Pipeline */
+
+.oc-pipe-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.oc-pipeline {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--bg-1);
+  border: 1px solid var(--l1);
+}
+
+.oc-stage {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 6px;
+  white-space: nowrap;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--t3);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.oc-stage:hover {
+  background: var(--fill-2);
+  color: var(--t1);
+}
+
+.oc-stage-past {
+  color: var(--t2);
+}
+
+.oc-stage-ck {
+  display: inline-flex;
+  width: 11px;
+  height: 11px;
+  color: var(--ok);
+}
+
+.oc-stage-now {
+  background: color-mix(in srgb, var(--accent) 16%, var(--bg-2));
+  color: var(--t1);
+  font-weight: 600;
+}
+
+.oc-stage-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: var(--accent);
+}
+
+/* ------------------------------------------------------------ Actions Bar */
+
+.oc-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.oc-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease, transform 90ms ease;
+}
+
+.oc-btn:active {
+  transform: scale(0.98);
+}
+
+.oc-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.oc-btn-sm {
+  padding: 4px 9px;
+  font-size: 12px;
+  border-radius: 7px;
+}
+
+.oc-btn-primary {
+  background: var(--accent);
+  color: var(--bg-1, #0a1014);
+  font-weight: 600;
+}
+
+.oc-btn-primary:hover {
+  filter: brightness(1.08);
+}
+
+.oc-btn-live {
+  background: var(--ok);
+  color: #071b10;
+  font-weight: 600;
+}
+
+.oc-btn-live:hover {
+  filter: brightness(1.06);
+}
+
+.oc-btn-warn {
+  background: var(--warn);
+  color: #1c1202;
+  font-weight: 600;
+}
+
+.oc-btn-warn:hover {
+  filter: brightness(1.06);
+}
+
+.oc-btn-subtle {
+  background: var(--fill-1);
+  border-color: var(--l1);
+  color: var(--t2);
+}
+
+.oc-btn-subtle:hover,
+.oc-btn-active {
+  background: var(--fill-2);
+  border-color: var(--l2);
+  color: var(--t1);
+}
+
+.oc-btn-ghost {
+  background: transparent;
+  color: var(--t2);
+}
+
+.oc-btn-ghost:hover {
+  background: var(--fill-2);
+  color: var(--t1);
+}
+
+.oc-btn-icon {
+  padding: 6px 8px;
+}
+
+.oc-btn-icon svg {
+  width: 15px;
+  height: 15px;
+}
+
+.oc-btn-ic {
+  display: inline-flex;
+  width: 14px;
+  height: 14px;
+}
+
+.oc-live-pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 99px;
+  background: currentColor;
+}
+
+/* ----------------------------------------------------------- S&T Details */
+
+.oc-details {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--l1);
+}
+
+.oc-kv {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 10px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.oc-kv-k {
+  color: var(--t3);
+  font-weight: 500;
+}
+
+.oc-kv-v {
+  color: var(--t2);
+  user-select: text;
+}
+
+.oc-details-empty {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--t3);
+}
+
+.oc-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+}
+
+.oc-check-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--t3);
+}
+
+.oc-check-kind {
+  font-weight: 600;
+  color: var(--t2);
+  text-transform: capitalize;
+}
+
+/* ------------------------------------------------- Spatial Branch Tree */
+
+/* Geometry: every row is [pad][marker][title …]. A step's rail drops from the
+ * centre of its marker and elbows into each child's marker, so these four
+ * lengths place every line in the tree. */
+.oc-tree-section {
+  --oc-row-h: 32px;
+  --oc-step: 22px;
+  --oc-pad: 6px;
+  --oc-mk: 18px;
+  --oc-rail-x: calc(var(--oc-pad) + var(--oc-mk) / 2);
+  --oc-elbow: calc(var(--oc-step) - var(--oc-mk) / 2 - 1px);
+  --oc-rail: color-mix(in srgb, var(--t3) 42%, transparent);
+  --oc-rail-hi: color-mix(in srgb, var(--accent) 60%, var(--t3));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.oc-sec-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-inline: var(--oc-pad) 4px;
+}
+
+.oc-sec-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--t3);
+}
+
+.oc-sec-toggle,
+.oc-sec-count {
+  flex: none;
+}
+
+.oc-sec-count {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--t4);
+  font-variant-numeric: tabular-nums;
+}
+
+.oc-sec-toggle {
+  margin-left: auto;
+  padding: 2px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--t3);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 130ms ease, color 130ms ease;
+}
+
+.oc-sec-toggle:hover {
+  background: var(--fill-2);
+  color: var(--t1);
+}
+
+.oc-tree {
+  display: flex;
+  flex-direction: column;
+}
+
+.oc-tree > .oc-branch + .oc-branch {
+  margin-top: 4px;
+}
+
+.oc-branch {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.oc-children {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  margin-left: var(--oc-step);
+}
+
+/* Rails. Each piece belongs to one child, so a rail ends exactly at the last
+ * child's elbow and nothing has to be painted over. */
+.oc-children::before,
+.oc-children > .oc-branch::before,
+.oc-children > .oc-branch::after {
+  content: "";
+  position: absolute;
+  left: calc(var(--oc-rail-x) - var(--oc-step));
+  box-sizing: border-box;
+  border: 0 solid var(--oc-rail);
+  border-left-width: 1px;
+  pointer-events: none;
+  transition: border-color 150ms ease;
+}
+
+/* From under the parent's marker to its first child. */
+.oc-children::before {
+  top: calc(9px - var(--oc-row-h) / 2);
+  height: calc(var(--oc-row-h) / 2 - 9px);
+}
+
+/* The child's stretch of the rail: full height while siblings follow … */
+.oc-children > .oc-branch::before {
+  top: 0;
+  bottom: 0;
+}
+
+/* … with a rounded tick into its marker. */
+.oc-children > .oc-branch::after {
+  top: calc(var(--oc-row-h) / 2 - 8px);
+  width: var(--oc-elbow);
+  height: 8px;
+  border-bottom-width: 1px;
+  border-bottom-left-radius: 8px;
+}
+
+/* The last child turns the rail into its own elbow and ends it there. */
+.oc-children > .oc-branch-last::before {
+  bottom: auto;
+  width: var(--oc-elbow);
+  height: calc(var(--oc-row-h) / 2);
+  border-bottom-width: 1px;
+  border-bottom-left-radius: 8px;
+}
+
+.oc-children > .oc-branch-last::after {
+  content: none;
+}
+
+/* Hovering a step lights the rails back up to the root. */
+.oc-branch:hover > .oc-children::before,
+.oc-branch:hover > .oc-children > .oc-branch::before,
+.oc-branch:hover > .oc-children > .oc-branch::after {
+  border-color: var(--oc-rail-hi);
+}
+
+.oc-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--oc-row-h);
+  padding: 0 10px 0 var(--oc-pad);
+  border-radius: 8px;
+  transition: background 130ms ease;
+}
+
+.oc-row:hover {
+  background: var(--fill-2);
+}
+
+/* Rows bleed back to the tree's left edge, so hover reads as one list. */
+.oc-d1 > .oc-row { margin-left: calc(var(--oc-step) * -1); padding-left: calc(var(--oc-pad) + var(--oc-step) * 1); }
+.oc-d2 > .oc-row { margin-left: calc(var(--oc-step) * -2); padding-left: calc(var(--oc-pad) + var(--oc-step) * 2); }
+.oc-d3 > .oc-row { margin-left: calc(var(--oc-step) * -3); padding-left: calc(var(--oc-pad) + var(--oc-step) * 3); }
+.oc-d4 > .oc-row { margin-left: calc(var(--oc-step) * -4); padding-left: calc(var(--oc-pad) + var(--oc-step) * 4); }
+.oc-d5 > .oc-row { margin-left: calc(var(--oc-step) * -5); padding-left: calc(var(--oc-pad) + var(--oc-step) * 5); }
+.oc-d6 > .oc-row { margin-left: calc(var(--oc-step) * -6); padding-left: calc(var(--oc-pad) + var(--oc-step) * 6); }
+.oc-d7 > .oc-row { margin-left: calc(var(--oc-step) * -7); padding-left: calc(var(--oc-pad) + var(--oc-step) * 7); }
+.oc-d8 > .oc-row { margin-left: calc(var(--oc-step) * -8); padding-left: calc(var(--oc-pad) + var(--oc-step) * 8); }
+.oc-d9 > .oc-row { margin-left: calc(var(--oc-step) * -9); padding-left: calc(var(--oc-pad) + var(--oc-step) * 9); }
+.oc-d10 > .oc-row { margin-left: calc(var(--oc-step) * -10); padding-left: calc(var(--oc-pad) + var(--oc-step) * 10); }
+
+.oc-row-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  cursor: pointer;
+}
+
+/* Marker: a ring on the rail. Shape says structure (chevron = has sub-steps,
+ * and toggles them); colour says state. */
+.oc-mk {
+  --mk-line: color-mix(in srgb, var(--t3) 75%, transparent);
+  --mk-fill: transparent;
+  position: relative;
+  box-sizing: border-box;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--oc-mk);
+  height: var(--oc-mk);
+  padding: 0;
+  border: none;
+  border-radius: 99px;
+  background: transparent;
+  color: var(--t2);
+}
+
+.oc-mk::before {
+  content: "";
+  position: absolute;
+  inset: 1px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--mk-line);
+  border-radius: 99px;
+  background: var(--mk-fill);
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.oc-mk svg {
+  position: relative;
+  width: 10px;
+  height: 10px;
+}
+
+.oc-mk-done {
+  --mk-line: color-mix(in srgb, var(--ok) 50%, transparent);
+  --mk-fill: color-mix(in srgb, var(--ok) 14%, transparent);
+  color: var(--ok);
+}
+
+.oc-mk-warn {
+  --mk-line: var(--warn);
+  --mk-fill: color-mix(in srgb, var(--warn) 18%, transparent);
+  color: var(--warn);
+}
+
+.oc-mk-warn-soft {
+  --mk-line: color-mix(in srgb, var(--warn) 65%, transparent);
+  color: var(--warn);
+}
+
+.oc-mk-live {
+  --mk-line: var(--ok);
+  color: var(--ok);
+}
+
+.oc-mk-live-soft {
+  --mk-line: color-mix(in srgb, var(--ok) 55%, transparent);
+}
+
+.oc-mk-paused {
+  color: var(--t4);
+}
+
+.oc-mk-paused::before {
+  border-style: dashed;
+}
+
+/* A leaf that needs you, or has a live agent, carries a centre dot. */
+.oc-mk-leaf.oc-mk-warn::after,
+.oc-mk-leaf.oc-mk-live::after {
+  content: "";
+  position: relative;
+  width: 6px;
+  height: 6px;
+  border-radius: 99px;
+  background: currentColor;
+}
+
+.oc-mk-branch {
+  cursor: pointer;
+}
+
+/* Larger hit area than the 16px ring. */
+.oc-mk-branch::after {
+  content: "";
+  position: absolute;
+  inset: -7px;
+}
+
+.oc-mk-branch:hover {
+  --mk-fill: var(--fill-3);
+}
+
+.oc-mk-branch:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.oc-row-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13.5px;
+  color: var(--t1);
+}
+
+.oc-row-parent .oc-row-title {
+  font-weight: 600;
+}
+
+.oc-branch-done > .oc-row .oc-row-title {
+  color: var(--t3);
+  font-weight: 400;
+}
+
+.oc-row-prog {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--t4);
+  font-variant-numeric: tabular-nums;
+}
+
+.oc-row-end {
+  flex: none;
+  cursor: pointer;
+}
+
+.oc-row-note {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--t4);
+  white-space: nowrap;
+}
+
+.oc-row-note-warn {
+  color: var(--warn);
+}
+
+.oc-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--t3);
+  cursor: pointer;
+  transition: opacity 130ms ease, background 130ms ease, color 130ms ease;
+}
+
+.oc-icon-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Agent button: sits over the row end on hover instead of holding a column. */
+.oc-qagent {
+  position: absolute;
+  top: calc((var(--oc-row-h) - 24px) / 2);
+  right: 6px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.oc-row:hover .oc-qagent,
+.oc-qagent:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.oc-row:hover .oc-row-end,
+.oc-row:focus-within .oc-row-end {
+  visibility: hidden;
+}
+
+/* With a live agent the button is the row end. */
+.oc-qagent-live {
+  position: static;
+  margin-right: -4px;
+  opacity: 1;
+  pointer-events: auto;
+  color: var(--ok);
+}
+
+.oc-icon-btn:hover {
+  background: var(--fill-3);
+  color: var(--t1);
+}
+
+/* Status pills & stage tags */
+.oc-pill,
+.oc-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+
+.oc-pill-btn {
+  font-family: inherit;
+  cursor: pointer;
+  transition: filter 130ms ease;
+}
+
+.oc-pill-btn:hover {
+  filter: brightness(1.1);
+}
+
+.oc-pill-warn {
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  border-color: color-mix(in srgb, var(--warn) 38%, transparent);
+  color: var(--warn);
+}
+
+.oc-pill-ok {
+  background: color-mix(in srgb, var(--ok) 15%, transparent);
+  border-color: color-mix(in srgb, var(--ok) 32%, transparent);
+  color: var(--ok);
+}
+
+.oc-pill-bad {
+  background: color-mix(in srgb, var(--bad) 15%, transparent);
+  border-color: color-mix(in srgb, var(--bad) 32%, transparent);
+  color: var(--bad);
+}
+
+.oc-pill-muted {
+  background: var(--fill-2);
+  color: var(--t3);
+}
+
+/* Add sub-step: a ghost row whose plus sits in the marker column. */
+.oc-add-sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: var(--oc-row-h);
+  padding: 0 10px 0 var(--oc-pad);
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--t3);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 130ms ease, color 130ms ease;
+}
+
+.oc-add-sub .oc-btn-ic {
+  box-sizing: border-box;
+  width: var(--oc-mk);
+  height: var(--oc-mk);
+  padding: 3px;
+}
+
+.oc-add-sub:hover {
+  background: var(--fill-2);
+  color: var(--t1);
+}
+
+.oc-leaf-hint {
+  padding: 6px 4px 2px;
+  font-size: 12.5px;
+  color: var(--t3);
+}
+
+/* ----------------------------------------------------- Inline Composer */
+
+.oc-composer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--bg-1);
+  border: 1px solid var(--accent);
+}
+
+.oc-composer-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--t1);
+  font: inherit;
+  font-size: 13px;
+}
+
+.oc-composer-input::placeholder {
+  color: var(--t4);
+}
+
+/* ------------------------------------------------------- Undo / Empty / Err */
+
+.oc-undo-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 14px;
+  background: var(--bg-2);
+  border-bottom: 1px solid var(--l1);
+  font-size: 12px;
+  color: var(--t2);
+}
+
+.oc-empty,
+.oc-error {
+  padding: 24px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--t3);
+}
+
+.oc-empty-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 20px;
+  border-radius: 12px;
+  background: var(--bg-2);
+  border: 1px solid var(--l2);
+}
+
+.oc-empty-card h3 {
+  margin: 0;
+  font-size: 15px;
+  color: var(--t1);
+}
+
+.oc-empty-card p {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: var(--t2);
+  max-width: 48ch;
+}
+
+/* -------------------------------------------------------- 2D S&T Map View */
+
+.oc-map-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+  min-height: 300px;
+}
+
+.oc-map-scroll {
+  flex: 1;
+  overflow: auto;
+  border-radius: 12px;
+  background: var(--bg-1);
+  border: 1px solid var(--l2);
+}
+
+.oc-map-stage {
+  position: relative;
+}
+
+.oc-map-edges {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.oc-map-canvas {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: default;
+}
+
+.oc-map-w1 { width: 700px; }
+.oc-map-w2 { width: 1080px; }
+.oc-map-w3 { width: 1520px; }
+.oc-map-w4 { width: 2040px; }
+
+.oc-map-h1 { height: 320px; }
+.oc-map-h2 { height: 500px; }
+.oc-map-h3 { height: 720px; }
+.oc-map-h4 { height: 980px; }
+.oc-map-h5 { height: 1320px; }
+
+.oc-map-canvas[data-hit^="node:"] {
+  cursor: pointer;
+}
+
+.oc-map-hint {
+  font-size: 11.5px;
+  color: var(--t3);
+  text-align: center;
+}
+
+/* ------------------------------------------------------------ Narrow / Phone */
+
+@media (max-width: 460px) {
+  .oc-body {
+    padding: 10px 12px 20px;
+    gap: 12px;
+  }
+
+  .oc-card {
+    padding: 14px;
+  }
+
+  .oc-tree-section {
+    --oc-row-h: 40px;
+    --oc-step: 20px;
+  }
+
+  .oc-qagent:not(.oc-qagent-live) {
+    display: none;
+  }
+
+  .oc-kv {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+}

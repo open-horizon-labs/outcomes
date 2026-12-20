@@ -1,0 +1,1239 @@
+--!strict
+-- Client-side PaneUI bundle for Tern Outcomes (`[ui.main]`).
+--
+-- Renders a true spatial Strategy & Tactic tree across Desktop, Web, and iPhone:
+--   - Outline view: tapered ancestor spine (no parent siblings), calm focused
+--     step card with interactive 5-stage pipeline, and genuine nested CSS/SVG
+--     branch rails to arbitrary depth 0..N.
+--   - Map view: interactive 2D Goldratt S&T diagram drawn natively on `ui.canvas`
+--     with smooth cubic Bézier connectors and click-to-zoom node cards.
+--   - Native Tern context menus (`ui.menu`), modal confirmations (`ui.confirm`),
+--     FLIP layout motion (`ui.motion`), and touch swipe actions (`ui.swipe`).
+
+local kit = tern.kit
+local view = kit.view()
+
+local model: any = nil
+
+-- Local UI state (ephemeral, stays crisp across model refreshes)
+local st = {
+	detailsOpen = false,
+	composer = nil :: { mode: string, targetId: string, title: string, draft: string }?,
+	pendingMenuNode = nil :: any,
+	pendingConfirm = nil :: { act: string, id: string, title: string }?,
+	hoverCanvasId = "" :: string,
+}
+
+-- Stable short DOM key registry so arbitrary N-level nesting never exceeds Tern's 128-byte key limit.
+local shortKeys: { [string]: string } = {}
+local nextShortKey = 0
+local function sk(id: string): string
+	local existing = shortKeys[id]
+	if existing then
+		return existing
+	end
+	nextShortKey += 1
+	local k = "n" .. tostring(nextShortKey)
+	shortKeys[id] = k
+	return k
+end
+
+-- ----------------------------------------------------------------- inline SVGs
+-- Uniform 16x16 viewBox, 1.75px stroke, currentColor — zero Unicode symbols.
+
+local SVG_CHEV_R = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l4 4-4 4"/></svg>'
+local SVG_CHEV_D = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>'
+local SVG_ARROW_L = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5L5.5 8 10 12.5"/></svg>'
+local SVG_ARROW_R = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5L10.5 8 6 12.5"/></svg>'
+local SVG_PLUS = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M8 3.25v9.5M3.25 8h9.5"/></svg>'
+local SVG_CHECK = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-6.5"/></svg>'
+local SVG_CHECK_SM = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.3l2.3 2.3 4.7-5"/></svg>'
+local SVG_DOTS = '<svg viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" cy="8" r="1.35"/><circle cx="8" cy="8" r="1.35"/><circle cx="12.5" cy="8" r="1.35"/></svg>'
+local SVG_TERM = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M5 6.5l2 1.75-2 1.75M8.5 10h2.5"/></svg>'
+local SVG_OUTLINE = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><path d="M3 4h10M5.5 8h7.5M5.5 12h7.5"/><circle cx="3" cy="8" r="0.9" fill="currentColor" stroke="none"/><circle cx="3" cy="12" r="0.9" fill="currentColor" stroke="none"/></svg>'
+local SVG_MAP = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="2" width="5" height="3.2" rx="1"/><rect x="1.8" y="10.8" width="4.8" height="3.2" rx="1"/><rect x="9.4" y="10.8" width="4.8" height="3.2" rx="1"/><path d="M8 5.2v2.4M8 7.6H4.2v3.2M8 7.6h3.8v3.2"/></svg>'
+local SVG_STEM = '<svg viewBox="0 0 12 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M6 1v12"/></svg>'
+local SVG_ALERT = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M8 5.2v3.2"/><circle cx="8" cy="11.1" r="0.7" fill="currentColor" stroke="none"/></svg>'
+
+-- ----------------------------------------------------------------- helpers
+
+local function truncate(text: string?, maxLen: number): string
+	if not text then
+		return ""
+	end
+	if #text <= maxLen then
+		return text
+	end
+	return string.sub(text, 1, math.max(1, maxLen - 1)) .. "…"
+end
+
+local function wrapTwoLines(text: string, maxChars: number): (string, string?)
+	if #text <= maxChars then
+		return text, nil
+	end
+	-- Break on space near maxChars
+	local cut = maxChars
+	for i = maxChars, math.max(8, maxChars - 10), -1 do
+		if string.sub(text, i, i) == " " then
+			cut = i
+			break
+		end
+	end
+	local l1 = string.gsub(string.sub(text, 1, cut), "%s+$", "")
+	local rest = string.gsub(string.sub(text, cut + 1), "^%s+", "")
+	if rest == "" then
+		return l1, nil
+	end
+	return l1, truncate(rest, maxChars)
+end
+
+local function agentActionLabel(n: any): string
+	if n.hasLivePane then
+		return "Focus agent"
+	elseif n.hasExistingSession then
+		return "Resume agent"
+	end
+	return "Open agent"
+end
+
+local function statusChipInfo(n: any): (string?, string?)
+	if n.status == "done" then
+		return "Done", "ok"
+	elseif n.status == "archived" then
+		return "Archived", "muted"
+	elseif n.status == "paused" then
+		return "Paused", "muted"
+	elseif n.status == "blocked" then
+		return "Blocked", "bad"
+	elseif n.needsAttention then
+		return "Decision needed", "warn"
+	end
+	return nil, nil
+end
+
+local function openNodeMenu(ui: PaneUI, anchorKey: string, n: any, coords: { x: number, y: number }?)
+	st.pendingMenuNode = n
+	local rows: { any } = {
+		{ id = "launch", label = agentActionLabel(n) },
+		{ id = "launch_new", label = "Start new agent session" },
+		"-",
+		{ id = "dissent", label = "Challenge (/dissent)" },
+		{ id = "review", label = "Align (/review)" },
+		{ id = "salvage", label = "Salvage (/salvage)" },
+		"-",
+		{ id = "nest", label = "Add sub-step" },
+	}
+	if n.needsAttention and not n.isDone then
+		table.insert(rows, { id = "decide", label = "Record decision" })
+	end
+	table.insert(rows, "-")
+	table.insert(rows, {
+		id = "pause",
+		label = (n.status == "paused") and "Resume step" or "Pause step",
+	})
+	if not n.isDone then
+		table.insert(rows, { id = "done", label = "Mark done" })
+	end
+	table.insert(rows, { id = "archive", label = "Archive step", destructive = true })
+	ui.menu(anchorKey, rows, coords)
+end
+
+local function handleMenuChoice(ui: PaneUI, choice: string)
+	local n = st.pendingMenuNode
+	st.pendingMenuNode = nil
+	if not n or choice == "" then
+		return
+	end
+	if choice == "launch" then
+		ui.send("svc", "launch", n.id)
+	elseif choice == "launch_new" then
+		ui.send("svc", "launch_new", n.id)
+	elseif choice == "dissent" or choice == "review" or choice == "salvage" then
+		ui.send("svc", "advisory", choice .. ":" .. n.id)
+	elseif choice == "nest" then
+		st.composer = { mode = "nest", targetId = n.id, title = n.title, draft = "" }
+	elseif choice == "decide" then
+		st.composer = { mode = "decide", targetId = n.id, title = n.title, draft = "" }
+	elseif choice == "pause" then
+		ui.send("svc", "toggle_pause", n.id)
+	elseif choice == "done" then
+		local activeKids = (n.totalDescendants or 0) - (n.doneDescendants or 0)
+		if activeKids > 0 then
+			st.pendingConfirm = { act = "mark_done", id = n.id, title = n.title }
+			ui.confirm("shell/confirm-host", {
+				title = "Mark step done?",
+				message = string.format('"%s" still has %d open sub-step%s.', n.title, activeKids, activeKids == 1 and "" or "s"),
+				confirm = "Mark done",
+				cancel = "Cancel",
+			})
+		else
+			ui.send("svc", "mark_done", n.id)
+		end
+	elseif choice == "archive" then
+		st.pendingConfirm = { act = "archive", id = n.id, title = n.title }
+		ui.confirm("shell/confirm-host", {
+			title = "Archive step?",
+			message = string.format('Archive "%s"? You can undo right after.', n.title),
+			confirm = "Archive",
+			cancel = "Cancel",
+			destructive = true,
+		})
+	end
+end
+
+local function submitComposer(ui: PaneUI)
+	local c = st.composer
+	if not c then
+		return
+	end
+	local text = string.gsub(c.draft or "", "^%s*(.-)%s*$", "%1")
+	if text == "" then
+		st.composer = nil
+		return
+	end
+	if c.mode == "add_root" then
+		ui.send("svc", "add_root", text)
+	elseif c.mode == "nest" then
+		ui.send("svc", "nest", c.targetId .. ":" .. text)
+	elseif c.mode == "decide" then
+		ui.send("svc", "decide", c.targetId .. ":" .. text)
+	end
+	st.composer = nil
+end
+
+-- -------------------------------------------------------- 2D S&T Map layout
+
+type LayoutNode = {
+	node: any,
+	x: number,
+	y: number,
+	w: number,
+	h: number,
+	children: { LayoutNode },
+	subtreeH: number,
+}
+
+local CARD_W = 212
+local CARD_H = 64
+local GAP_X = 48
+local GAP_Y = 14
+local PAD_X = 20
+local PAD_Y = 20
+
+-- Left-to-right Strategy (left) -> Tactic (right) tidy subtree layout:
+-- Root always anchors on the left so it is immediately visible at scroll (0, 0).
+local function measureSubtree(n: any, depth: number): LayoutNode
+	local kids: { LayoutNode } = {}
+	local totalH = 0
+	if n.children and #n.children > 0 and (depth == 0 or n.expanded ~= false) then
+		for i, ch in ipairs(n.children) do
+			local ln = measureSubtree(ch, depth + 1)
+			table.insert(kids, ln)
+			if i > 1 then
+				totalH += GAP_Y
+			end
+			totalH += ln.subtreeH
+		end
+	end
+	return {
+		node = n,
+		x = depth * (CARD_W + GAP_X),
+		y = 0,
+		w = CARD_W,
+		h = CARD_H,
+		children = kids,
+		subtreeH = math.max(CARD_H, totalH),
+	}
+end
+
+local function assignPositions(ln: LayoutNode, leftX: number, topY: number)
+	ln.x = leftX
+	ln.y = topY + (ln.subtreeH - ln.h) / 2
+	if #ln.children > 0 then
+		local childTotal = 0
+		for i, ch in ipairs(ln.children) do
+			if i > 1 then
+				childTotal += GAP_Y
+			end
+			childTotal += ch.subtreeH
+		end
+		local cursorY = topY + (ln.subtreeH - childTotal) / 2
+		for _, ch in ipairs(ln.children) do
+			assignPositions(ch, leftX + CARD_W + GAP_X, cursorY)
+			cursorY += ch.subtreeH + GAP_Y
+		end
+	end
+end
+
+local function buildMapCanvas(mapRoots: { any }, focusedId: string, hoverId: string): ({ any }, string, number, number)
+	local trees: { LayoutNode } = {}
+	local totalH = 0
+	for i, r in ipairs(mapRoots) do
+		local ln = measureSubtree(r, 0)
+		table.insert(trees, ln)
+		if i > 1 then
+			totalH += GAP_Y * 2
+		end
+		totalH += ln.subtreeH
+	end
+
+	local cursorY = PAD_Y
+	local maxX = PAD_X + CARD_W
+	local function trackMax(ln: LayoutNode)
+		if ln.x + ln.w > maxX then
+			maxX = ln.x + ln.w
+		end
+		for _, ch in ipairs(ln.children) do
+			trackMax(ch)
+		end
+	end
+	for _, ln in ipairs(trees) do
+		assignPositions(ln, PAD_X, cursorY)
+		trackMax(ln)
+		cursorY += ln.subtreeH + GAP_Y * 2
+	end
+
+	local canvasW = math.max(520, math.floor(maxX + PAD_X * 2))
+	local canvasH = math.max(300, math.floor(totalH + PAD_Y * 2))
+	local items: { any } = {}
+	local edgeParts: { string } = {}
+
+	-- Crisp hardware-antialiased SVG cubic Bézier connectors (parent right -> child left)
+	local function drawEdges(ln: LayoutNode)
+		local x1 = ln.x + ln.w
+		local y1 = ln.y + ln.h / 2
+		for _, ch in ipairs(ln.children) do
+			local x2 = ch.x
+			local y2 = ch.y + ch.h / 2
+			local midX = x1 + (x2 - x1) * 0.52
+			local isAttn = ch.node.needsAttention and not ch.node.isDone
+			local isLive = ch.node.hasLivePane or ch.node.hasLiveDescendant
+			local stroke = if isAttn then "var(--warn)" elseif isLive then "var(--ok)" else "var(--l3)"
+			local sw = if isAttn or isLive then "1.9" else "1.45"
+			table.insert(
+				edgeParts,
+				string.format(
+					'<path d="M %.1f %.1f C %.1f %.1f %.1f %.1f %.1f %.1f" stroke="%s" stroke-width="%s" fill="none" stroke-linecap="round"/>',
+					x1,
+					y1,
+					midX,
+					y1,
+					midX,
+					y2,
+					x2,
+					y2,
+					stroke,
+					sw
+				)
+			)
+			table.insert(
+				edgeParts,
+				string.format('<circle cx="%.1f" cy="%.1f" r="2.75" fill="%s"/>', x2, y2, stroke)
+			)
+			drawEdges(ch)
+		end
+	end
+	for _, ln in ipairs(trees) do
+		drawEdges(ln)
+	end
+
+	-- Pass 2: Rounded S&T Step cards with hit regions
+	local function drawCards(ln: LayoutNode)
+		local n = ln.node
+		local hitName = "node:" .. n.id
+		local isFocused = n.id == focusedId
+		local isHovered = hoverId == hitName
+		local isAttn = n.needsAttention and not n.isDone
+
+		local fill = if isFocused then "--bg-3" elseif n.isDone then "--bg-1" else "--bg-2"
+		local stroke = if isHovered then "--accent"
+			elseif isFocused then "--accent"
+			elseif isAttn then "--warn"
+			else "--l2"
+		local strokeW = if isFocused or isHovered then 1.8 else 1.0
+
+		table.insert(items, {
+			"rect",
+			ln.x,
+			ln.y,
+			ln.w,
+			ln.h,
+			fill = fill,
+			stroke = stroke,
+			width = strokeW,
+			radius = 10,
+			hit = hitName,
+		})
+
+		-- Status indicator dot (top-left of card)
+		local dotFill = if n.hasLivePane then "--ok"
+			elseif isAttn then "--warn"
+			elseif n.isDone then "--ok"
+			elseif n.status == "paused" then "--t4"
+			else "--t3"
+		table.insert(items, {
+			"rect",
+			ln.x + 12,
+			ln.y + 14,
+			7,
+			7,
+			fill = dotFill,
+			radius = 4,
+			hit = hitName,
+		})
+
+		-- Stage label (top-left beside dot)
+		local metaText = if isAttn then "Decision"
+			elseif n.isDone then "Done"
+			else (n.stageLabel or "Aim")
+		local metaInk = if isAttn then "--warn"
+			elseif n.isDone then "--ok"
+			else "--t3"
+		table.insert(items, {
+			"text",
+			ln.x + 25,
+			ln.y + 21,
+			metaText,
+			size = 11,
+			weight = 600,
+			ink = metaInk,
+			hit = hitName,
+		})
+
+		-- Child count indicator on top-right when children exist
+		local directKids = n.directChildCount or 0
+		if directKids > 0 then
+			local subText = string.format("%d/%d", n.doneDescendants or 0, n.totalDescendants or directKids)
+			table.insert(items, {
+				"text",
+				ln.x + ln.w - 36,
+				ln.y + 21,
+				subText,
+				size = 10.5,
+				weight = 500,
+				ink = "--t4",
+				hit = hitName,
+			})
+		end
+
+		-- Title (up to 2 lines)
+		local l1, l2 = wrapTwoLines(n.title or "", 27)
+		local titleInk = if n.isDone then "--t3" else "--t1"
+		table.insert(items, {
+			"text",
+			ln.x + 12,
+			ln.y + 41,
+			l1,
+			size = 12.5,
+			weight = if isFocused or directKids > 0 then 600 else 500,
+			ink = titleInk,
+			hit = hitName,
+		})
+		if l2 then
+			table.insert(items, {
+				"text",
+				ln.x + 12,
+				ln.y + 57,
+				l2,
+				size = 12,
+				weight = 400,
+				ink = titleInk,
+				hit = hitName,
+			})
+		end
+
+		for _, ch in ipairs(ln.children) do
+			drawCards(ch)
+		end
+	end
+	for _, ln in ipairs(trees) do
+		drawCards(ln)
+	end
+
+	local stageW = if canvasW > 1400 then 2040 elseif canvasW > 960 then 1520 elseif canvasW > 680 then 1080 else 700
+	local stageH = if canvasH > 960 then 1320 elseif canvasH > 700 then 980 elseif canvasH > 480 then 720 elseif canvasH > 320 then 500 else 320
+	local edgeSvg = string.format(
+		'<svg viewBox="0 0 %d %d" fill="none">%s</svg>',
+		stageW,
+		stageH,
+		table.concat(edgeParts)
+	)
+	return items, edgeSvg, canvasW, canvasH
+end
+
+-- ----------------------------------------------------------------- rendering
+
+local function renderComposer(parent: any, ui: PaneUI)
+	local c = st.composer
+	if not c then
+		return
+	end
+	local placeholder = if c.mode == "add_root" then "New top-level outcome…"
+		elseif c.mode == "decide" then "Decision for " .. truncate(c.title, 36) .. "…"
+		else "New sub-step under " .. truncate(c.title, 32) .. "…"
+	local cta = if c.mode == "decide" then "Save" else "Add"
+
+	local box = kit.el(parent, "composer", "div", { class = "oc-composer" })
+	kit.el(box, "input", "input", {
+		class = "oc-composer-input",
+		type = "text",
+		placeholder = placeholder,
+		value = c.draft,
+		on = {
+			input = function(_u, ev)
+				if st.composer then
+					st.composer.draft = ev.value or ""
+				end
+			end,
+			keydown = function(u, ev)
+				if ev.value == "Enter" then
+					submitComposer(u)
+					view.render(u, "", nil, function(r)
+						-- re-render triggered below
+					end)
+				elseif ev.value == "Escape" then
+					st.composer = nil
+				end
+			end,
+		},
+		keys = {
+			enter = "composer_submit",
+			escape = "composer_cancel",
+		},
+	})
+	kit.el(box, "submit", "button", {
+		class = "oc-btn oc-btn-primary oc-btn-sm",
+		text = cta,
+		on = {
+			click = function(u)
+				submitComposer(u)
+			end,
+		},
+	})
+	kit.el(box, "cancel", "button", {
+		class = "oc-btn oc-btn-ghost oc-btn-sm",
+		text = "Cancel",
+		on = {
+			click = function()
+				st.composer = nil
+			end,
+		},
+	})
+end
+
+-- Forward declaration for recursive N-level branch rendering
+local renderBranch: (scope: any, parent: any, n: any, depth: number, isLast: boolean, ui: PaneUI) -> ()
+
+-- Rows bleed back to the tree's left edge through `.oc-dN`; pane.css defines N up to this.
+local MAX_BLEED_DEPTH = 10
+
+renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: boolean, ui: PaneUI)
+	local kids = n.children or {}
+	local hasKids = #kids > 0
+	local isExpanded = hasKids and (n.expanded == true)
+	local pending = n.pendingDecisions or 0
+	local needsDecision = n.needsAttention and not n.isDone
+
+	-- One state per node. The marker's colour carries it; its shape carries
+	-- structure (a chevron means the step has sub-steps).
+	local state = "todo"
+	if n.isDone then
+		state = "done"
+	elseif needsDecision then
+		state = "warn"
+	elseif pending > 0 then
+		state = "warn-soft"
+	elseif n.hasLivePane then
+		state = "live"
+	elseif n.hasLiveDescendant then
+		state = "live-soft"
+	elseif n.status == "paused" then
+		state = "paused"
+	end
+
+	local branchClass = "oc-branch oc-d" .. math.min(depth, MAX_BLEED_DEPTH)
+	if isLast then
+		branchClass ..= " oc-branch-last"
+	end
+	if n.isDone then
+		branchClass ..= " oc-branch-done"
+	end
+
+	-- Place in flat `scope` so nested keys stay ~12 bytes regardless of depth (0..N).
+	local branch = kit.place(scope, sk(n.id), parent, "div", {
+		class = branchClass,
+		motion = { flip = 180, exit = 120 },
+	})
+
+	local row = kit.el(branch, "row", "div", {
+		class = hasKids and "oc-row oc-row-parent" or "oc-row",
+		swipe = { right = "zoom", left = "agent" },
+		on = {
+			contextmenu = function(u, ev)
+				openNodeMenu(u, "shell/menu-host", n, { x = ev.clientX, y = ev.clientY })
+			end,
+			swipe = function(u, ev)
+				local val = ev.value or ""
+				if string.find(val, "commit right", 1, true) then
+					u.send("svc", "zoom", n.id)
+				elseif string.find(val, "commit left", 1, true) then
+					u.send("svc", "launch", n.id)
+				end
+			end,
+		},
+	})
+
+	-- The row itself takes no click: the toggle, the zoom target and the agent
+	-- button are siblings, so collapsing a branch can never zoom into it.
+	if hasKids then
+		kit.el(row, "tog", "button", {
+			class = "oc-mk oc-mk-branch oc-mk-" .. state,
+			svg = isExpanded and SVG_CHEV_D or SVG_CHEV_R,
+			["aria-label"] = isExpanded and "Collapse sub-steps" or "Expand sub-steps",
+			["aria-expanded"] = isExpanded and "true" or "false",
+			on = {
+				click = function(u)
+					u.send("svc", "toggle_expand", n.id)
+				end,
+			},
+		})
+	end
+
+	local main = kit.el(row, "main", "div", {
+		class = "oc-row-main",
+		on = {
+			click = function(u)
+				u.send("svc", "zoom", n.id)
+			end,
+		},
+	})
+
+	if not hasKids then
+		if n.isDone then
+			kit.el(main, "ok", "span", { class = "oc-mk oc-mk-leaf oc-mk-done", svg = SVG_CHECK_SM })
+		else
+			kit.el(main, "st", "span", { class = "oc-mk oc-mk-leaf oc-mk-" .. state })
+		end
+	end
+
+	kit.el(main, "title", "span", { class = "oc-row-title", text = n.title })
+
+	local total = n.totalDescendants or 0
+	if total > 0 then
+		local doneD = n.doneDescendants or 0
+		kit.el(main, "prog", "span", {
+			class = "oc-row-prog",
+			text = string.format("%d/%d", doneD, total),
+			title = string.format("%d of %d sub-steps done", doneD, total),
+		})
+	end
+
+	-- Row end: the one thing worth knowing about this step. Done rows say nothing
+	-- more than their marker; a branch names decisions below only while collapsed;
+	-- a live agent outranks the stage and becomes the row end itself.
+	local noteClass, noteText = nil, nil
+	local agentIsEnd = false
+	if needsDecision then
+		noteClass, noteText = "oc-row-end oc-pill oc-pill-warn", "Decision"
+	elseif pending > 0 and not isExpanded and not n.isDone then
+		noteClass = "oc-row-end oc-row-note oc-row-note-warn"
+		noteText = pending == 1 and "1 decision" or string.format("%d decisions", pending)
+	elseif n.hasLivePane then
+		agentIsEnd = true
+	elseif n.isDone then
+		-- marker and dimmed title already say it
+	elseif n.status == "paused" then
+		noteClass, noteText = "oc-row-end oc-row-note", "Paused"
+	else
+		noteClass, noteText = "oc-row-end oc-row-note", n.stageLabel or "Aim"
+	end
+	if noteClass then
+		kit.el(row, "note", "span", {
+			class = noteClass,
+			text = noteText,
+			on = {
+				click = function(u)
+					u.send("svc", "zoom", n.id)
+				end,
+			},
+		})
+	end
+
+	-- Otherwise the agent button appears over the row end on hover; it reserves
+	-- no column, so titles keep the width.
+	kit.el(row, "qagent", "button", {
+		class = agentIsEnd and "oc-icon-btn oc-qagent oc-qagent-live" or "oc-icon-btn oc-qagent",
+		svg = SVG_TERM,
+		title = agentActionLabel(n),
+		["aria-label"] = agentActionLabel(n),
+		on = {
+			click = function(u)
+				u.send("svc", "launch", n.id)
+			end,
+		},
+	})
+
+	if isExpanded then
+		local kidsWrap = kit.el(branch, "k", "div", { class = "oc-children" })
+		for idx, child in ipairs(kids) do
+			renderBranch(scope, kidsWrap, child, depth + 1, idx == #kids, ui)
+		end
+	end
+end
+
+local function renderFocusCard(parent: any, n: any, stages: { any }, ui: PaneUI)
+	local card = kit.el(parent, "focus-card", "section", { class = "oc-card" })
+
+	-- Card Head: Title + optional non-default status pill
+	local head = kit.el(card, "head", "div", { class = "oc-card-head" })
+	kit.el(head, "title", "h2", { class = "oc-card-title", text = n.title })
+	local chipLabel, chipTone = statusChipInfo(n)
+	if chipLabel then
+		kit.el(head, "status", "span", {
+			class = "oc-pill oc-pill-" .. (chipTone or "muted"),
+			text = chipLabel,
+		})
+	end
+
+	-- 1-line Strategy / Goal prose
+	local goal = (n.strategy and n.strategy ~= "") and n.strategy or n.tactic
+	if goal and goal ~= "" then
+		kit.el(card, "goal", "p", { class = "oc-card-goal", text = goal })
+	end
+
+	-- Decision callout OR Waiting below jump bar
+	if n.needsAttention and not n.isDone then
+		local promptText = (n.decisionPrompt and n.decisionPrompt ~= "") and n.decisionPrompt
+			or (n.openBlocker and n.openBlocker ~= "") and n.openBlocker
+			or "Choose how to proceed on this step."
+		local callout = kit.el(card, "decision", "div", { class = "oc-callout oc-callout-warn" })
+		local cLeft = kit.el(callout, "cl", "div", { class = "oc-callout-body" })
+		kit.el(cLeft, "ic", "span", { class = "oc-callout-icon", svg = SVG_ALERT })
+		kit.el(cLeft, "txt", "span", { class = "oc-callout-text", text = promptText })
+		kit.el(callout, "btn", "button", {
+			class = "oc-btn oc-btn-warn oc-btn-sm",
+			text = "Decide",
+			on = {
+				click = function()
+					st.composer = { mode = "decide", targetId = n.id, title = n.title, draft = "" }
+				end,
+			},
+		})
+	elseif n.waitingBelowId and n.waitingBelowId ~= "" then
+		local waitBar = kit.el(card, "wait-below", "button", {
+			class = "oc-wait-bar",
+			on = {
+				click = function(u)
+					u.send("svc", "zoom", n.waitingBelowId)
+				end,
+			},
+		})
+		kit.el(waitBar, "lbl", "span", { class = "oc-wait-lbl", text = "Waiting below" })
+		kit.el(waitBar, "ttl", "span", { class = "oc-wait-title", text = n.waitingBelowTitle or "" })
+		kit.el(waitBar, "go", "span", { class = "oc-wait-go", svg = SVG_ARROW_R })
+	end
+
+	-- Interactive 5-stage Segmented Pipeline
+	local curIdx = n.stageIndex or 1
+	local pipeRow = kit.el(card, "pipe-row", "div", { class = "oc-pipe-row" })
+	local track = kit.el(pipeRow, "track", "div", { class = "oc-pipeline" })
+	for i, s in ipairs(stages) do
+		local cls = "oc-stage"
+		if i < curIdx then
+			cls ..= " oc-stage-past"
+		elseif i == curIdx then
+			cls ..= " oc-stage-now"
+		end
+		local stepBtn = kit.el(track, "st-" .. s.id, "button", {
+			class = cls,
+			on = {
+				click = function(u)
+					if i ~= curIdx then
+						u.send("svc", "set_stage", n.id .. ":" .. s.id)
+					end
+				end,
+			},
+		})
+		if i < curIdx then
+			kit.el(stepBtn, "ck", "span", { class = "oc-stage-ck", svg = SVG_CHECK_SM })
+		elseif i == curIdx then
+			kit.el(stepBtn, "dt", "span", { class = "oc-stage-dot" })
+		end
+		kit.el(stepBtn, "lb", "span", { text = s.label })
+	end
+	if curIdx < #stages and not n.isDone then
+		local nextBtn = kit.el(pipeRow, "next", "button", {
+			class = "oc-btn oc-btn-ghost oc-btn-sm oc-next-btn",
+			on = {
+				click = function(u)
+					u.send("svc", "advance_stage", n.id)
+				end,
+			},
+		})
+		kit.el(nextBtn, "t", "span", { text = "Next" })
+		kit.el(nextBtn, "i", "span", { class = "oc-btn-ic", svg = SVG_ARROW_R })
+	end
+
+	-- Restrained 3-control primary action bar
+	local actions = kit.el(card, "actions", "div", { class = "oc-actions" })
+	local isBusy = model and model.busyId == n.id
+
+	local primaryBtn = kit.el(actions, "agent", "button", {
+		class = n.hasLivePane and "oc-btn oc-btn-live" or "oc-btn oc-btn-primary",
+		disabled = isBusy,
+		on = {
+			click = function(u)
+				u.send("svc", "launch", n.id)
+			end,
+		},
+	})
+	if n.hasLivePane then
+		kit.el(primaryBtn, "dot", "span", { class = "oc-live-pulse" })
+	else
+		kit.el(primaryBtn, "ic", "span", { class = "oc-btn-ic", svg = SVG_TERM })
+	end
+	kit.el(primaryBtn, "lbl", "span", { text = isBusy and "Working…" or agentActionLabel(n) })
+
+	local detBtn = kit.el(actions, "details-btn", "button", {
+		class = st.detailsOpen and "oc-btn oc-btn-subtle oc-btn-active" or "oc-btn oc-btn-subtle",
+		on = {
+			click = function()
+				st.detailsOpen = not st.detailsOpen
+			end,
+		},
+	})
+	kit.el(detBtn, "lbl", "span", { text = "Details" })
+	kit.el(detBtn, "ic", "span", { class = "oc-btn-ic", svg = st.detailsOpen and SVG_CHEV_D or SVG_CHEV_R })
+
+	kit.el(actions, "more-btn", "button", {
+		class = "oc-btn oc-btn-subtle oc-btn-icon",
+		svg = SVG_DOTS,
+		["aria-label"] = "More actions",
+		on = {
+			click = function(u, _ev, btnNode)
+				openNodeMenu(u, btnNode.key, n, nil)
+			end,
+		},
+	})
+
+	-- Disclosed S&T Reasoning & Context (`Details`)
+	if st.detailsOpen then
+		local det = kit.el(card, "details", "div", { class = "oc-details" })
+		local rows: { { k: string, v: string } } = {}
+		if n.tactic and n.tactic ~= "" and n.tactic ~= goal then
+			table.insert(rows, { k = "Approach", v = n.tactic })
+		end
+		if n.necessity and n.necessity ~= "" then
+			table.insert(rows, { k = "Why needed", v = n.necessity })
+		end
+		if n.parallelAssumption and n.parallelAssumption ~= "" then
+			table.insert(rows, { k = "Why this path", v = n.parallelAssumption })
+		end
+		if n.sufficiency and n.sufficiency ~= "" then
+			table.insert(rows, { k = "Done when", v = n.sufficiency })
+		end
+		if n.lastDecision and n.lastDecision ~= "" then
+			table.insert(rows, { k = "Last decision", v = n.lastDecision })
+		end
+		if n.repos and #n.repos > 0 then
+			table.insert(rows, { k = "Repos", v = table.concat(n.repos, ", ") })
+		end
+		local hostInfo = (n.tetherPeer and n.tetherPeer ~= "") and n.tetherPeer
+			or (n.preferredHost and n.preferredHost ~= "") and n.preferredHost
+			or ""
+		if hostInfo ~= "" then
+			table.insert(rows, { k = "Peer", v = hostInfo })
+		end
+
+		if #rows == 0 then
+			kit.el(det, "empty", "p", {
+				class = "oc-details-empty",
+				text = "No reasoning recorded yet — open an agent to flesh out this step's Strategy & Tactic.",
+			})
+		else
+			for idx, item in ipairs(rows) do
+				local dl = kit.el(det, "r-" .. tostring(idx), "div", { class = "oc-kv" })
+				kit.el(dl, "k", "span", { class = "oc-kv-k", text = item.k })
+				kit.el(dl, "v", "span", { class = "oc-kv-v", text = item.v })
+			end
+		end
+
+		if n.checks and #n.checks > 0 then
+			local chWrap = kit.el(det, "checks", "div", { class = "oc-checks" })
+			for i, ch in ipairs(n.checks) do
+				local item = kit.el(chWrap, "c-" .. tostring(i), "div", { class = "oc-check-item" })
+				kit.el(item, "k", "span", { class = "oc-check-kind", text = ch.kind })
+				kit.el(item, "s", "span", { class = "oc-check-sum", text = ch.summary })
+			end
+		end
+	end
+
+	-- Inline composer when deciding on this focused step
+	if st.composer and st.composer.mode == "decide" and st.composer.targetId == n.id then
+		renderComposer(card, ui)
+	end
+end
+
+local function renderTree(ui: PaneUI)
+	view.render(ui, "", nil, function(root)
+		local shell = kit.el(root, "shell", "div", {
+			class = "oc-shell",
+			tabindex = "0",
+			keys = {
+				escape = "esc",
+				backspace = "up",
+				r = "refresh",
+				m = "toggle_map",
+				h = "toggle_done",
+			},
+			on = {
+				shortcut = function(u, ev)
+					if ev.value == "esc" then
+						if st.composer then
+							st.composer = nil
+							renderTree(u)
+						elseif st.detailsOpen then
+							st.detailsOpen = false
+							renderTree(u)
+						elseif model and model.zoomId ~= "" then
+							u.send("svc", "zoom_parent", "")
+						end
+					elseif ev.value == "up" and not st.composer and model and model.zoomId ~= "" then
+						u.send("svc", "zoom_parent", "")
+					elseif ev.value == "refresh" and not st.composer then
+						u.send("svc", "refresh", "")
+					elseif ev.value == "toggle_map" and not st.composer and model then
+						u.send("svc", "set_view", model.viewMode == "map" and "outline" or "map")
+					elseif ev.value == "toggle_done" and not st.composer and model then
+						u.send("svc", "set_show_done", if model.showDone then "0" else "1")
+					end
+				end,
+			},
+		})
+
+		-- Invisible hosts for context menus and modal confirmations
+		kit.el(shell, "menu-host", "div", {
+			class = "oc-host-anchor",
+			on = {
+				menu = function(u, ev)
+					handleMenuChoice(u, ev.value or "")
+					renderTree(u)
+				end,
+			},
+		})
+		kit.el(shell, "confirm-host", "div", {
+			class = "oc-host-anchor",
+			on = {
+				confirm = function(u, ev)
+					local pc = st.pendingConfirm
+					st.pendingConfirm = nil
+					if pc and ev.value == "confirm" then
+						u.send("svc", pc.act, pc.id)
+					end
+				end,
+			},
+		})
+
+		if not model or (not model.loaded and model.loading) then
+			kit.el(shell, "loading", "div", { class = "oc-empty", text = "Loading outcomes…" })
+			return
+		end
+
+		if model.error and model.error ~= "" then
+			local errBox = kit.el(shell, "err", "div", { class = "oc-error" })
+			kit.el(errBox, "t", "span", { text = model.error })
+			kit.el(errBox, "b", "button", {
+				class = "oc-btn oc-btn-subtle oc-btn-sm",
+				text = "Retry",
+				on = {
+					click = function(u)
+						u.send("svc", "refresh", "")
+					end,
+				},
+			})
+			return
+		end
+
+		-- ------------------------------------------------------------ Top Bar
+		local topbar = kit.el(shell, "topbar", "header", { class = "oc-topbar" })
+		local navLeft = kit.el(topbar, "left", "div", { class = "oc-topbar-left" })
+
+		local isZoomed = model.zoomId and model.zoomId ~= ""
+		local canZoomAll = isZoomed and ((model.rootCount or 0) > 1 or #(model.ancestors or {}) > 0)
+		if canZoomAll then
+			local backBtn = kit.el(navLeft, "back", "button", {
+				class = "oc-nav-back",
+				on = {
+					click = function(u)
+						if #(model.ancestors or {}) > 0 then
+							u.send("svc", "zoom_parent", "")
+						else
+							u.send("svc", "zoom", "")
+						end
+					end,
+				},
+			})
+			kit.el(backBtn, "ic", "span", { class = "oc-btn-ic", svg = SVG_ARROW_L })
+			local backLabel = if #(model.ancestors or {}) > 0 then "Up" else "All"
+			kit.el(backBtn, "tx", "span", { text = backLabel })
+		else
+			kit.el(navLeft, "brand", "span", { class = "oc-brand", text = "Outcomes" })
+		end
+
+		-- Segmented Outline | Map switcher
+		local seg = kit.el(topbar, "seg", "div", { class = "oc-seg" })
+		local isMap = model.viewMode == "map"
+		local outBtn = kit.el(seg, "outline", "button", {
+			class = (not isMap) and "oc-seg-btn oc-seg-on" or "oc-seg-btn",
+			on = {
+				click = function(u)
+					u.send("svc", "set_view", "outline")
+				end,
+			},
+		})
+		kit.el(outBtn, "ic", "span", { class = "oc-seg-ic", svg = SVG_OUTLINE })
+		kit.el(outBtn, "tx", "span", { text = "Tree" })
+
+		local mapBtn = kit.el(seg, "map", "button", {
+			class = isMap and "oc-seg-btn oc-seg-on" or "oc-seg-btn",
+			on = {
+				click = function(u)
+					u.send("svc", "set_view", "map")
+				end,
+			},
+		})
+		kit.el(mapBtn, "ic", "span", { class = "oc-seg-ic", svg = SVG_MAP })
+		kit.el(mapBtn, "tx", "span", { text = "Map" })
+
+		-- Right controls: clickable Decisions pill (only when decisions exist) + New button
+		local navRight = kit.el(topbar, "right", "div", { class = "oc-topbar-right" })
+		local decisions = model.decisions or {}
+		if #decisions > 0 then
+			kit.el(navRight, "dec-pill", "button", {
+				class = "oc-pill-btn oc-pill-warn",
+				text = #decisions == 1 and "1 decision" or string.format("%d decisions", #decisions),
+				on = {
+					click = function(u)
+						u.send("svc", "zoom", decisions[1].id)
+					end,
+				},
+			})
+		end
+		local newBtn = kit.el(navRight, "new", "button", {
+			class = "oc-btn oc-btn-ghost oc-btn-sm",
+			on = {
+				click = function()
+					st.composer = { mode = "add_root", targetId = "", title = "", draft = "" }
+					renderTree(ui)
+				end,
+			},
+		})
+		kit.el(newBtn, "ic", "span", { class = "oc-btn-ic", svg = SVG_PLUS })
+		kit.el(newBtn, "tx", "span", { text = "New" })
+
+		-- Undo banner after recent archive/done
+		if model.lastRetired then
+			local undoBar = kit.el(shell, "undo", "div", { class = "oc-undo-bar" })
+			kit.el(undoBar, "t", "span", { text = 'Updated "' .. model.lastRetired.title .. '"' })
+			kit.el(undoBar, "b", "button", {
+				class = "oc-btn oc-btn-ghost oc-btn-sm",
+				text = "Undo",
+				on = {
+					click = function(u)
+						u.send("svc", "undo_retire", "")
+					end,
+				},
+			})
+		end
+
+		-- Inline root composer
+		if st.composer and st.composer.mode == "add_root" then
+			renderComposer(shell, ui)
+		end
+
+		-- ------------------------------------------------------------ Scroll Body
+		local body = kit.el(shell, "body", "main", { class = "oc-body" })
+
+		-- Tapered Ancestor Spine (when zoomed to depth >= 1; zero parent siblings!)
+		local ancestors = model.ancestors or {}
+		if #ancestors > 0 then
+			local spine = kit.el(body, "spine", "nav", { class = "oc-spine", ["aria-label"] = "Lineage" })
+			for i, anc in ipairs(ancestors) do
+				local ak = sk(anc.id)
+				local ancBtn = kit.el(spine, "a-" .. ak, "button", {
+					class = "oc-ancestor",
+					["data-tier"] = tostring(math.min(3, #ancestors - i + 1)),
+					on = {
+						click = function(u)
+							u.send("svc", "zoom", anc.id)
+						end,
+					},
+				})
+				kit.el(ancBtn, "t", "span", { class = "oc-ancestor-title", text = anc.title })
+				kit.el(ancBtn, "s", "span", { class = "oc-ancestor-stage", text = anc.stage })
+				-- Crisp centered vertical connector stem down to next tier / focused card
+				kit.el(spine, "s-" .. ak, "div", { class = "oc-spine-stem", svg = SVG_STEM })
+			end
+		end
+
+		-- Empty store state
+		if (model.totalNodes or 0) == 0 then
+			local empty = kit.el(body, "empty", "div", { class = "oc-empty-card" })
+			kit.el(empty, "h", "h3", { text = "No outcomes yet" })
+			kit.el(empty, "p", { text = "Start with one top-level Strategy & Tactic outcome, then nest sub-steps as you decompose the work." })
+			kit.el(empty, "b", "button", {
+				class = "oc-btn oc-btn-primary",
+				text = "Add first outcome",
+				on = {
+					click = function()
+						st.composer = { mode = "add_root", targetId = "", title = "", draft = "" }
+						renderTree(ui)
+					end,
+				},
+			})
+			return
+		end
+
+		-- ------------------------------------------------------------ Map Mode (2D Canvas)
+		if isMap then
+			local mapWrap = kit.el(body, "map-wrap", "div", { class = "oc-map-wrap" })
+			local canvasItems, edgeSvg, cw, ch = buildMapCanvas(model.mapRoots or {}, model.zoomId or "", st.hoverCanvasId)
+			local scroll = kit.el(mapWrap, "map-scroll", "div", { class = "oc-map-scroll" })
+			local wCls = if cw > 1400 then "oc-map-w4" elseif cw > 960 then "oc-map-w3" elseif cw > 680 then "oc-map-w2" else "oc-map-w1"
+			local hCls = if ch > 960 then "oc-map-h5" elseif ch > 700 then "oc-map-h4" elseif ch > 480 then "oc-map-h3" elseif ch > 320 then "oc-map-h2" else "oc-map-h1"
+			local stage = kit.el(scroll, "stage", "div", { class = "oc-map-stage " .. wCls .. " " .. hCls })
+			kit.el(stage, "edges", "div", { class = "oc-map-edges", svg = edgeSvg })
+			kit.el(stage, "canvas", "div", {
+				class = "oc-map-canvas",
+				canvas = canvasItems,
+				on = {
+					hit = function(u, ev)
+						local target = ev.value or ""
+						local id = string.match(target, "^node:(.+)$")
+						if id then
+							if id == model.zoomId then
+								u.send("svc", "set_view", "outline")
+							else
+								u.send("svc", "zoom", id)
+							end
+						end
+					end,
+					hover = function(u, ev)
+						local nextH = ev.value or ""
+						if nextH ~= st.hoverCanvasId then
+							st.hoverCanvasId = nextH
+							renderTree(u)
+						end
+					end,
+				},
+			})
+			local hint = kit.el(mapWrap, "hint", "div", { class = "oc-map-hint" })
+			kit.el(hint, "t", "span", {
+				text = "Click any step to zoom in · Click the active step to open its controls",
+			})
+			return
+		end
+
+		-- ------------------------------------------------------------ Outline Mode
+		if model.focused then
+			renderFocusCard(body, model.focused, model.stages or {}, ui)
+		end
+
+		local branches = model.branches or {}
+		local doneInScope = model.doneInScope or 0
+		local treeSec = kit.el(body, "tree-sec", "section", { class = "oc-tree-section" })
+
+		if #branches > 0 or doneInScope > 0 then
+			local secHead = kit.el(treeSec, "head", "div", { class = "oc-sec-head" })
+			local label = if model.focused then model.focused.title else "Outcomes"
+			kit.el(secHead, "lbl", "span", { class = "oc-sec-label", text = label })
+			kit.el(secHead, "cnt", "span", { class = "oc-sec-count", text = tostring(#branches) })
+			if doneInScope > 0 then
+				kit.el(secHead, "done", "button", {
+					class = "oc-sec-toggle",
+					text = if model.showDone then "Hide done" else string.format("Show %d done", doneInScope),
+					on = {
+						click = function(u)
+							u.send("svc", "set_show_done", if model.showDone then "0" else "1")
+						end,
+					},
+				})
+			end
+		end
+
+		if #branches > 0 then
+			local list = kit.el(treeSec, "list", "div", { class = "oc-tree" })
+			for idx, b in ipairs(branches) do
+				renderBranch(root, list, b, 0, idx == #branches, ui)
+			end
+		elseif doneInScope > 0 then
+			local allDone = kit.el(treeSec, "leaf", "div", { class = "oc-leaf-hint" })
+			kit.el(allDone, "t", "span", { text = "Everything here is done." })
+		elseif model.focused then
+			local leafNote = kit.el(treeSec, "leaf", "div", { class = "oc-leaf-hint" })
+			kit.el(leafNote, "t", "span", { text = "Leaf step — nest sub-steps whenever this tactic splits into smaller moves." })
+		end
+
+		-- Inline "+ Add sub-step" trigger & composer at bottom of current level
+		if model.focused then
+			if st.composer and st.composer.mode == "nest" and st.composer.targetId == model.focused.id then
+				renderComposer(treeSec, ui)
+			else
+				local addSub = kit.el(treeSec, "add-sub", "button", {
+					class = "oc-add-sub",
+					on = {
+						click = function()
+							st.composer = {
+								mode = "nest",
+								targetId = model.focused.id,
+								title = model.focused.title,
+								draft = "",
+							}
+							renderTree(ui)
+						end,
+					},
+				})
+				kit.el(addSub, "ic", "span", { class = "oc-btn-ic", svg = SVG_PLUS })
+				kit.el(addSub, "tx", "span", { text = "Add sub-step" })
+			end
+		end
+	end)
+end
+
+return {
+	mount = function(ui: PaneUI, initialModel: any)
+		model = initialModel
+		renderTree(ui)
+	end,
+
+	update = function(ui: PaneUI, nextModel: any)
+		local prevZoom = model and model.zoomId or ""
+		local nextZoom = nextModel and nextModel.zoomId or ""
+		if prevZoom ~= nextZoom then
+			st.detailsOpen = false
+			st.composer = nil
+		end
+		model = nextModel
+		renderTree(ui)
+	end,
+
+	event = function(ui: PaneUI, ev: PaneEvent)
+		if ev.ev == "shortcut" and ev.value == "composer_submit" then
+			submitComposer(ui)
+			renderTree(ui)
+			return
+		elseif ev.ev == "shortcut" and ev.value == "composer_cancel" then
+			st.composer = nil
+			renderTree(ui)
+			return
+		elseif ev.ev == "menu" then
+			handleMenuChoice(ui, ev.value or "")
+			renderTree(ui)
+			return
+		end
+		local handled = view.event(ui, ev)
+		if handled then
+			renderTree(ui)
+		end
+	end,
+}

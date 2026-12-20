@@ -1,0 +1,1012 @@
+--!strict
+-- Service half for the Tern Outcomes plugin (`outcomes.tree` block).
+--
+-- Owns state, CLI persistence, 750ms external-revision sync, and serializable
+-- `model(state, cx)` consumed by `ui.luau` (`[ui.main]` PaneUI bundle) on
+-- Desktop, Web, and Tern iOS.
+
+type Checkpoint = {
+	recordedAt: string?,
+	hostId: string?,
+	lastDecision: string?,
+	openBlocker: string?,
+	nextStep: string?,
+}
+
+type AdversarialCheck = {
+	id: string?,
+	kind: string?,
+	stage: string?,
+	verdict: string?,
+	summary: string?,
+	at: string?,
+}
+
+type SessionInfo = {
+	hasExisting: boolean?,
+	hasLivePane: boolean?,
+	livePaneId: string?,
+	working: boolean?,
+	savedSessionId: string?,
+	tetherChatId: string?,
+	summary: string?,
+}
+
+type CoherenceInfo = {
+	decisionPrompt: string?,
+	needsJudgment: boolean?,
+	blocked: boolean?,
+	latestCheckpoint: Checkpoint?,
+}
+
+type OutcomeNode = {
+	id: string,
+	title: string,
+	parentId: string?,
+	depth: number?,
+	order: number?,
+	status: string?,
+	strategy: string?,
+	tactic: string?,
+	necessity: string?,
+	parallelAssumption: string?,
+	sufficiency: string?,
+	decisionPrompt: string?,
+	ohStage: string?,
+	stage: string?,
+	repos: { any }?,
+	preferredHost: string?,
+	peer: string?,
+	requiredCapabilities: { string }?,
+	tetherPeer: string?,
+	tetherChatId: string?,
+	session: SessionInfo?,
+	coherence: CoherenceInfo?,
+	lastCheckpoint: Checkpoint?,
+	adversarialChecks: { AdversarialCheck }?,
+	updatedAt: string?,
+}
+
+type State = {
+	cliPath: string,
+	storePath: string,
+	loaded: boolean,
+	loading: boolean,
+	error: string?,
+	revision: number,
+	here: string,
+	tetherOnline: boolean,
+	nodes: { OutcomeNode },
+	byId: { [string]: OutcomeNode },
+	childrenByParent: { [string]: { OutcomeNode } },
+	zoomId: string?,
+	viewMode: "outline" | "map",
+	showDone: boolean,
+	expanded: { [string]: boolean },
+	busyId: string?,
+	lastRetired: { id: string, title: string }?,
+	watcher: TimerHandle?,
+	unmounted: boolean,
+}
+
+local OH_STAGES: { { id: string, label: string } } = {
+	{ id = "aim", label = "Aim" },
+	{ id = "problem-space", label = "Problem" },
+	{ id = "solution-space", label = "Solution" },
+	{ id = "execute", label = "Build" },
+	{ id = "ship", label = "Ship" },
+}
+
+local STAGE_ALIAS: { [string]: string } = {
+	aim = "aim",
+	["problem-space"] = "problem-space",
+	["problem-statement"] = "problem-space",
+	["problem-weave"] = "problem-space",
+	["solution-space"] = "solution-space",
+	execute = "execute",
+	ship = "ship",
+}
+
+local function normalizeStage(raw: string?): string
+	if not raw or raw == "" then
+		return "aim"
+	end
+	return STAGE_ALIAS[raw] or "aim"
+end
+
+local function stageIndex(raw: string?): number
+	local id = normalizeStage(raw)
+	for i, item in OH_STAGES do
+		if item.id == id then
+			return i
+		end
+	end
+	return 1
+end
+
+local function stageLabel(raw: string?): string
+	return OH_STAGES[stageIndex(raw)].label
+end
+
+local function resolvePaths(): (string, string)
+	local cli = tern.getenv("OUTCOMES_CLI")
+	if not cli or cli == "" then
+		cli = tern.plugin.dir .. "/../cli/outcomes.py"
+	end
+	local store = tern.getenv("OUTCOMES_STORE")
+	if not store or store == "" then
+		local home = tern.getenv("HOME") or ""
+		store = home .. "/.outcomes/store"
+	end
+	return cli, store
+end
+
+local function friendlyError(stderr: string?, fallback: string): string
+	if string.find(stderr or "", "revision conflict", 1, true) then
+		return "Changed elsewhere; refreshed."
+	end
+	local trimmed = string.gsub(stderr or "", "^%s*(.-)%s*$", "%1")
+	trimmed = string.gsub(trimmed, "^error:%s*", "")
+	return trimmed ~= "" and trimmed or fallback
+end
+
+local function nodeStage(n: OutcomeNode): string
+	return normalizeStage(n.ohStage or n.stage)
+end
+
+local function nodeCheckpoint(n: OutcomeNode): Checkpoint
+	if n.coherence and n.coherence.latestCheckpoint then
+		return n.coherence.latestCheckpoint
+	end
+	return n.lastCheckpoint or {}
+end
+
+local function isDone(n: OutcomeNode): boolean
+	return n.status == "done" or n.status == "archived"
+end
+
+local function needsAttention(n: OutcomeNode): boolean
+	local cp = nodeCheckpoint(n)
+	return n.status == "blocked"
+		or n.status == "needs_judgment"
+		or (n.decisionPrompt ~= nil and n.decisionPrompt ~= "")
+		or (cp.openBlocker ~= nil and cp.openBlocker ~= "")
+end
+
+local function nodeDecisionPrompt(n: OutcomeNode): string
+	if not needsAttention(n) then
+		return ""
+	end
+	if n.decisionPrompt and n.decisionPrompt ~= "" then
+		return n.decisionPrompt
+	end
+	local cp = nodeCheckpoint(n)
+	if cp.openBlocker and cp.openBlocker ~= "" then
+		return cp.openBlocker
+	end
+	if n.coherence and n.coherence.decisionPrompt and n.coherence.decisionPrompt ~= "" then
+		return n.coherence.decisionPrompt
+	end
+	return ""
+end
+
+local function sortWeight(n: OutcomeNode): number
+	if isDone(n) then
+		return 4
+	elseif n.status == "paused" then
+		return 3
+	elseif needsAttention(n) then
+		return 1
+	end
+	return 2
+end
+
+local function rebuildIndex(state: State)
+	state.byId = {}
+	state.childrenByParent = {}
+	for _, n in state.nodes do
+		state.byId[n.id] = n
+	end
+	for _, n in state.nodes do
+		local key = (n.parentId and n.parentId ~= "" and state.byId[n.parentId]) and n.parentId or "__root__"
+		if not state.childrenByParent[key] then
+			state.childrenByParent[key] = {}
+		end
+		table.insert(state.childrenByParent[key], n)
+	end
+	-- Keep decision-needed & active branches ahead of paused/done branches
+	for _, list in state.childrenByParent do
+		table.sort(list, function(a, b)
+			local wa, wb = sortWeight(a), sortWeight(b)
+			if wa ~= wb then
+				return wa < wb
+			end
+			return (a.title or "") < (b.title or "")
+		end)
+	end
+end
+
+local function getChildren(state: State, parentId: string?): { OutcomeNode }
+	local key = (parentId and parentId ~= "") and parentId or "__root__"
+	return state.childrenByParent[key] or {}
+end
+
+local function findFirstDecision(state: State, rootId: string): OutcomeNode?
+	for _, c in getChildren(state, rootId) do
+		if needsAttention(c) and not isDone(c) then
+			return c
+		end
+		local deeper = findFirstDecision(state, c.id)
+		if deeper then
+			return deeper
+		end
+	end
+	return nil
+end
+
+local function countPendingDecisions(state: State, rootId: string): number
+	local total = 0
+	for _, c in getChildren(state, rootId) do
+		if not isDone(c) then
+			if needsAttention(c) then
+				total += 1
+			end
+			total += countPendingDecisions(state, c.id)
+		end
+	end
+	return total
+end
+
+local function countDescendants(state: State, rootId: string): (number, number)
+	local total, doneCount = 0, 0
+	for _, c in getChildren(state, rootId) do
+		total += 1
+		if isDone(c) then
+			doneCount += 1
+		end
+		local st, sd = countDescendants(state, c.id)
+		total += st
+		doneCount += sd
+	end
+	return total, doneCount
+end
+
+local function hasLiveDescendant(state: State, rootId: string): boolean
+	for _, c in getChildren(state, rootId) do
+		if c.session and c.session.hasLivePane then
+			return true
+		end
+		if hasLiveDescendant(state, c.id) then
+			return true
+		end
+	end
+	return false
+end
+
+local function buildAncestors(state: State, nodeId: string?): { any }
+	local chain: { OutcomeNode } = {}
+	local curId = nodeId
+	local guard = 0
+	while curId and guard < 64 do
+		local n = state.byId[curId]
+		if not n then
+			break
+		end
+		table.insert(chain, 1, n)
+		curId = n.parentId
+		guard += 1
+	end
+	-- Exclude the focused node itself (last item) so ancestors = root -> parent
+	local out = tern.json.array()
+	for i = 1, #chain - 1 do
+		local a = chain[i]
+		local stId = nodeStage(a)
+		table.insert(out, {
+			id = a.id,
+			title = a.title,
+			stage = stageLabel(stId),
+			stageId = stId,
+			status = a.status or "active",
+			depth = i - 1,
+		})
+	end
+	return out
+end
+
+local function seedDefaults(state: State)
+	-- Auto-expand active nodes that have children so the multi-level tree is
+	-- immediately visible on open; keep Done branches collapsed by default.
+	for _, n in state.nodes do
+		if state.expanded[n.id] == nil then
+			local kids = getChildren(state, n.id)
+			if #kids > 0 and not isDone(n) then
+				state.expanded[n.id] = true
+			end
+		end
+	end
+end
+
+local function reconcileZoom(state: State, preferredZoomId: string?)
+	seedDefaults(state)
+	if preferredZoomId and state.byId[preferredZoomId] then
+		state.zoomId = preferredZoomId
+		return
+	end
+	if state.zoomId and not state.byId[state.zoomId] then
+		state.zoomId = nil
+	end
+	-- When there is a single top-level root, enter it automatically on first load
+	-- so you land directly on its Strategy/Tactic hierarchy without an extra click.
+	if not state.zoomId then
+		local roots = getChildren(state, nil)
+		if #roots == 1 then
+			state.zoomId = roots[1].id
+		end
+	end
+end
+
+local function serializeNode(state: State, n: OutcomeNode, includeChildren: boolean, depth: number): any
+	local kids = getChildren(state, n.id)
+	local totalDesc, doneDesc = countDescendants(state, n.id)
+	local pending = countPendingDecisions(state, n.id)
+	local waitNode = findFirstDecision(state, n.id)
+	local sess = n.session or {}
+	local cp = nodeCheckpoint(n)
+	local stId = nodeStage(n)
+	local isExp = state.expanded[n.id] == true
+	local serializedKids = tern.json.array()
+	local hiddenDone = 0
+	if includeChildren then
+		for _, child in kids do
+			if state.showDone or not isDone(child) then
+				table.insert(serializedKids, serializeNode(state, child, true, depth + 1))
+			else
+				hiddenDone += 1
+			end
+		end
+	end
+	local checks = tern.json.array()
+	if n.adversarialChecks then
+		for _, ch in n.adversarialChecks do
+			table.insert(checks, {
+				kind = ch.kind or "",
+				stage = stageLabel(ch.stage),
+				verdict = ch.verdict or "",
+				summary = ch.summary or "",
+				at = ch.at or "",
+			})
+		end
+	end
+	local repos = tern.json.array()
+	if n.repos then
+		for _, r in n.repos do
+			if type(r) == "string" then
+				table.insert(repos, r)
+			elseif type(r) == "table" and type(r.name) == "string" then
+				table.insert(repos, r.name)
+			end
+		end
+	end
+	return {
+		id = n.id,
+		title = n.title,
+		parentId = n.parentId or "",
+		depth = depth,
+		status = n.status or "active",
+		isDone = isDone(n),
+		needsAttention = needsAttention(n),
+		strategy = n.strategy or "",
+		tactic = n.tactic or "",
+		necessity = n.necessity or "",
+		parallelAssumption = n.parallelAssumption or "",
+		sufficiency = n.sufficiency or "",
+		decisionPrompt = nodeDecisionPrompt(n),
+		stageId = stId,
+		stageLabel = stageLabel(stId),
+		stageIndex = stageIndex(stId),
+		repos = repos,
+		preferredHost = n.preferredHost or "",
+		tetherPeer = n.tetherPeer or n.peer or "",
+		hasLivePane = sess.hasLivePane == true,
+		hasLiveDescendant = hasLiveDescendant(state, n.id),
+		hasExistingSession = sess.hasExisting == true,
+		working = sess.working == true,
+		sessionSummary = sess.summary or "",
+		lastDecision = cp.lastDecision or "",
+		openBlocker = cp.openBlocker or "",
+		nextStep = cp.nextStep or "",
+		directChildCount = #kids,
+		hiddenDone = hiddenDone,
+		totalDescendants = totalDesc,
+		doneDescendants = doneDesc,
+		pendingDecisions = pending,
+		waitingBelowId = waitNode and waitNode.id or "",
+		waitingBelowTitle = waitNode and waitNode.title or "",
+		expanded = isExp,
+		checks = checks,
+		children = serializedKids,
+	}
+end
+
+local function buildModel(state: State): any
+	local roots = getChildren(state, nil)
+	local focused = state.zoomId and state.byId[state.zoomId] or nil
+
+	local allDecisions = tern.json.array()
+	for _, n in state.nodes do
+		if needsAttention(n) and not isDone(n) then
+			local parentTitle = ""
+			if n.parentId and state.byId[n.parentId] then
+				parentTitle = state.byId[n.parentId].title
+			end
+			table.insert(allDecisions, {
+				id = n.id,
+				title = n.title,
+				decisionPrompt = nodeDecisionPrompt(n),
+				parentTitle = parentTitle,
+			})
+		end
+	end
+
+	-- Done steps (and the subtrees under them) stay out of the tree and the map
+	-- unless asked for; `doneInScope` tells the UI how many there are to reveal.
+	local scopeNodes = focused and getChildren(state, focused.id) or roots
+	local doneInScope = 0
+	local branchNodes = tern.json.array()
+	for _, child in scopeNodes do
+		local _, doneBelow = countDescendants(state, child.id)
+		doneInScope += doneBelow
+		if isDone(child) then
+			doneInScope += 1
+		end
+		if state.showDone or not isDone(child) then
+			table.insert(branchNodes, serializeNode(state, child, true, 0))
+		end
+	end
+
+	local mapRoots = tern.json.array()
+	if focused then
+		-- In Map mode while zoomed, show focused node as the active root of its local subtree
+		-- with ancestors above it.
+		table.insert(mapRoots, serializeNode(state, focused, true, 0))
+	else
+		for _, r in roots do
+			if state.showDone or not isDone(r) then
+				table.insert(mapRoots, serializeNode(state, r, true, 0))
+			end
+		end
+	end
+
+	local stages = tern.json.array()
+	for i, s in OH_STAGES do
+		table.insert(stages, { id = s.id, label = s.label, index = i })
+	end
+
+	return {
+		loaded = state.loaded,
+		loading = state.loading,
+		error = state.error or "",
+		revision = state.revision,
+		here = state.here,
+		tetherOnline = state.tetherOnline,
+		busyId = state.busyId or "",
+		viewMode = state.viewMode,
+		showDone = state.showDone,
+		doneInScope = doneInScope,
+		rootCount = #roots,
+		totalNodes = #state.nodes,
+		zoomId = focused and focused.id or "",
+		focused = focused and serializeNode(state, focused, false, 0) or nil,
+		ancestors = focused and buildAncestors(state, focused.id) or tern.json.array(),
+		branches = branchNodes,
+		mapRoots = mapRoots,
+		decisions = allDecisions,
+		stages = stages,
+		lastRetired = state.lastRetired,
+	}
+end
+
+-- Forward declaration
+local refresh: (state: State, cx: BlockCx, preferredZoomId: string?) -> ()
+
+refresh = function(state: State, cx: BlockCx, preferredZoomId: string?)
+	state.loading = true
+	tern.process.run(
+		{ "python3", state.cliPath, "--store", state.storePath, "--json", "list" },
+		nil,
+		function(res)
+			state.loading = false
+			if res.status ~= 0 then
+				state.error = friendlyError(res.stderr, "Could not load outcomes")
+				cx:status("error", { msg = state.error })
+				cx:render()
+				return
+			end
+			local ok, decoded = pcall(tern.json.decode, res.stdout)
+			if not ok or type(decoded) ~= "table" then
+				state.error = "Invalid JSON from outcomes CLI"
+				cx:status("error", { msg = state.error })
+				cx:render()
+				return
+			end
+			state.error = nil
+			state.loaded = true
+			state.revision = tonumber(decoded.revision) or 0
+			state.nodes = type(decoded.nodes) == "table" and decoded.nodes or {}
+			state.here = type(decoded.here) == "string" and decoded.here or ""
+			state.tetherOnline = decoded.tetherOnline == true
+			rebuildIndex(state)
+			reconcileZoom(state, preferredZoomId)
+			cx:status("idle", { msg = string.format("%d steps", #state.nodes) })
+			cx:render()
+		end
+	)
+end
+
+local function launchSession(state: State, node: OutcomeNode, mode: "open" | "new" | "auto", cx: BlockCx)
+	if state.busyId == node.id then
+		return
+	end
+	state.busyId = node.id
+	cx:render()
+	local argv = {
+		"python3",
+		state.cliPath,
+		"--store",
+		state.storePath,
+		"--json",
+		"launch",
+		node.id,
+		"--tern",
+	}
+	if mode == "open" then
+		table.insert(argv, "--open")
+	elseif mode == "new" then
+		table.insert(argv, "--new")
+	end
+	tern.process.run(argv, nil, function(res)
+		state.busyId = nil
+		if res.status ~= 0 then
+			cx:toast("error", "Could not open agent", friendlyError(res.stderr, node.title))
+			refresh(state, cx, state.zoomId)
+			return
+		end
+		local ok, decoded = pcall(tern.json.decode, res.stdout)
+		local verb = "Opened agent"
+		if ok and type(decoded) == "table" then
+			if decoded.sessionMode == "focus_pane" then
+				verb = "Focused agent"
+			elseif decoded.sessionMode == "resume_session" then
+				verb = "Resumed agent"
+			elseif decoded.sessionMode == "new_session" then
+				verb = "Started new agent"
+			end
+		end
+		cx:toast("info", verb, node.title)
+		refresh(state, cx, state.zoomId)
+	end)
+end
+
+local function runWorkflowCheck(state: State, node: OutcomeNode, kind: "dissent" | "review" | "salvage", cx: BlockCx)
+	if state.busyId == node.id then
+		return
+	end
+	state.busyId = node.id
+	cx:render()
+	local labels: { [string]: string } = {
+		dissent = "Challenge (/dissent)",
+		review = "Align (/review)",
+		salvage = "Salvage (/salvage)",
+	}
+	tern.process.run(
+		{
+			"python3",
+			state.cliPath,
+			"--store",
+			state.storePath,
+			"--json",
+			"adversarial",
+			node.id,
+			kind,
+			"--tern",
+		},
+		nil,
+		function(res)
+			state.busyId = nil
+			local label = labels[kind] or kind
+			if res.status ~= 0 then
+				cx:toast("error", label .. " failed", friendlyError(res.stderr, node.title))
+			else
+				cx:toast("info", "Opened " .. label, node.title)
+			end
+			refresh(state, cx, state.zoomId)
+		end
+	)
+end
+
+local function setStage(state: State, node: OutcomeNode, targetStage: string, cx: BlockCx)
+	if state.busyId == node.id then
+		return
+	end
+	state.busyId = node.id
+	cx:render()
+	tern.process.run(
+		{
+			"python3",
+			state.cliPath,
+			"--store",
+			state.storePath,
+			"--json",
+			"stage",
+			node.id,
+			targetStage,
+			"--expected-revision",
+			tostring(state.revision),
+		},
+		nil,
+		function(res)
+			state.busyId = nil
+			if res.status ~= 0 then
+				cx:toast("error", "Stage update failed", friendlyError(res.stderr, node.title))
+			else
+				cx:toast("info", "Stage → " .. stageLabel(targetStage), node.title)
+			end
+			refresh(state, cx, state.zoomId)
+		end
+	)
+end
+
+local function togglePause(state: State, node: OutcomeNode, cx: BlockCx)
+	if state.busyId == node.id then
+		return
+	end
+	local resuming = node.status == "paused"
+	state.busyId = node.id
+	cx:render()
+	tern.process.run(
+		{
+			"python3",
+			state.cliPath,
+			"--store",
+			state.storePath,
+			"steer",
+			node.id,
+			resuming and "steer" or "pause",
+			resuming and "Resumed from Tern" or "Paused from Tern",
+			"--source",
+			"tern",
+			"--expected-revision",
+			tostring(state.revision),
+		},
+		nil,
+		function(res)
+			state.busyId = nil
+			if res.status ~= 0 then
+				cx:toast("error", resuming and "Resume failed" or "Pause failed", friendlyError(res.stderr, node.title))
+			else
+				cx:toast("info", resuming and "Resumed" or "Paused", node.title)
+			end
+			refresh(state, cx, state.zoomId)
+		end
+	)
+end
+
+local function retireNode(state: State, node: OutcomeNode, act: "done" | "archived", cx: BlockCx)
+	if state.busyId == node.id then
+		return
+	end
+	state.busyId = node.id
+	cx:render()
+	tern.process.run(
+		{
+			"python3",
+			state.cliPath,
+			"--store",
+			state.storePath,
+			"archive",
+			node.id,
+			"--status",
+			act,
+			"--expected-revision",
+			tostring(state.revision),
+		},
+		nil,
+		function(res)
+			state.busyId = nil
+			if res.status ~= 0 then
+				cx:toast("warning", act == "done" and "Mark done blocked" or "Archive blocked", friendlyError(res.stderr, node.title))
+			else
+				state.lastRetired = { id = node.id, title = node.title }
+				cx:toast("info", act == "done" and "Marked done" or "Archived", node.title)
+			end
+			refresh(state, cx, state.zoomId)
+		end
+	)
+end
+
+local function undoLastRetire(state: State, cx: BlockCx)
+	local last = state.lastRetired
+	if not last then
+		return
+	end
+	state.busyId = last.id
+	cx:render()
+	tern.process.run(
+		{
+			"python3",
+			state.cliPath,
+			"--store",
+			state.storePath,
+			"promote",
+			last.id,
+			"--status",
+			"active",
+			"--expected-revision",
+			tostring(state.revision),
+		},
+		nil,
+		function(res)
+			state.busyId = nil
+			if res.status ~= 0 then
+				cx:toast("error", "Restore failed", friendlyError(res.stderr, last.title))
+			else
+				state.lastRetired = nil
+				cx:toast("info", "Restored", last.title)
+			end
+			refresh(state, cx, state.zoomId)
+		end
+	)
+end
+
+local function addStep(state: State, parentId: string?, title: string, cx: BlockCx)
+	local trimmed = string.gsub(title, "^%s*(.-)%s*$", "%1")
+	if trimmed == "" then
+		return
+	end
+	local argv = {
+		"python3",
+		state.cliPath,
+		"--store",
+		state.storePath,
+		"--json",
+		"add",
+		trimmed,
+		"--expected-revision",
+		tostring(state.revision),
+	}
+	if parentId and parentId ~= "" then
+		table.insert(argv, "--parent")
+		table.insert(argv, parentId)
+		state.expanded[parentId] = true
+	end
+	tern.process.run(argv, nil, function(res)
+		if res.status ~= 0 then
+			cx:toast("error", "Could not add step", friendlyError(res.stderr, trimmed))
+			refresh(state, cx, state.zoomId)
+			return
+		end
+		local newId: string? = nil
+		local ok, decoded = pcall(tern.json.decode, res.stdout)
+		if ok and type(decoded) == "table" and type(decoded.id) == "string" then
+			newId = decoded.id
+		end
+		cx:toast("info", parentId and "Added sub-step" or "Added root outcome", trimmed)
+		refresh(state, cx, parentId and state.zoomId or newId)
+	end)
+end
+
+local function recordDecision(state: State, node: OutcomeNode, decision: string, cx: BlockCx)
+	local trimmed = string.gsub(decision, "^%s*(.-)%s*$", "%1")
+	if trimmed == "" then
+		return
+	end
+	state.busyId = node.id
+	cx:render()
+	tern.process.run(
+		{
+			"python3",
+			state.cliPath,
+			"--store",
+			state.storePath,
+			"steer",
+			node.id,
+			"steer",
+			trimmed,
+			"--source",
+			"tern",
+			"--expected-revision",
+			tostring(state.revision),
+		},
+		nil,
+		function(res)
+			state.busyId = nil
+			if res.status ~= 0 then
+				cx:toast("error", "Could not save decision", friendlyError(res.stderr, node.title))
+			else
+				cx:toast("info", "Decision saved", node.title)
+			end
+			refresh(state, cx, state.zoomId)
+		end
+	)
+end
+
+local function readStoreRevision(storePath: string): number?
+	local ok, content = pcall(tern.fs.read, storePath .. "/.revision")
+	if not ok or type(content) ~= "string" then
+		return nil
+	end
+	local trimmed = string.gsub(content, "%s+", "")
+	return tonumber(trimmed)
+end
+
+local function scheduleWatcher(state: State, cx: BlockCx)
+	if state.unmounted then
+		return
+	end
+	state.watcher = tern.timer(750, function()
+		if state.unmounted then
+			return
+		end
+		local diskRev = readStoreRevision(state.storePath)
+		if diskRev and diskRev ~= state.revision and not state.loading then
+			refresh(state, cx, state.zoomId)
+		end
+		scheduleWatcher(state, cx)
+	end)
+end
+
+tern.block.define("tree", {
+	init = function(cx, _args, saved): State
+		local cli, store = resolvePaths()
+		local state: State = {
+			cliPath = cli,
+			storePath = store,
+			loaded = false,
+			loading = true,
+			error = nil,
+			revision = -1,
+			here = "",
+			tetherOnline = false,
+			nodes = {},
+			byId = {},
+			childrenByParent = {},
+			zoomId = (type(saved) == "table" and type(saved.zoomId) == "string" and saved.zoomId ~= "") and saved.zoomId or nil,
+			viewMode = (type(saved) == "table" and saved.viewMode == "map") and "map" or "outline",
+			showDone = type(saved) == "table" and saved.showDone == true,
+			expanded = {},
+			busyId = nil,
+			lastRetired = nil,
+			watcher = nil,
+			unmounted = false,
+		}
+		refresh(state, cx, state.zoomId)
+		scheduleWatcher(state, cx)
+		return state
+	end,
+
+	save = function(state: State)
+		return {
+			zoomId = state.zoomId or "",
+			viewMode = state.viewMode,
+			showDone = state.showDone,
+		}
+	end,
+
+	unmount = function(state: State)
+		state.unmounted = true
+		if state.watcher then
+			state.watcher:cancel()
+			state.watcher = nil
+		end
+	end,
+
+	title = function(state: State): string
+		local focused = state.zoomId and state.byId[state.zoomId] or nil
+		if focused then
+			return "Outcomes · " .. focused.title
+		end
+		return "Outcomes"
+	end,
+
+	model = function(state: State, _cx: BlockCx): any
+		return buildModel(state)
+	end,
+
+	event = function(state: State, ev: any, cx: BlockCx)
+		local action = ev.ev or ev.act or ""
+		local val = type(ev.value) == "string" and ev.value or ""
+
+		if action == "zoom" then
+			if val == "" then
+				state.zoomId = nil
+			elseif state.byId[val] then
+				state.zoomId = val
+				state.expanded[val] = true
+			end
+			cx:render()
+		elseif action == "zoom_parent" then
+			local focused = state.zoomId and state.byId[state.zoomId] or nil
+			if focused and focused.parentId and state.byId[focused.parentId] then
+				state.zoomId = focused.parentId
+			else
+				state.zoomId = nil
+			end
+			cx:render()
+		elseif action == "toggle_expand" then
+			if state.byId[val] then
+				state.expanded[val] = not (state.expanded[val] == true)
+				cx:render()
+			end
+		elseif action == "set_view" then
+			if val == "map" or val == "outline" then
+				state.viewMode = val
+				cx:render()
+			end
+		elseif action == "set_show_done" then
+			state.showDone = val == "1"
+			cx:render()
+		elseif action == "launch" then
+			local n = state.byId[val]
+			if n then
+				launchSession(state, n, "auto", cx)
+			end
+		elseif action == "launch_new" then
+			local n = state.byId[val]
+			if n then
+				launchSession(state, n, "new", cx)
+			end
+		elseif action == "advisory" then
+			local kind, id = string.match(val, "^([^:]+):(.+)$")
+			local n = id and state.byId[id] or nil
+			if n and (kind == "dissent" or kind == "review" or kind == "salvage") then
+				runWorkflowCheck(state, n, kind :: "dissent" | "review" | "salvage", cx)
+			end
+		elseif action == "set_stage" then
+			local id, st = string.match(val, "^([^:]+):(.+)$")
+			local n = id and state.byId[id] or nil
+			if n and st then
+				setStage(state, n, st, cx)
+			end
+		elseif action == "advance_stage" then
+			local n = state.byId[val]
+			if n then
+				local idx = stageIndex(nodeStage(n))
+				if idx < #OH_STAGES then
+					setStage(state, n, OH_STAGES[idx + 1].id, cx)
+				end
+			end
+		elseif action == "add_root" then
+			addStep(state, nil, val, cx)
+		elseif action == "nest" then
+			local parentId, title = string.match(val, "^([^:]+):(.+)$")
+			if parentId and title then
+				addStep(state, parentId, title, cx)
+			end
+		elseif action == "decide" then
+			local id, text = string.match(val, "^([^:]+):(.+)$")
+			local n = id and state.byId[id] or nil
+			if n and text then
+				recordDecision(state, n, text, cx)
+			end
+		elseif action == "toggle_pause" then
+			local n = state.byId[val]
+			if n then
+				togglePause(state, n, cx)
+			end
+		elseif action == "mark_done" then
+			local n = state.byId[val]
+			if n then
+				retireNode(state, n, "done", cx)
+			end
+		elseif action == "archive" then
+			local n = state.byId[val]
+			if n then
+				retireNode(state, n, "archived", cx)
+			end
+		elseif action == "undo_retire" then
+			undoLastRetire(state, cx)
+		elseif action == "refresh" then
+			refresh(state, cx, state.zoomId)
+		end
+	end,
+})
