@@ -684,9 +684,10 @@ class OutcomeStore:
         status: Optional[str] = None,
         disposition: Optional[str] = None,
         oh_stage: Optional[str] = None,
+        repos: Optional[List[Dict[str, Any]]] = None,
         expected_revision: Optional[int] = None,
     ) -> Dict[str, Any]:
-        """Edit any S&T Step fields (S, T, N, Tactic Justification, Sufficiency, OH stage) at any depth."""
+        """Edit any S&T Step fields (S, T, N, Tactic Justification, Sufficiency, OH stage, repos) at any depth."""
         return self.promote_or_update(
             outcome_id,
             title=title,
@@ -701,6 +702,7 @@ class OutcomeStore:
             status=status,
             disposition=disposition,
             oh_stage=oh_stage,
+            repos=repos,
             expected_revision=expected_revision,
         )
 

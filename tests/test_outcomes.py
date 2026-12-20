@@ -485,6 +485,47 @@ class OutcomeCoreTests(unittest.TestCase):
         self.assertEqual(p_gpu.mode, "local-fallback")
         self.assertIn("pytest -m cpu", " ".join(p_gpu.command))
 
+    def test_cli_repo_specs_keep_origins_that_contain_colons(self) -> None:
+        cli = Path(__file__).resolve().parent.parent / "cli" / "outcomes.py"
+        env = {
+            **os.environ,
+            "OUTCOMES_STORE": str(self.root / "repo-spec-store"),
+            "OUTCOMES_SKIP_TERN": "1",
+            "OUTCOMES_SKIP_TETHER": "1",
+            "TERN_PANE": "",
+        }
+
+        def run(*args: str) -> dict:
+            res = subprocess.run(
+                ["python3", str(cli), "--json", *args], capture_output=True, text=True, env=env, check=True
+            )
+            return json.loads(res.stdout)
+
+        oid = run(
+            "add",
+            "Repo spec step",
+            "--repo",
+            "app:https://github.com/acme/app.git:primary:/srv/app",
+            "--repo",
+            "lib:git@github.com:acme/lib.git",
+        )["outcome"]["id"]
+        repos = run("detail", oid)["outcome"]["repos"]
+        self.assertEqual(
+            [(r["name"], r["origin"], r["role"], r.get("localPath", "")) for r in repos],
+            [
+                ("app", "https://github.com/acme/app.git", "primary", "/srv/app"),
+                ("lib", "git@github.com:acme/lib.git", "reach", ""),
+            ],
+        )
+
+        # `edit --repo` replaces the list; an empty role still takes a local path.
+        run("edit", oid, "--repo", "solo:ssh://git@host:2222/acme/solo.git::/srv/solo")
+        repos = run("detail", oid)["outcome"]["repos"]
+        self.assertEqual(
+            [(r["name"], r["origin"], r["role"], r.get("localPath", "")) for r in repos],
+            [("solo", "ssh://git@host:2222/acme/solo.git", "primary", "/srv/solo")],
+        )
+
     def test_cli_roundtrip_edit_and_dry_run_launch_modes(self) -> None:
         cli = Path(__file__).resolve().parent.parent / "cli" / "outcomes.py"
         cli_sess_dir = self.root / "cli-omp-sessions" / "-bucket"

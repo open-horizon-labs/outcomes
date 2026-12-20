@@ -299,6 +299,27 @@ def _prepare_launch(
     }
 
 
+_REPO_SPEC = re.compile(r"^(?P<origin>.*?)(?::(?P<role>primary|reach|)(?::(?P<local>.*))?)?$")
+
+
+def _parse_repo_specs(specs: List[str]) -> List[Dict[str, str]]:
+    """Parse `name[:origin[:role[:localPath]]]`. The origin may itself contain colons
+    (`https://…`, `git@host:org/repo`); the first repo is primary unless a role says otherwise."""
+    repos: List[Dict[str, str]] = []
+    for spec in specs:
+        name, _, rest = spec.partition(":")
+        match = _REPO_SPEC.match(rest)
+        repos.append(
+            {
+                "name": name,
+                "origin": match["origin"],
+                "role": match["role"] or ("primary" if not repos else "reach"),
+                "localPath": match["local"] or "",
+            }
+        )
+    return repos
+
+
 def _tern_window_args(window_key: Optional[str]) -> List[str]:
     """`--window KEY` for a tern command. "" is a real key: Tern's first window."""
     return [] if window_key is None else ["--window", str(window_key)]
@@ -481,7 +502,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_add.add_argument("--pa", "--tactic-justification", dest="pa", default="", help="Tactic justification / parallel assumption")
     p_add.add_argument("--sufficiency", default="", help="How child steps collectively cover this step's strategy")
     p_add.add_argument("--invalidation", default="")
-    p_add.add_argument("--repo", action="append", default=[], help="Repo spec name[:origin[:role[:localPath]]]")
+    p_add.add_argument(
+        "--repo",
+        action="append",
+        default=[],
+        help="Repo spec name[:origin[:role[:localPath]]]; role is primary or reach; repeatable",
+    )
     p_add.add_argument("--cap", action="append", default=[], help="Hardware capability tag")
     p_add.add_argument("--concept", action="append", default=[], help="Linked wm3 concept key")
     p_add.add_argument("--expected-revision", type=int, default=None)
@@ -497,6 +523,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_edit.add_argument("--invalidation", default=None)
     p_edit.add_argument("--status", default=None)
     p_edit.add_argument("--disposition", default=None)
+    p_edit.add_argument(
+        "--repo",
+        action="append",
+        default=None,
+        help="Replace the step's repos: name[:origin[:role[:localPath]]]; repeatable",
+    )
     p_edit.add_argument("--expected-revision", type=int, default=None)
 
     p_steer = sub.add_parser("steer", help="Fast stance-explicit capture/steer/split/pause")
@@ -642,17 +674,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0
 
         if args.cmd == "add":
-            repos = []
-            for spec in args.repo:
-                parts = spec.split(":", 3)
-                repos.append(
-                    {
-                        "name": parts[0],
-                        "origin": parts[1] if len(parts) > 1 else "",
-                        "role": parts[2] if len(parts) > 2 and parts[2] else ("primary" if not repos else "reach"),
-                        "localPath": parts[3] if len(parts) > 3 else "",
-                    }
-                )
+            repos = _parse_repo_specs(args.repo)
             res = store.create_outcome(
                 args.title,
                 parent_id=args.parent,
@@ -683,6 +705,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 invalidation_signal=args.invalidation,
                 status=args.status,
                 disposition=args.disposition,
+                repos=None if args.repo is None else _parse_repo_specs(args.repo),
                 expected_revision=args.expected_revision,
             )
             print(json.dumps(res, indent=2) if args.json else f"Edited {args.id} (rev {res['revision']})")
