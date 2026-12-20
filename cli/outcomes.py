@@ -41,6 +41,7 @@ from outcomes_core.hydration import (  # noqa: E402
     dirty_worktrees_for_outcome,
     is_omp_plugin_linked,
 )
+from outcomes_core.install import install  # noqa: E402
 from outcomes_core.remote import (  # noqa: E402
     HostContext,
     SshTransport,
@@ -50,6 +51,7 @@ from outcomes_core.remote import (  # noqa: E402
     list_tern_hosts,
     pair_phone,
     paired_phone_keys,
+    run_local,
 )
 from outcomes_core.signin import (  # noqa: E402
     NAMES,
@@ -756,6 +758,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--json", action="store_true", help="Emit JSON output")
     sub = parser.add_subparsers(dest="cmd")
 
+    sub.add_parser("install", help="Install Outcomes from this checkout: the omp plugin, the Tern pane and the skill for every agent")
     p_list = sub.add_parser("list", help="List S&T steps")
     p_list.add_argument("--all", action="store_true", help="Include archived steps")
     p_list.add_argument("--fast", action="store_true", help="Skip live Tern/Tether probes")
@@ -1120,6 +1123,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.cmd == "pack":
             print(store.read_pack(args.id), end="")
             return 0
+
+        if args.cmd == "install":
+            steps = install(REPO_ROOT, run=run_local, omp_bin=resolve_omp_bin(), tern_bin=resolve_tern_bin())
+            for name, status, detail in steps:
+                print(f"{name}: {status} - {detail}")
+            return 1 if any(status == "failed" for _, status, _ in steps) else 0
 
         if args.cmd == "hydrate":
             node = store.get_node(args.id)

@@ -629,6 +629,14 @@ printf 'head %s\n' "$(git -C "$d" rev-parse -q --verify HEAD)"
 '''
 
 _OMP_LINKED_PY = "from outcomes_core.hydration import is_omp_plugin_linked\nsys.exit(0 if is_omp_plugin_linked() else 1)"
+# The plugin install on the host ends the way `outcomes install` does here: with the
+# skill linked where agents other than omp look for it.
+_SKILL_LINK_PY = '''
+from pathlib import Path
+from outcomes_core.install import link_skill
+states = {state for _, state in link_skill(Path(os.path.expanduser("~")) / ".local/share/outcomes")}
+print("skill " + ("linked" if "linked" in states else "already"))
+'''
 
 _PLUGIN_LINK_SCRIPT = _PRELUDE + r'''
 if [ "${OUTCOMES_UPDATED:-0}" = 1 ]; then git -C "$HOME/.local/share/outcomes" reset -q --hard || exit 1; fi
@@ -649,6 +657,7 @@ if [ -n "$TERN" ]; then
 else
   echo "tern absent"
 fi
+if ''' + _py_on_host(_SKILL_LINK_PY) + r'''then :; else echo "skill failed"; fi
 '''
 
 
@@ -674,11 +683,15 @@ def push_outcomes_code(transport: Transport, ctx: HostContext, *, source_repo: P
     did = [f"Outcomes {head[:12]} is on {ctx.host}" + ("" if updated else " already")]
     if states.get("omp") == "linked":
         did.append("linked the omp plugin")
+    if states.get("skill") == "linked":
+        did.append("linked the skill for other agents")
     if states.get("tern") == "linked":
         did.append("linked the Tern plugin")
     elif states.get("tern") == "absent":
         did.append("Tern is not on its PATH yet, so its pane plugin waits for the next run")
-    changed = updated or states.get("omp") == "linked" or states.get("tern") == "linked"
+    if states.get("skill") == "failed":
+        did.append("warning: could not link the skill for other agents")
+    changed = updated or "linked" in (states.get("omp"), states.get("tern"), states.get("skill"))
     return ("done" if changed else "skipped"), "; ".join(did)
 
 

@@ -49,11 +49,7 @@ A sub-step cannot be marked *selected* until it says why it is necessary, why th
 
 ### The `outcomes` skill
 
-`omp-extension/skills/outcomes/` teaches an agent to do this itself: find out whether the repository it is in is on the tree, add it if not, bind the session, and write each skill's result to the right place as it works through aim → ship. `omp` loads it with the extension. For other agents, link it into your skills directory:
-
-```sh
-ln -s "$PWD/omp-extension/skills/outcomes" ~/.agents/skills/outcomes
-```
+`omp-extension/skills/outcomes/` teaches an agent to do this itself: find out whether the repository it is in is on the tree, add it if not, bind the session, and write each skill's result to the right place as it works through aim → ship. It is installed with the plugins: `omp` loads it with the extension, and the install below links it into `~/.agents/skills` for other agents (and into `~/.claude/skills` when Claude Code is set up). Machines you add with `outcomes swarm add` get it the same way.
 
 ## Continuing on another machine
 
@@ -93,8 +89,7 @@ Run it again any time; what is already there is left alone. `--dry-run` lists wh
 From a checkout of this repository:
 
 ```sh
-omp plugin link "$PWD/omp-extension"     # overlay, widget, tool, skill
-tern plugin link "$PWD/tern-plugin"      # the Outcomes pane
+python3 cli/outcomes.py install          # the omp plugin, the Tern pane and the skill; safe to run again
 
 # Optional: Tether endpoint (defaults to this machine's Tailscale IP, port 8733)
 export WMMM_TETHER="http://<tailscale-ip>:8733"

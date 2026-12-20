@@ -356,6 +356,11 @@ class ContinueTests(unittest.TestCase):
         self.assertEqual(git(there, "status", "--porcelain"), "")
         self.assertTrue((there / "cli" / "outcomes.py").is_file())
         self.assertIn("plugin link", (self.home / "omp-calls.log").read_text())
+        # The skill comes with the plugin, for the agents that do not get it from omp.
+        skill = self.home / ".agents" / "skills" / "outcomes"
+        self.assertEqual(skill.resolve(), (there / "omp-extension" / "skills" / "outcomes").resolve())
+        self.assertTrue((skill / "SKILL.md").is_file())
+        self.assertIn("linked the skill", detail)
 
         status, detail = push_outcomes_code(self.transport, ctx, source_repo=self.source)
         self.assertEqual(status, "skipped", detail)
