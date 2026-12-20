@@ -1,0 +1,141 @@
+---
+name: outcomes
+description: Put the work in this repository on the Outcomes Strategy & Tactics tree and keep it there while running the Open Horizons workflow (aim → problem → solution → execute → ship). Use when starting work in a repo that has no outcome step yet, when asked to set up or bind outcomes, or whenever you run /aim, /problem-space, /problem-statement, /problem-weave, /solution-space, /execute, /ship, /dissent, /review or /salvage in a repo that is on the tree.
+---
+
+# /outcomes
+
+The Outcomes tree records *why* a piece of work exists: every step pairs a
+Strategy (what and why) with a Tactic (how), under the step it serves. The Open
+Horizons skills produce exactly those answers. This skill tells you where to
+write them, so the tree stays true while you work.
+
+## The CLI
+
+Everything goes through one command. In a session opened from the Outcomes pane
+`OUTCOMES_CLI`, `OUTCOMES_STORE`, `OUTCOMES_ACTIVE_ID` and `OUTCOMES_PACK_PATH`
+are already set. Otherwise the CLI sits three directories above this skill.
+
+```sh
+outcomes() { python3 "${OUTCOMES_CLI:-<this skill's directory>/../../../cli/outcomes.py}" "$@"; }
+```
+
+Add `--json` before the subcommand for machine-readable output. In omp with the
+outcomes extension loaded you also have the `outcome_tree` tool (`list`,
+`detail`, `add`, `edit`, `steer`, `stage`, `done`, `archive`); prefer it there.
+
+## 1. Is this repository on the tree?
+
+```sh
+echo "${OUTCOMES_ACTIVE_ID:-}"          # set: this session is already bound, skip to step 3
+outcomes match-cwd "$PWD"               # prints a step id when this directory is a bound worktree
+outcomes --json list --fast             # every step; look for one whose repos name this repository
+```
+
+Identify the repository with `git rev-parse --show-toplevel` and
+`git remote get-url origin`; its name is the last path component.
+
+## 2. Put it on the tree
+
+Decide where the work belongs before creating anything:
+
+- A step for this work already exists but lists no repository: attach it.
+  ```sh
+  outcomes edit STEP_ID --repo "NAME:ORIGIN:primary:/absolute/path/to/checkout"
+  ```
+- The work serves an existing step: nest a new step under it.
+- Nothing on the tree fits: ask the user what outcome this work serves, then
+  create a top-level step from their answer. Do not invent a top-level outcome.
+
+```sh
+outcomes --json add "Short outcome title" \
+  --parent PARENT_ID \
+  --strategy "What changes for whom, and why it matters" \
+  --tactic "How we intend to get there" \
+  --repo "NAME:ORIGIN:primary:/absolute/path/to/checkout"
+```
+
+Omit `--parent` for a top-level step. `--repo` repeats; later repos default to
+`reach` (read for context, not changed). The returned `outcome.id` is the step
+id used everywhere below.
+
+Then bind the session so checkpoints and the stage follow it:
+
+- omp: ask the user to run `/outcome-bind STEP_ID` (the status line then shows
+  `outcome:STEP_ID`).
+- Opening the step's agent from the Outcomes pane in Tern binds it for you and
+  works in a worktree at `~/.outcomes/worktrees/STEP_ID/NAME`.
+- For a worktree without opening an agent: `outcomes hydrate STEP_ID`.
+
+## 3. Read the step before working
+
+```sh
+cat "${OUTCOMES_PACK_PATH:-/dev/null}" 2>/dev/null || outcomes pack STEP_ID
+```
+
+The context pack holds the path from the root down to this step, its sub-steps,
+its stage, earlier challenges and the latest checkpoints. Work that does not
+serve the step's Strategy does not belong in this session: nest a new step or
+say so.
+
+## 4. Run the workflow and write each answer where it lives
+
+Run the Open Horizons skill for the stage you are in, then record its result on
+the step. Set the stage as you enter it: `outcomes stage STEP_ID STAGE`
+(`next` advances one). In a bound omp session the stage also follows the
+newest `.oh/*.md` session file, read at the end of each turn.
+
+| Skill | Stage | Record on the step |
+|---|---|---|
+| `/aim` | `aim` | `edit --strategy` (the behaviour change and why), `edit --invalidation` (what would show the aim was wrong) |
+| `/problem-space` | `problem-space` | constraints and open questions: `steer STEP_ID note "…"` |
+| `/problem-statement` | `problem-statement` | sharpen `edit --strategy` to the chosen framing |
+| `/problem-weave` | `problem-weave` | one nested step per candidate tactic (`add --parent STEP_ID --disposition candidate …`), then the group that covers the parent (below) |
+| `/solution-space` | `solution-space` | `edit --tactic` and `edit --pa` (why this way and not the alternatives); mark each candidate `selected`, `rejected` or `deferred` |
+| `/execute` | `execute` | decisions as they are made: `steer STEP_ID steer "…"`; nest a step when the work forks |
+| `/ship` | `ship` | `archive STEP_ID --status done` once it is delivered |
+
+A nested step needs four things beyond Strategy and Tactic before it can be
+`selected`: why it is necessary (`--necessity`), why this way (`--pa`), what
+would prove it wrong (`--invalidation`), and membership of a sufficiency group
+on its parent. The CLI refuses the promotion and names what is missing.
+
+```sh
+outcomes sufficiency PARENT_ID GROUP_ID CHILD_ID [CHILD_ID …] \
+  --claim "Together these cover the parent's strategy because …" \
+  --mode all_required          # or alternatives, conditional
+outcomes promote CHILD_ID --disposition selected --group GROUP_ID
+```
+
+## 5. Challenge, align, salvage: at any stage
+
+After `/dissent`, `/review` or `/salvage`, record the verdict on the step it was
+about. It then shows in the step's details and in every later context pack.
+
+```sh
+outcomes adversarial STEP_ID dissent --verdict ADJUST --summary "One sentence: what changed"
+outcomes adversarial STEP_ID review  --verdict aligned --summary "…"
+outcomes adversarial STEP_ID salvage --verdict restart --summary "…"
+```
+
+## 6. When you need the user
+
+Do not guess past a decision that is theirs. Record the question; the step then
+shows as waiting on a decision in the tree, at every level above it.
+
+```sh
+outcomes checkpoint STEP_ID --session-id "SESSION_ID" \
+  --blocker "The decision you need, as a question" \
+  --next "What you will do once it is answered"
+```
+
+## Rules
+
+- One step per piece of work that could be finished or dropped on its own.
+  Tasks and to-dos are not steps.
+- Write Strategy and Tactic in plain words a reader outside the session
+  understands. A title alone is not a Strategy.
+- Never mark a step `selected` or `done` without the evidence the stage calls
+  for; `archive` refuses a dirty worktree for the same reason.
+- Keep the tree current as you go. A stage or decision recorded at the end of
+  the session is one the user could not see while it mattered.
