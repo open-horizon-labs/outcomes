@@ -1,0 +1,745 @@
+"""Worktree registry and lightweight declarative hydration (git worktree + mise/venv/skills, optional ovnfs)."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+_SESSION_FILE_ID_RE = re.compile(r"_([0-9a-fA-F-]{8,})\.jsonl$")
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+class HydrationError(Exception):
+    """Raised when a workspace cannot be resolved or hydrated safely."""
+
+
+@dataclass
+class HydrationResult:
+    outcome_id: str
+    host_id: str
+    primary_path: Path
+    reach_paths: Dict[str, Path] = field(default_factory=dict)
+    backend: str = "git-worktree"
+    preflight_warnings: List[str] = field(default_factory=list)
+    skills_linked: List[str] = field(default_factory=list)
+
+
+def default_host_id() -> str:
+    return os.environ.get("OUTCOMES_HOST_ID") or socket.gethostname()
+
+
+def default_workspace_dir(repos_root: Optional[str | Path] = None) -> Path:
+    """Resolve a sensible fallback working directory when an outcome declares no repos."""
+    candidates: List[Path] = []
+    env_root = os.environ.get("OUTCOMES_REPOS_ROOT", "").strip()
+    if env_root:
+        candidates.append(Path(env_root).expanduser())
+    if repos_root is not None:
+        candidates.append(Path(repos_root).expanduser())
+    candidates.append(Path("~/src/open-horizon-labs").expanduser())
+    candidates.append(Path.home())
+    for c in candidates:
+        if c.is_dir():
+            return c.resolve()
+    return Path.cwd().resolve()
+
+
+def _is_executable(path: Path) -> bool:
+    try:
+        return path.is_file() and os.access(str(path), os.X_OK)
+    except OSError:
+        return False
+
+
+def resolve_omp_bin(env: Optional[Dict[str, str]] = None, *, strict: bool = False) -> str:
+    """Locate the absolute `omp` binary even under a restricted daemon PATH."""
+    e = env if env is not None else os.environ
+    path_var = e.get("PATH")
+    override = (e.get("OMP_BIN") or "").strip()
+    if override:
+        p = Path(override).expanduser()
+        if _is_executable(p):
+            return os.path.abspath(str(p))
+        found = shutil.which(override, path=path_var)
+        if found:
+            return os.path.abspath(found)
+
+    which_hit = shutil.which("omp", path=path_var)
+    if which_hit:
+        return os.path.abspath(which_hit)
+
+    home = Path(e.get("HOME") or str(Path.home())).expanduser()
+    for candidate in (
+        home / ".local" / "share" / "tern" / "omp" / "bin" / "omp",
+        home / ".local" / "bin" / "omp",
+        home / ".bun" / "bin" / "omp",
+    ):
+        if _is_executable(candidate):
+            return os.path.abspath(str(candidate))
+
+    if strict:
+        raise HydrationError(
+            "Could not find `omp` binary. Checked OMP_BIN, PATH, "
+            "~/.local/share/tern/omp/bin/omp, ~/.local/bin/omp, and ~/.bun/bin/omp."
+        )
+    return "omp"
+
+
+def resolve_tern_bin(env: Optional[Dict[str, str]] = None) -> Optional[str]:
+    """Locate the absolute `tern` binary even under a restricted daemon PATH."""
+    e = env if env is not None else os.environ
+    path_var = e.get("PATH")
+    override = (e.get("TERN_BIN") or "").strip()
+    if override:
+        p = Path(override).expanduser()
+        if _is_executable(p):
+            return os.path.abspath(str(p))
+        found = shutil.which(override, path=path_var)
+        if found:
+            return os.path.abspath(found)
+
+    which_hit = shutil.which("tern", path=path_var)
+    if which_hit:
+        return os.path.abspath(which_hit)
+
+    home = Path(e.get("HOME") or str(Path.home())).expanduser()
+    for candidate in (
+        home / ".local" / "bin" / "tern",
+        Path("/usr/local/bin/tern"),
+    ):
+        if _is_executable(candidate):
+            return os.path.abspath(str(candidate))
+    return None
+
+
+def is_omp_plugin_linked(
+    plugin_name: str = "@open-horizon-labs/outcomes-omp",
+    env: Optional[Dict[str, str]] = None,
+) -> bool:
+    """Return True if the outcomes omp plugin is already enabled in ~/.omp/plugins."""
+    e = env if env is not None else os.environ
+    home = Path(e.get("HOME") or str(Path.home())).expanduser()
+    lock_path = home / ".omp" / "plugins" / "omp-plugins.lock.json"
+    if not lock_path.is_file():
+        return False
+    try:
+        data = json.loads(lock_path.read_text(encoding="utf-8"))
+        entry = (data.get("plugins") or {}).get(plugin_name)
+        return isinstance(entry, dict) and bool(entry.get("enabled", False))
+    except (OSError, ValueError):
+        return False
+
+
+class SessionRegistry:
+    """Host-local registry mapping outcome IDs to live Tern panes, omp session IDs, and Tether chats."""
+
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path).expanduser().resolve()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+
+    def _load(self) -> Dict[str, Any]:
+        if not self.path.is_file():
+            return {"sessions": {}}
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("sessions"), dict):
+                return data
+            return {"sessions": {}}
+        except (OSError, ValueError):
+            return {"sessions": {}}
+
+    def _save(self, data: Dict[str, Any]) -> None:
+        tmp = self.path.with_suffix(f".tmp.{os.getpid()}")
+        tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        os.replace(tmp, self.path)
+
+    def record(
+        self,
+        outcome_id: str,
+        *,
+        pane_id: Optional[str] = None,
+        session_id: Optional[str] = None,
+        cwd: str = "",
+        host_id: Optional[str] = None,
+        tether_chat_id: Optional[str] = None,
+        peer: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        data = self._load()
+        entries: List[Dict[str, Any]] = list(data.setdefault("sessions", {}).get(outcome_id) or [])
+        now = _utc_now()
+        host = host_id or default_host_id()
+        pane_str = str(pane_id).strip() if pane_id is not None and str(pane_id).strip() else None
+        sid_str = str(session_id).strip() if session_id is not None and str(session_id).strip() else None
+        chat_str = str(tether_chat_id).strip() if tether_chat_id is not None and str(tether_chat_id).strip() else None
+
+        match_idx: Optional[int] = None
+        for idx, e in enumerate(entries):
+            if pane_str and e.get("paneId") == pane_str:
+                match_idx = idx
+                break
+            if sid_str and e.get("sessionId") == sid_str:
+                match_idx = idx
+                break
+            if chat_str and e.get("tetherChatId") == chat_str:
+                match_idx = idx
+                break
+
+        if match_idx is not None:
+            entry = dict(entries.pop(match_idx))
+            if pane_str:
+                entry["paneId"] = pane_str
+            if sid_str:
+                entry["sessionId"] = sid_str
+            if cwd:
+                entry["cwd"] = cwd
+            if chat_str:
+                entry["tetherChatId"] = chat_str
+            if peer:
+                entry["peer"] = peer
+            entry["hostId"] = host
+            entry["updatedAt"] = now
+        else:
+            entry = {
+                "paneId": pane_str,
+                "sessionId": sid_str,
+                "cwd": cwd,
+                "hostId": host,
+                "tetherChatId": chat_str,
+                "peer": peer,
+                "startedAt": now,
+                "updatedAt": now,
+            }
+
+        entries.insert(0, entry)
+        data["sessions"][outcome_id] = entries[:10]
+        self._save(data)
+        return entry
+
+    def for_outcome(self, outcome_id: str) -> List[Dict[str, Any]]:
+        data = self._load()
+        return list(data.get("sessions", {}).get(outcome_id) or [])
+
+    def all(self) -> Dict[str, List[Dict[str, Any]]]:
+        data = self._load()
+        return {k: list(v) for k, v in (data.get("sessions") or {}).items() if isinstance(v, list)}
+
+
+def _parse_tern_inspect_payload(data: Dict[str, Any], panes: Dict[str, Dict[str, Any]], window_key: Optional[str]) -> None:
+    for p in data.get("panes") or []:
+        if not isinstance(p, dict) or p.get("pane") is None:
+            continue
+        pid = str(p["pane"])
+        omp_file = str(p.get("omp_session_file") or "")
+        m = _SESSION_FILE_ID_RE.search(omp_file) if omp_file else None
+        panes[pid] = {
+            "paneId": pid,
+            "windowKey": window_key,
+            "title": str(p.get("title") or ""),
+            "cwd": str(p.get("cwd") or ""),
+            "exited": p.get("exited"),
+            "live": p.get("exited") is None,
+            "working": bool(p.get("working", False)),
+            "ompSessionFile": omp_file or None,
+            "sessionId": m.group(1) if m else None,
+        }
+    for sess in data.get("sessions") or []:
+        for tab in sess.get("tabs") or []:
+            for blk in tab.get("blocks") or []:
+                if not isinstance(blk, dict) or blk.get("id") is None:
+                    continue
+                pid = str(blk["id"])
+                if pid not in panes:
+                    panes[pid] = {
+                        "paneId": pid,
+                        "windowKey": window_key,
+                        "title": str(blk.get("title") or ""),
+                        "cwd": str(blk.get("cwd") or ""),
+                        "exited": blk.get("exited"),
+                        "live": bool(blk.get("live", blk.get("exited") is None)),
+                        "working": False,
+                        "ompSessionFile": None,
+                        "sessionId": None,
+                    }
+
+
+def inspect_tern_panes(tern_bin: Optional[str] = None, timeout: float = 1.5) -> Dict[str, Dict[str, Any]]:
+    """Query `tern inspect --json` across all connected windows and return pane_id -> metadata."""
+    tbin = tern_bin or resolve_tern_bin()
+    if not tbin:
+        return {}
+
+    def _run_inspect(win_key: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        cmd = [tbin, "inspect", "--json"]
+        if win_key is not None:
+            cmd.extend(["--window", win_key])
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if res.returncode != 0 or not res.stdout.strip():
+            return None
+        try:
+            parsed = json.loads(res.stdout)
+            return parsed if isinstance(parsed, dict) else None
+        except ValueError:
+            return None
+
+    first = _run_inspect(None)
+    if not first:
+        return {}
+
+    panes: Dict[str, Dict[str, Any]] = {}
+    default_win = os.environ.get("TERN_WINDOW_KEY")
+    _parse_tern_inspect_payload(first, panes, default_win)
+
+    # When invoked from tern-daemon (TERN_WINDOW_KEY unset), `tern inspect` inspects window ""
+    # which may be empty while real panes live in numbered windows listed under `clients[].window`.
+    extra_windows: List[str] = []
+    seen = {"", default_win or ""}
+    for client in first.get("clients") or []:
+        if not isinstance(client, dict):
+            continue
+        w = str(client.get("window") or "")
+        if w and w not in seen:
+            seen.add(w)
+            extra_windows.append(w)
+
+    for w in extra_windows:
+        wdata = _run_inspect(w)
+        if wdata:
+            _parse_tern_inspect_payload(wdata, panes, w)
+
+    return panes
+
+
+_UUID_RE = None
+
+
+def default_omp_sessions_dir() -> Path:
+    override = (os.environ.get("OMP_SESSIONS_DIR") or "").strip()
+    if override:
+        return Path(override).expanduser()
+    return Path.home() / ".omp" / "agent" / "sessions"
+
+
+def find_omp_session_file(sid: Optional[str], sessions_dir: Optional[Path] = None) -> Optional[Path]:
+    """Return the real on-disk omp session .jsonl file for a session UUID, or None."""
+    if not sid:
+        return None
+    s = sid.strip()
+    if not s:
+        return None
+    import re
+    global _UUID_RE
+    if _UUID_RE is None:
+        _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.IGNORECASE)
+    if not _UUID_RE.match(s):
+        return None
+    root = sessions_dir or default_omp_sessions_dir()
+    if not root.is_dir():
+        return None
+    matches = sorted(root.glob(f"*/*_{s}.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+    if matches:
+        return matches[0]
+    direct = sorted(root.glob(f"*_{s}.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+    return direct[0] if direct else None
+
+
+def _is_resumable_session_id(sid: Optional[str], sessions_dir: Optional[Path] = None) -> bool:
+    """Only treat a sessionId as resumable when its real omp .jsonl journal exists on disk."""
+    return find_omp_session_file(sid, sessions_dir=sessions_dir) is not None
+
+
+def resolve_session_state(
+    outcome_id: str,
+    *,
+    session_entries: List[Dict[str, Any]],
+    checkpoints: List[Dict[str, Any]],
+    live_panes: Dict[str, Dict[str, Any]],
+    worktree_paths: Optional[List[Path]] = None,
+    tether_chats: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Summarize live Tern pane, saved omp session, and Tether chat state for one step."""
+    live_pane_id: Optional[str] = None
+    live_pane_title: Optional[str] = None
+    live_window_key: Optional[str] = None
+    working = False
+    saved_session_id: Optional[str] = None
+    saved_cwd: Optional[str] = None
+    tether_chat_id: Optional[str] = None
+    peer: Optional[str] = None
+
+    for entry in session_entries:
+        pid = entry.get("paneId")
+        if pid and str(pid) in live_panes and live_panes[str(pid)].get("live"):
+            pinfo = live_panes[str(pid)]
+            if live_pane_id is None:
+                live_pane_id = str(pid)
+                live_pane_title = pinfo.get("title") or None
+                live_window_key = pinfo.get("windowKey")
+                working = bool(pinfo.get("working", False))
+            if not saved_session_id and _is_resumable_session_id(pinfo.get("sessionId")):
+                saved_session_id = pinfo.get("sessionId")
+            if not saved_cwd and pinfo.get("cwd"):
+                saved_cwd = pinfo.get("cwd")
+        if not saved_session_id and _is_resumable_session_id(entry.get("sessionId")):
+            saved_session_id = str(entry["sessionId"]).strip()
+        if not saved_cwd and entry.get("cwd"):
+            saved_cwd = str(entry["cwd"])
+        if not tether_chat_id and entry.get("tetherChatId"):
+            tether_chat_id = str(entry["tetherChatId"])
+        if not peer and entry.get("peer"):
+            peer = str(entry["peer"])
+
+    # Also match live panes running directly inside an outcome-isolated worktree
+    if live_pane_id is None and worktree_paths:
+        wt_resolved = [p.expanduser().resolve() for p in worktree_paths]
+        for pid, pinfo in live_panes.items():
+            if not pinfo.get("live") or not pinfo.get("cwd"):
+                continue
+            try:
+                pcwd = Path(pinfo["cwd"]).expanduser().resolve()
+            except OSError:
+                continue
+            if any(pcwd == wt or wt in pcwd.parents for wt in wt_resolved):
+                live_pane_id = pid
+                live_pane_title = pinfo.get("title") or None
+                live_window_key = pinfo.get("windowKey")
+                working = bool(pinfo.get("working", False))
+                if not saved_session_id and _is_resumable_session_id(pinfo.get("sessionId")):
+                    saved_session_id = pinfo.get("sessionId")
+                if not saved_cwd:
+                    saved_cwd = pinfo.get("cwd")
+                break
+
+    # Fall back to checkpoints for resumable sessionId / cwd
+    for cp in reversed(checkpoints or []):
+        if not saved_session_id and _is_resumable_session_id(cp.get("sessionId")):
+            saved_session_id = str(cp["sessionId"]).strip()
+        if not saved_cwd and cp.get("cwd"):
+            saved_cwd = str(cp["cwd"])
+
+    # Reconcile peer from live Tether chats when chat ID is known
+    if tether_chat_id and tether_chats:
+        for chat in tether_chats:
+            if chat.get("id") == tether_chat_id and chat.get("peer"):
+                peer = str(chat["peer"])
+                break
+
+    saved_session_file = find_omp_session_file(saved_session_id) if saved_session_id else None
+    has_live = live_pane_id is not None
+    has_existing = has_live or (saved_session_file is not None)
+    if has_live:
+        summary = "Working in Tern" if working else "Live Tern pane"
+    elif saved_session_file is not None:
+        summary = "Saved session"
+    elif tether_chat_id:
+        summary = f"Tether chat ({peer})" if peer else "Tether chat"
+    else:
+        summary = "No session yet"
+
+    return {
+        "hasExisting": has_existing,
+        "hasLivePane": has_live,
+        "livePaneId": live_pane_id,
+        "liveWindowKey": live_window_key,
+        "livePaneTitle": live_pane_title,
+        "working": working,
+        "savedSessionId": saved_session_id if saved_session_file is not None else None,
+        "savedSessionFile": str(saved_session_file) if saved_session_file is not None else None,
+        "savedCwd": saved_cwd,
+        "tetherChatId": tether_chat_id,
+        "peer": peer,
+        "summary": summary,
+    }
+
+
+class WorktreeRegistry:
+    """Host-local mapping from (outcome_id, host_id, repo_name) -> local worktree path.
+
+    Prevents cross-OS absolute path leakage (macOS vs Linux) and eliminates
+    Tether's `home_for` fallback to `neutral` when multiple worktrees exist.
+    """
+
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path).expanduser().resolve()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+
+    def _load(self) -> Dict[str, Any]:
+        if not self.path.is_file():
+            return {"bindings": {}}
+        try:
+            return json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {"bindings": {}}
+
+    def _save(self, data: Dict[str, Any]) -> None:
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        os.replace(tmp, self.path)
+
+    def bind(self, outcome_id: str, host_id: str, repo_name: str, local_path: str | Path) -> str:
+        data = self._load()
+        key = f"{outcome_id}::{host_id}::{repo_name}"
+        resolved = str(Path(local_path).expanduser().resolve())
+        data.setdefault("bindings", {})[key] = resolved
+        self._save(data)
+        return resolved
+
+    def resolve(self, outcome_id: str, host_id: str, repo_name: str) -> Optional[Path]:
+        data = self._load()
+        val = data.get("bindings", {}).get(f"{outcome_id}::{host_id}::{repo_name}")
+        return Path(val) if val else None
+
+    def outcome_paths(self, outcome_id: str, host_id: Optional[str] = None) -> List[Path]:
+        host = host_id or default_host_id()
+        data = self._load()
+        prefix = f"{outcome_id}::{host}::"
+        return [Path(v) for k, v in data.get("bindings", {}).items() if k.startswith(prefix)]
+
+    def match_outcome_for_cwd(self, cwd: str | Path, host_id: Optional[str] = None) -> Optional[str]:
+        """Auto-match an active shell cwd to its bound outcome (used for orphan reconciliation)."""
+        host = host_id or default_host_id()
+        target = Path(cwd).expanduser().resolve()
+        data = self._load()
+        best: Optional[tuple[int, str]] = None
+        for key, raw_path in data.get("bindings", {}).items():
+            parts = key.split("::", 2)
+            if len(parts) != 3 or parts[1] != host:
+                continue
+            oid = parts[0]
+            bound = Path(raw_path).expanduser().resolve()
+            if target == bound or bound in target.parents:
+                score = len(str(bound))
+                if best is None or score > best[0]:
+                    best = (score, oid)
+        return best[1] if best else None
+
+
+def is_git_dirty(repo_path: str | Path) -> bool:
+    p = Path(repo_path)
+    if not p.is_dir():
+        return False
+    res = subprocess.run(
+        ["git", "-C", str(p), "status", "--porcelain"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return res.returncode == 0 and bool(res.stdout.strip())
+
+
+def dirty_worktrees_for_outcome(
+    registry: WorktreeRegistry,
+    outcome_id: str,
+    host_id: Optional[str] = None,
+) -> List[str]:
+    return [str(p) for p in registry.outcome_paths(outcome_id, host_id=host_id) if is_git_dirty(p)]
+
+
+def _has_git_head(repo: Path) -> bool:
+    res = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return res.returncode == 0
+
+
+def _ensure_worktree(
+    base_repo: Path,
+    target_dir: Path,
+    branch_name: str,
+    backend: str = "git-worktree",
+) -> Tuple[Path, Optional[str]]:
+    if target_dir.exists() and (target_dir / ".git").exists():
+        return target_dir, None
+    if not base_repo.is_dir():
+        raise HydrationError(f"Base repo directory not found at '{base_repo}'.")
+    if not (base_repo / ".git").exists():
+        return (
+            base_repo,
+            f"'{base_repo.name}' is not a git repository; using '{base_repo}' directly.",
+        )
+
+    # Safely handle unborn repos (git init with zero commits yet)
+    if not _has_git_head(base_repo):
+        return (
+            base_repo,
+            f"Repo '{base_repo.name}' has no commits yet; using '{base_repo}' directly instead of a git worktree.",
+        )
+
+    target_dir.parent.mkdir(parents=True, exist_ok=True)
+
+    if backend == "ovnfs":
+        ovnfs = shutil.which("ovnfs")
+        if not ovnfs:
+            raise HydrationError("Backend 'ovnfs' requested but `ovnfs` binary is not on PATH.")
+        res = subprocess.run(
+            [ovnfs, "new", "--name", branch_name],
+            cwd=str(base_repo),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode != 0:
+            raise HydrationError(f"ovnfs new failed: {res.stderr.strip() or res.stdout.strip()}")
+        return Path(res.stdout.strip()), None
+
+    # Standard portable git worktree: reuse existing branch or create one from HEAD
+    has_branch = subprocess.run(
+        ["git", "-C", str(base_repo), "show-ref", "--verify", "--quiet", f"refs/heads/{branch_name}"],
+        check=False,
+    ).returncode == 0
+    cmd = (
+        ["git", "-C", str(base_repo), "worktree", "add", str(target_dir), branch_name]
+        if has_branch
+        else ["git", "-C", str(base_repo), "worktree", "add", "-b", branch_name, str(target_dir)]
+    )
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        raise HydrationError(f"git worktree add failed for {base_repo}: {res.stderr.strip()}")
+    return target_dir, None
+
+
+def _link_skills(worktree: Path, skill_names: List[str], skills_root: Path) -> tuple[List[str], List[str]]:
+    linked: List[str] = []
+    warnings: List[str] = []
+    if not skill_names:
+        return linked, warnings
+    dest_root = worktree / ".agents" / "skills"
+    dest_root.mkdir(parents=True, exist_ok=True)
+    for name in skill_names:
+        src = (skills_root / name).resolve()
+        if not src.exists():
+            warnings.append(f"skill not found: {name} (expected under {skills_root})")
+            continue
+        dst = dest_root / name
+        if dst.is_symlink() or dst.exists():
+            linked.append(name)
+            continue
+        os.symlink(src, dst)
+        linked.append(name)
+    return linked, warnings
+
+
+def _preflight_env(worktree: Path, run_mise: bool = True) -> List[str]:
+    warnings: List[str] = []
+    if run_mise and (worktree / "mise.toml").is_file():
+        mise = shutil.which("mise")
+        if mise:
+            res = subprocess.run(
+                [mise, "exec", "--", "true"],
+                cwd=str(worktree),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if res.returncode != 0:
+                warnings.append(f"mise check failed in {worktree.name}: {res.stderr.strip()[:120]}")
+        else:
+            warnings.append("mise.toml present but `mise` not on PATH")
+    if (worktree / "pyproject.toml").is_file() and not (worktree / ".venv").exists():
+        warnings.append(f"python .venv missing in {worktree.name} (run uv sync / venv bootstrap)")
+    if (worktree / "package.json").is_file() and not (worktree / "node_modules").exists():
+        warnings.append(f"node_modules missing in {worktree.name} (run pnpm/bun install)")
+    return warnings
+
+
+def hydrate_outcome(
+    outcome: Dict[str, Any],
+    *,
+    registry: WorktreeRegistry,
+    worktrees_root: str | Path,
+    repos_root: str | Path,
+    skills_root: str | Path = "~/.agents/skills",
+    host_id: Optional[str] = None,
+    backend: str = "git-worktree",
+    run_hydrate_cmds: bool = False,
+    allow_empty_repos: bool = False,
+) -> HydrationResult:
+    """Resolve and hydrate all repos declared on an outcome into isolated worktrees."""
+    host = host_id or default_host_id()
+    oid = outcome["id"]
+    wt_root = Path(worktrees_root).expanduser().resolve()
+    r_root = Path(repos_root).expanduser().resolve()
+    s_root = Path(skills_root).expanduser().resolve()
+
+    repos = outcome.get("repos") or []
+    if not repos:
+        if allow_empty_repos:
+            return HydrationResult(
+                outcome_id=oid,
+                host_id=host,
+                primary_path=default_workspace_dir(r_root),
+                backend="workspace",
+            )
+        raise HydrationError(f"Outcome '{oid}' has no declared repos to hydrate.")
+
+    primary_path: Optional[Path] = None
+    reach_paths: Dict[str, Path] = {}
+    warnings: List[str] = []
+    skills_linked: List[str] = []
+
+    for repo in repos:
+        name = repo["name"]
+        role = repo.get("role", "reach")
+        branch = repo.get("branch") or f"outcome/{oid}"
+        existing = registry.resolve(oid, host, name)
+        if existing and existing.is_dir():
+            wt_path = existing
+        else:
+            base = Path(repo["localPath"]).expanduser().resolve() if repo.get("localPath") else (r_root / name)
+            target = wt_root / oid / name
+            wt_path, wt_warning = _ensure_worktree(base, target, branch, backend=backend)
+            if wt_warning:
+                warnings.append(wt_warning)
+            # Only bind dedicated worktrees (or existing repo paths) so orphan matching works
+            if wt_path != base or _has_git_head(base):
+                registry.bind(oid, host, name, wt_path)
+
+        linked, sw = _link_skills(wt_path, repo.get("skills") or [], s_root)
+        skills_linked.extend(linked)
+        warnings.extend(sw)
+        warnings.extend(_preflight_env(wt_path))
+
+        if run_hydrate_cmds and repo.get("hydrateCmd"):
+            res = subprocess.run(
+                ["/bin/sh", "-c", repo["hydrateCmd"]],
+                cwd=str(wt_path),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if res.returncode != 0:
+                warnings.append(f"hydrateCmd failed in {name}: {res.stderr.strip()[:160]}")
+
+        if role == "primary" and primary_path is None:
+            primary_path = wt_path
+        else:
+            reach_paths[name] = wt_path
+
+    if primary_path is None:
+        first_name = next(iter(reach_paths))
+        primary_path = reach_paths.pop(first_name)
+
+    return HydrationResult(
+        outcome_id=oid,
+        host_id=host,
+        primary_path=primary_path,
+        reach_paths=reach_paths,
+        backend=backend,
+        preflight_warnings=warnings,
+        skills_linked=sorted(set(skills_linked)),
+    )

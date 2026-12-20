@@ -1,0 +1,936 @@
+#!/usr/bin/env python3
+"""Headless Outcome CLI (JSON & text) for scripts, the Tern plugin, and the omp plugin.
+
+Interactive UI lives natively in Tern (`tern-plugin/`, Luau block) and inside `omp`
+(`omp-extension/`, `@oh-my-pi/pi-tui` JSX overlay & widget) — never in a curses app.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT))
+
+from outcomes_core import (  # noqa: E402
+    HydrationError,
+    OutcomeError,
+    OutcomeStore,
+    SessionRegistry,
+    TetherClient,
+    TetherError,
+    WorktreeRegistry,
+    build_dispatch_plan,
+    discover_hosts,
+    hydrate_outcome,
+    inspect_tern_panes,
+    resolve_omp_bin,
+    resolve_session_state,
+    resolve_tern_bin,
+)
+from outcomes_core.hydration import (  # noqa: E402
+    default_host_id,
+    default_workspace_dir,
+    dirty_worktrees_for_outcome,
+    is_omp_plugin_linked,
+)
+from outcomes_core.tether_client import local_peer_name  # noqa: E402
+from outcomes_core.store import OH_ADVERSARIAL_KINDS, OH_STAGE_ORDER  # noqa: E402
+
+
+def default_store_dir() -> Path:
+    return Path(os.environ.get("OUTCOMES_STORE", "~/.outcomes/store")).expanduser().resolve()
+
+
+def default_registry_path() -> Path:
+    return Path(os.environ.get("OUTCOMES_REGISTRY", "~/.outcomes/worktrees.json")).expanduser().resolve()
+
+
+def default_sessions_path() -> Path:
+    return Path(os.environ.get("OUTCOMES_SESSIONS", "~/.outcomes/sessions.json")).expanduser().resolve()
+
+
+def default_worktrees_root() -> Path:
+    return Path(os.environ.get("OUTCOMES_WORKTREES", "~/.outcomes/worktrees")).expanduser().resolve()
+
+
+def default_repos_root() -> Path:
+    return Path(os.environ.get("OUTCOMES_REPOS_ROOT", str(REPO_ROOT.parent))).expanduser().resolve()
+
+
+def default_hosts_config() -> Path:
+    return Path(os.environ.get("OUTCOMES_HOSTS", "~/.outcomes/hosts.json")).expanduser().resolve()
+
+
+def extension_path() -> Path:
+    return REPO_ROOT / "omp-extension" / "outcomes-plugin.tsx"
+
+
+def _flatten_tree(snapshot: Dict[str, Any]) -> List[Dict[str, Any]]:
+    by_parent: Dict[Optional[str], List[Dict[str, Any]]] = {}
+    for n in snapshot["nodes"]:
+        by_parent.setdefault(n.get("parentId"), []).append(n)
+    ordered: List[Dict[str, Any]] = []
+
+    def walk(pid: Optional[str]) -> None:
+        for child in by_parent.get(pid, []):
+            ordered.append(child)
+            walk(child["id"])
+
+    walk(None)
+    return ordered
+
+
+def _status_badge(node: Dict[str, Any]) -> str:
+    coh = node.get("coherence") or {}
+    if node.get("status") == "blocked":
+        return "BLOCKED"
+    if node.get("status") == "needs_judgment":
+        return "DECISION NEEDED"
+    if coh.get("blockedSteps"):
+        return f"{len(coh['blockedSteps'])} BLOCKED BELOW"
+    if coh.get("pendingDecisions"):
+        return f"{len(coh['pendingDecisions'])} DECISION BELOW"
+    return str(node.get("status", "active")).upper()
+
+
+def _format_tree_lines(snapshot: Dict[str, Any]) -> List[str]:
+    ordered = _flatten_tree(snapshot)
+    lines = [f"Outcomes ({len(ordered)})"]
+    if not ordered:
+        lines.append("  (no active outcomes — run `outcomes add \"<title>\"` or open `/outcomes` in omp / Tern)")
+        return lines
+    for n in ordered:
+        indent = "  " * int(n.get("depth", 0))
+        coh = n.get("coherence") or {}
+        gaps = f" [gaps:{len(coh.get('stGaps', []))}]" if coh.get("stGaps") else ""
+        sess = n.get("session") or {}
+        sess_tag = " [live]" if sess.get("hasLivePane") else (" [saved]" if sess.get("savedSessionId") else "")
+        stage = n.get("ohStage") or "aim"
+        lines.append(
+            f"{indent}L{n.get('depth', 0)} [{_status_badge(n)}] {n['title']} ({n['id']}) · {n['disposition']} · {stage}{sess_tag}{gaps}"
+        )
+    return lines
+
+
+def _extract_tern_pane_id(stdout: str) -> Optional[str]:
+    text = (stdout or "").strip()
+    if not text:
+        return None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        m = re.search(r"\b(\d{8,})\b", text)
+        return m.group(1) if m else None
+    if isinstance(data, dict):
+        for key in ("block", "pane", "block_id", "blockId", "pane_id", "paneId", "id"):
+            val = data.get(key)
+            if isinstance(val, (int, str)) and str(val).strip():
+                return str(val).strip()
+        blk = data.get("block")
+        if isinstance(blk, dict) and blk.get("id") is not None:
+            return str(blk["id"])
+        for container_key in ("tab", "result"):
+            sub = data.get(container_key)
+            if isinstance(sub, dict):
+                blks = sub.get("blocks")
+                if isinstance(blks, list) and blks and isinstance(blks[0], dict) and blks[0].get("id") is not None:
+                    return str(blks[0]["id"])
+    return None
+
+
+def _build_omp_cmd(
+    omp_bin: str,
+    cwd: str,
+    *,
+    resume_session_id: Optional[str] = None,
+    initial_prompt: Optional[str] = None,
+) -> List[str]:
+    cmd: List[str] = [omp_bin]
+    if resume_session_id:
+        cmd.extend(["--resume", resume_session_id])
+    cmd.extend(["--cwd", cwd])
+    force_ext = os.environ.get("OUTCOMES_FORCE_EXT", "").strip().lower() in ("1", "true", "yes")
+    if force_ext or not is_omp_plugin_linked():
+        cmd.extend(["-e", str(extension_path())])
+    if initial_prompt:
+        cmd.append(initial_prompt)
+    return cmd
+
+
+def _adversarial_prompt(node: Dict[str, Any], kind: str, pack_path: Path) -> str:
+    stage = node.get("ohStage") or "aim"
+    title = node.get("title") or node["id"]
+    if kind == "dissent":
+        return (
+            f"/skill:dissent Run an adversarial dissent on S&T step '{title}' ({node['id']}) "
+            f"currently at OH stage '{stage}'. Read its Context Pack at {pack_path} first. "
+            "Steel-man the current Strategy & Tactic, seek contrary evidence, pre-mortem failure modes, "
+            "challenge Necessity / Tactic Justification / Sufficiency and hidden assumptions, and give a PROCEED / ADJUST / RECONSIDER verdict."
+        )
+    if kind == "review":
+        return (
+            f"/skill:review Run an adversarial alignment review on S&T step '{title}' ({node['id']}) "
+            f"currently at OH stage '{stage}'. Read its Context Pack at {pack_path} first. "
+            "Check alignment up the entire ancestor S&T spine back to root, detect aim/scope/constraint drift, "
+            "audit weak evidence or missing sufficiency links, and name concrete corrective moves."
+        )
+    return (
+        f"/skill:salvage Evaluate whether S&T step '{title}' ({node['id']}) at OH stage '{stage}' "
+        f"should be salvaged. Read {pack_path} and extract learnings, frame shifts, and guardrails."
+    )
+
+
+def _prepare_launch(
+    store: OutcomeStore,
+    outcome_id: str,
+    *,
+    mode: str = "auto",
+    skip_tern_inspect: bool = False,
+) -> Dict[str, Any]:
+    node = store.get_node(outcome_id)
+    pack_path = store.root / "packs" / outcome_id / "general.md"
+    store.read_pack(outcome_id)
+    wt_reg = WorktreeRegistry(default_registry_path())
+    sess_reg = SessionRegistry(default_sessions_path())
+
+    warnings: List[str] = []
+    if node.get("repos"):
+        try:
+            res = hydrate_outcome(
+                node,
+                registry=wt_reg,
+                worktrees_root=default_worktrees_root(),
+                repos_root=default_repos_root(),
+                allow_empty_repos=True,
+            )
+            cwd = res.primary_path
+            warnings.extend(res.preflight_warnings)
+        except HydrationError as exc:
+            cwd = default_workspace_dir(default_repos_root())
+            warnings.append(f"{exc} Falling back to workspace directory {cwd}.")
+    else:
+        cwd = default_workspace_dir(default_repos_root())
+
+    skip_tern = skip_tern_inspect or os.environ.get("OUTCOMES_SKIP_TERN", "").strip() in ("1", "true", "yes")
+    live_panes = {} if skip_tern else inspect_tern_panes()
+    checkpoints = store.list_checkpoints(outcome_id, limit=8)
+    session_state = resolve_session_state(
+        outcome_id,
+        session_entries=sess_reg.for_outcome(outcome_id),
+        checkpoints=checkpoints,
+        live_panes=live_panes,
+        worktree_paths=wt_reg.outcome_paths(outcome_id),
+    )
+
+    omp_bin = resolve_omp_bin()
+    tern_bin = resolve_tern_bin()
+
+    effective_mode = mode
+    if mode == "auto":
+        if session_state["hasLivePane"]:
+            effective_mode = "focus_pane"
+        elif session_state["savedSessionId"]:
+            effective_mode = "resume_session"
+        else:
+            effective_mode = "new_session"
+    elif mode == "open":
+        if session_state["hasLivePane"]:
+            effective_mode = "focus_pane"
+        elif session_state["savedSessionId"]:
+            effective_mode = "resume_session"
+        else:
+            raise OutcomeError(
+                f"No existing session for '{node['title']}'. Choose 'Start new session' to launch one."
+            )
+    elif mode == "new":
+        effective_mode = "new_session"
+    else:
+        raise OutcomeError(f"Unknown launch mode '{mode}'.")
+
+    resume_sid: Optional[str] = None
+    resume_target: Optional[str] = None
+    launch_cwd = str(cwd)
+    if effective_mode == "resume_session":
+        resume_sid = session_state["savedSessionId"]
+        resume_target = session_state.get("savedSessionFile") or resume_sid
+        if session_state.get("savedCwd") and os.path.isdir(session_state["savedCwd"]):
+            launch_cwd = str(session_state["savedCwd"])
+
+    if effective_mode == "focus_pane":
+        cmd = [tern_bin or "tern", "focus"]
+        if session_state.get("liveWindowKey"):
+            cmd.extend(["--window", str(session_state["liveWindowKey"])])
+        cmd.append(str(session_state["livePaneId"]))
+    else:
+        cmd = _build_omp_cmd(omp_bin, launch_cwd, resume_session_id=resume_target)
+
+    env_extra = {
+        "OUTCOMES_ACTIVE_ID": outcome_id,
+        "OUTCOMES_STORE": str(store.root),
+        "OUTCOMES_PACK_PATH": str(pack_path),
+        "OUTCOMES_CLI": str(Path(__file__).resolve()),
+        "OUTCOMES_HOST_ID": default_host_id(),
+        "OUTCOMES_SESSIONS": str(default_sessions_path()),
+        "OUTCOMES_REGISTRY": str(default_registry_path()),
+    }
+    return {
+        "outcomeId": outcome_id,
+        "title": node["title"],
+        "sessionMode": effective_mode,
+        "paneId": session_state["livePaneId"] if effective_mode == "focus_pane" else None,
+        "sessionId": resume_sid,
+        "existingSession": session_state,
+        "cwd": launch_cwd,
+        "pack": str(pack_path),
+        "ompBin": omp_bin,
+        "ternBin": tern_bin,
+        "cmd": cmd,
+        "env": env_extra,
+        "warnings": warnings,
+    }
+
+
+def _launch_omp(
+    store: OutcomeStore,
+    outcome_id: str,
+    *,
+    mode: str = "auto",
+    dry_run: bool = False,
+    in_tern: bool = False,
+    emit_json: bool = False,
+) -> int:
+    info = _prepare_launch(store, outcome_id, mode=mode)
+    for w in info["warnings"]:
+        print(f"[preflight] {w}", file=sys.stderr)
+    if dry_run:
+        print(json.dumps(info, indent=2))
+        return 0
+
+    sess_reg = SessionRegistry(default_sessions_path())
+    session_mode = info["sessionMode"]
+
+    if session_mode == "focus_pane":
+        tern_bin = info["ternBin"]
+        if not tern_bin:
+            raise OutcomeError("Cannot focus Tern pane because `tern` binary was not found on PATH or ~/.local/bin.")
+        focus_cmd = [tern_bin, "focus"]
+        win_key = (info.get("existingSession") or {}).get("liveWindowKey")
+        if win_key:
+            focus_cmd.extend(["--window", str(win_key)])
+        focus_cmd.append(str(info["paneId"]))
+        res = subprocess.run(
+            focus_cmd,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode != 0:
+            raise OutcomeError(
+                f"Could not focus Tern pane {info['paneId']}: {res.stderr.strip() or res.stdout.strip()}"
+            )
+        payload = {
+            "outcomeId": outcome_id,
+            "title": info["title"],
+            "sessionMode": "focus_pane",
+            "paneId": info["paneId"],
+            "cwd": info["cwd"],
+            "warnings": info["warnings"],
+        }
+        print(json.dumps(payload) if (emit_json or in_tern) else f"Focused pane {info['paneId']} for {info['title']}")
+        return 0
+
+    omp_bin = info["ompBin"]
+    if not (os.path.isabs(omp_bin) and os.access(omp_bin, os.X_OK)):
+        # Re-check strictly before spawning
+        omp_bin = resolve_omp_bin(strict=True)
+        info["cmd"][0] = omp_bin
+
+    if in_tern:
+        tern_bin = info["ternBin"]
+        if not tern_bin:
+            raise OutcomeError(
+                "Cannot open a Tern tab because `tern` was not found (checked TERN_BIN, PATH, ~/.local/bin/tern)."
+            )
+        env_args = [f"{k}={v}" for k, v in info["env"].items()]
+        tern_cmd = [
+            tern_bin,
+            "new",
+            "tab",
+            "--json",
+            "--cwd",
+            info["cwd"],
+            "--",
+            "env",
+            *env_args,
+            *info["cmd"],
+        ]
+        res = subprocess.run(tern_cmd, capture_output=True, text=True, check=False)
+        if res.returncode != 0:
+            detail = res.stderr.strip() or res.stdout.strip() or f"exit {res.returncode}"
+            raise OutcomeError(f"Could not open Tern tab for '{info['title']}': {detail}")
+        pane_id = _extract_tern_pane_id(res.stdout)
+        sess_reg.record(
+            outcome_id,
+            pane_id=pane_id,
+            session_id=info.get("sessionId"),
+            cwd=info["cwd"],
+        )
+        payload = {
+            "outcomeId": outcome_id,
+            "title": info["title"],
+            "sessionMode": session_mode,
+            "paneId": pane_id,
+            "sessionId": info.get("sessionId"),
+            "cwd": info["cwd"],
+            "warnings": info["warnings"],
+        }
+        print(json.dumps(payload))
+        return 0
+
+    sess_reg.record(outcome_id, session_id=info.get("sessionId"), cwd=info["cwd"])
+    return subprocess.call(info["cmd"], cwd=info["cwd"], env={**os.environ, **info["env"]})
+
+
+def _enrich_snapshot(
+    store: OutcomeStore,
+    snap: Dict[str, Any],
+    *,
+    fast: bool = False,
+) -> Dict[str, Any]:
+    wt_reg = WorktreeRegistry(default_registry_path())
+    sess_reg = SessionRegistry(default_sessions_path())
+    all_sessions = sess_reg.all()
+
+    skip_tern = fast or os.environ.get("OUTCOMES_SKIP_TERN", "").strip() in ("1", "true", "yes")
+    skip_tether = fast or os.environ.get("OUTCOMES_SKIP_TETHER", "").strip() in ("1", "true", "yes")
+
+    live_panes = {} if skip_tern else inspect_tern_panes(timeout=1.0)
+    tether_st = (
+        {"online": False, "url": "", "here": local_peer_name(), "swarm": [], "chats": [], "error": None}
+        if skip_tether
+        else TetherClient(timeout=0.6).status(timeout=0.6)
+    )
+    here = tether_st.get("here") or local_peer_name()
+
+    for n in snap["nodes"]:
+        oid = n["id"]
+        cps = store.list_checkpoints(oid, limit=5)
+        sess_state = resolve_session_state(
+            oid,
+            session_entries=all_sessions.get(oid, []),
+            checkpoints=cps,
+            live_panes=live_panes,
+            worktree_paths=wt_reg.outcome_paths(oid),
+            tether_chats=tether_st.get("chats"),
+        )
+        n["session"] = sess_state
+        n["peer"] = sess_state.get("peer") or here
+
+    snap["here"] = here
+    snap["tetherOnline"] = bool(tether_st.get("online", False))
+    snap["tetherUrl"] = tether_st.get("url") or ""
+    snap["swarmPeers"] = tether_st.get("swarm") or []
+    return snap
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = argparse.ArgumentParser(prog="outcomes", description="Headless Outcome S&T tree CLI")
+    parser.add_argument("--store", default=str(default_store_dir()), help="Path to Git-backed Outcome Store")
+    parser.add_argument("--json", action="store_true", help="Emit JSON output")
+    sub = parser.add_subparsers(dest="cmd")
+
+    p_list = sub.add_parser("list", help="List S&T steps")
+    p_list.add_argument("--all", action="store_true", help="Include archived steps")
+    p_list.add_argument("--fast", action="store_true", help="Skip live Tern/Tether probes")
+
+    p_detail = sub.add_parser("detail", help="Show one S&T step with ancestor spine, children, notes, and pack")
+    p_detail.add_argument("id")
+
+    p_add = sub.add_parser("add", help="Create a root or nested S&T step")
+    p_add.add_argument("title")
+    p_add.add_argument("--parent", default=None)
+    p_add.add_argument("--strategy", default="")
+    p_add.add_argument("--tactic", default="")
+    p_add.add_argument("--disposition", default="provisional")
+    p_add.add_argument("--necessity", default="")
+    p_add.add_argument("--pa", "--tactic-justification", dest="pa", default="", help="Tactic justification / parallel assumption")
+    p_add.add_argument("--sufficiency", default="", help="How child steps collectively cover this step's strategy")
+    p_add.add_argument("--invalidation", default="")
+    p_add.add_argument("--repo", action="append", default=[], help="Repo spec name[:origin[:role[:localPath]]]")
+    p_add.add_argument("--cap", action="append", default=[], help="Hardware capability tag")
+    p_add.add_argument("--concept", action="append", default=[], help="Linked wm3 concept key")
+    p_add.add_argument("--expected-revision", type=int, default=None)
+
+    p_edit = sub.add_parser("edit", help="Edit S&T fields on any step at any depth")
+    p_edit.add_argument("id")
+    p_edit.add_argument("--title", default=None)
+    p_edit.add_argument("--strategy", default=None)
+    p_edit.add_argument("--tactic", default=None)
+    p_edit.add_argument("--necessity", default=None)
+    p_edit.add_argument("--pa", "--tactic-justification", dest="pa", default=None)
+    p_edit.add_argument("--sufficiency", default=None)
+    p_edit.add_argument("--invalidation", default=None)
+    p_edit.add_argument("--status", default=None)
+    p_edit.add_argument("--disposition", default=None)
+    p_edit.add_argument("--expected-revision", type=int, default=None)
+
+    p_steer = sub.add_parser("steer", help="Fast stance-explicit capture/steer/split/pause")
+    p_steer.add_argument("id")
+    p_steer.add_argument("stance", choices=["note", "hypothesize", "steer", "split", "pause", "interrupt"])
+    p_steer.add_argument("text", nargs="?", default="")
+    p_steer.add_argument("--source", default="pc-plugin")
+    p_steer.add_argument("--expected-revision", type=int, default=None)
+
+    p_promote = sub.add_parser("promote", help="Update S&T fields or promote disposition")
+    p_promote.add_argument("id")
+    p_promote.add_argument("--title", default=None)
+    p_promote.add_argument("--disposition", default=None)
+    p_promote.add_argument("--status", default=None)
+    p_promote.add_argument("--strategy", default=None)
+    p_promote.add_argument("--tactic", default=None)
+    p_promote.add_argument("--necessity", default=None)
+    p_promote.add_argument("--pa", "--tactic-justification", dest="pa", default=None)
+    p_promote.add_argument("--sufficiency", default=None)
+    p_promote.add_argument("--group", default=None)
+    p_promote.add_argument("--invalidation", default=None)
+    p_promote.add_argument("--expected-revision", type=int, default=None)
+
+    p_suf = sub.add_parser("sufficiency", help="Record a collective sufficiency group for child steps")
+    p_suf.add_argument("parent_id")
+    p_suf.add_argument("group_id")
+    p_suf.add_argument("children", nargs="+")
+    p_suf.add_argument("--claim", required=True)
+    p_suf.add_argument("--mode", default="all_required")
+    p_suf.add_argument("--gap", default="")
+    p_suf.add_argument("--expected-revision", type=int, default=None)
+
+    p_cp = sub.add_parser("checkpoint", help="Record an append-only boundary checkpoint")
+    p_cp.add_argument("id")
+    p_cp.add_argument("--session-id", required=True)
+    p_cp.add_argument("--host-id", default=default_host_id())
+    p_cp.add_argument("--pane-id", default=os.environ.get("TERN_PANE", ""))
+    p_cp.add_argument("--oh-stage", default="")
+    p_cp.add_argument("--cwd", default=os.getcwd())
+    p_cp.add_argument("--repo", default="")
+    p_cp.add_argument("--branch", default="")
+    p_cp.add_argument("--head", default="")
+    p_cp.add_argument("--dirty", action="store_true")
+    p_cp.add_argument("--decision", default="")
+    p_cp.add_argument("--blocker", default="")
+    p_cp.add_argument("--next", dest="next_step", default="")
+    p_cp.add_argument("--surface", default="pc-omp-plugin")
+
+    p_srec = sub.add_parser("session-record", help="Bind a live Tern pane or omp session ID to a step")
+    p_srec.add_argument("id")
+    p_srec.add_argument("--session-id", default="")
+    p_srec.add_argument("--pane-id", default=os.environ.get("TERN_PANE", ""))
+    p_srec.add_argument("--cwd", default=os.getcwd())
+    p_srec.add_argument("--tether-chat-id", default="")
+    p_srec.add_argument("--peer", default="")
+
+    p_pack = sub.add_parser("pack", help="Print compiled Context Pack markdown")
+    p_pack.add_argument("id")
+
+    p_hyd = sub.add_parser("hydrate", help="Hydrate outcome worktrees")
+    p_hyd.add_argument("id")
+    p_hyd.add_argument("--backend", default="git-worktree", choices=["git-worktree", "ovnfs"])
+    p_hyd.add_argument("--run-cmds", action="store_true")
+
+    p_launch = sub.add_parser("launch", help="Open existing or start new omp session for an S&T step")
+    p_launch.add_argument("id")
+    p_launch.add_argument("--mode", choices=["auto", "open", "new"], default="auto")
+    p_launch.add_argument("--open", dest="open_existing", action="store_true", help="Open existing live pane or saved session")
+    p_launch.add_argument("--new", dest="force_new", action="store_true", help="Always start a fresh omp session")
+    p_launch.add_argument("--dry-run", action="store_true")
+    p_launch.add_argument("--tern", action="store_true", help="Open or focus the session inside Tern")
+
+    p_stage = sub.add_parser("stage", help="Set or advance a step's Open Horizons workflow stage (aim -> ... -> ship)")
+    p_stage.add_argument("id")
+    p_stage.add_argument("stage", choices=[*OH_STAGE_ORDER, "next"])
+    p_stage.add_argument("--expected-revision", type=int, default=None)
+
+    p_adv = sub.add_parser("adversarial", help="Run or record adversarial dissent / alignment review at any OH stage")
+    p_adv.add_argument("id")
+    p_adv.add_argument("kind", choices=list(OH_ADVERSARIAL_KINDS))
+    p_adv.add_argument("--tern", action="store_true", help="Open an omp session in Tern seeded with the adversarial skill")
+    p_adv.add_argument("--dry-run", action="store_true")
+    p_adv.add_argument("--verdict", default="launched")
+    p_adv.add_argument("--summary", default="")
+    p_adv.add_argument("--expected-revision", type=int, default=None)
+
+    p_arch = sub.add_parser("archive", help="Archive or complete a step (dirty-worktree gated)")
+    p_arch.add_argument("id")
+    p_arch.add_argument("--status", default="archived", choices=["archived", "done"])
+    p_arch.add_argument("--force", action="store_true")
+    p_arch.add_argument("--expected-revision", type=int, default=None)
+
+    p_match = sub.add_parser("match-cwd", help="Resolve bound outcome id for a cwd (orphan detection)")
+    p_match.add_argument("cwd", nargs="?", default=os.getcwd())
+
+    p_disp = sub.add_parser("dispatch-plan", help="Plan local vs Tailnet SSH execution for capability tags")
+    p_disp.add_argument("id")
+    p_disp.add_argument("remote_cmd")
+    p_disp.add_argument("--local-cap", action="append", default=[])
+    p_disp.add_argument("--fallback", default=None)
+
+    p_swarm = sub.add_parser("swarm", help="Inspect Tether Swarm peers and move outcome chats across peers")
+    swarm_sub = p_swarm.add_subparsers(dest="swarm_cmd")
+    swarm_sub.add_parser("peers", help="List Tether Swarm peers from GET /chats")
+    p_sw_move = swarm_sub.add_parser("move", help="Move an outcome's Tether chat to another Swarm peer")
+    p_sw_move.add_argument("id")
+    p_sw_move.add_argument("to", help="Target Tether Swarm peer name")
+    p_sw_move.add_argument("--chat-id", default="", help="Explicit Tether chat ID (auto-creates if omitted)")
+
+    args = parser.parse_args(argv)
+    store = OutcomeStore(args.store)
+
+    try:
+        if args.cmd is None or args.cmd == "list":
+            include_all = bool(getattr(args, "all", False))
+            fast = bool(getattr(args, "fast", False))
+            snap = store.snapshot(include_archived=include_all)
+            _enrich_snapshot(store, snap, fast=fast)
+            if args.json:
+                print(json.dumps(snap, indent=2))
+            else:
+                print("\n".join(_format_tree_lines(snap)))
+            return 0
+
+        if args.cmd == "detail":
+            view = store.step_view(args.id, include_archived=False)
+            payload = {
+                "revision": view["revision"],
+                "outcome": view["node"],
+                "ancestors": view["ancestors"],
+                "children": view["children"],
+                "sufficiencyGroups": view["sufficiencyGroups"],
+                "pack": store.read_pack(args.id),
+            }
+            print(json.dumps(payload, indent=2) if args.json else payload["pack"])
+            return 0
+
+        if args.cmd == "add":
+            repos = []
+            for spec in args.repo:
+                parts = spec.split(":", 3)
+                repos.append(
+                    {
+                        "name": parts[0],
+                        "origin": parts[1] if len(parts) > 1 else "",
+                        "role": parts[2] if len(parts) > 2 and parts[2] else ("primary" if not repos else "reach"),
+                        "localPath": parts[3] if len(parts) > 3 else "",
+                    }
+                )
+            res = store.create_outcome(
+                args.title,
+                parent_id=args.parent,
+                strategy=args.strategy,
+                tactic=args.tactic,
+                disposition=args.disposition,
+                necessity=args.necessity,
+                parallel_assumption=args.pa,
+                sufficiency=args.sufficiency,
+                invalidation_signal=args.invalidation,
+                repos=repos,
+                capability_tags=args.cap,
+                concept_refs=args.concept,
+                expected_revision=args.expected_revision,
+            )
+            print(json.dumps(res, indent=2) if args.json else f"Created {res['outcome']['id']} (rev {res['revision']})")
+            return 0
+
+        if args.cmd == "edit":
+            res = store.edit_step(
+                args.id,
+                title=args.title,
+                strategy=args.strategy,
+                tactic=args.tactic,
+                necessity=args.necessity,
+                tactic_justification=args.pa,
+                sufficiency=args.sufficiency,
+                invalidation_signal=args.invalidation,
+                status=args.status,
+                disposition=args.disposition,
+                expected_revision=args.expected_revision,
+            )
+            print(json.dumps(res, indent=2) if args.json else f"Edited {args.id} (rev {res['revision']})")
+            return 0
+
+        if args.cmd == "steer":
+            res = store.capture_or_steer(
+                args.id,
+                args.stance,
+                args.text,
+                source=args.source,
+                expected_revision=args.expected_revision,
+            )
+            print(json.dumps(res, indent=2) if args.json else f"Recorded {args.stance} on {args.id} (rev {res['revision']})")
+            return 0
+
+        if args.cmd == "promote":
+            res = store.promote_or_update(
+                args.id,
+                title=args.title,
+                disposition=args.disposition,
+                status=args.status,
+                strategy=args.strategy,
+                tactic=args.tactic,
+                necessity=args.necessity,
+                parallel_assumption=args.pa,
+                sufficiency=args.sufficiency,
+                sufficiency_group=args.group,
+                invalidation_signal=args.invalidation,
+                expected_revision=args.expected_revision,
+            )
+            print(json.dumps(res, indent=2) if args.json else f"Updated {args.id} (rev {res['revision']})")
+            return 0
+
+        if args.cmd == "sufficiency":
+            res = store.set_sufficiency_group(
+                args.parent_id,
+                args.group_id,
+                args.children,
+                args.claim,
+                mode=args.mode,
+                known_gap=args.gap,
+                expected_revision=args.expected_revision,
+            )
+            print(json.dumps(res, indent=2) if args.json else f"Updated sufficiency {args.parent_id}/{args.group_id}")
+            return 0
+
+        if args.cmd == "checkpoint":
+            res = store.record_checkpoint(
+                args.id,
+                session_id=args.session_id,
+                host_id=args.host_id,
+                oh_stage=args.oh_stage,
+                cwd=args.cwd,
+                repo=args.repo,
+                branch=args.branch,
+                head=args.head,
+                dirty=args.dirty,
+                last_decision=args.decision,
+                open_blocker=args.blocker,
+                next_step=args.next_step,
+                surface=args.surface,
+            )
+            SessionRegistry(default_sessions_path()).record(
+                args.id,
+                pane_id=args.pane_id or None,
+                session_id=args.session_id or None,
+                cwd=args.cwd,
+                host_id=args.host_id,
+            )
+            print(json.dumps(res, indent=2) if args.json else f"Checkpoint {res['checkpoint']['id']} (rev {res['revision']})")
+            return 0
+
+        if args.cmd == "session-record":
+            store.get_node(args.id)
+            entry = SessionRegistry(default_sessions_path()).record(
+                args.id,
+                pane_id=args.pane_id or None,
+                session_id=args.session_id or None,
+                cwd=args.cwd,
+                tether_chat_id=args.tether_chat_id or None,
+                peer=args.peer or None,
+            )
+            print(json.dumps(entry, indent=2) if args.json else f"Recorded session for {args.id}")
+            return 0
+
+        if args.cmd == "pack":
+            print(store.read_pack(args.id), end="")
+            return 0
+
+        if args.cmd == "hydrate":
+            node = store.get_node(args.id)
+            reg = WorktreeRegistry(default_registry_path())
+            res = hydrate_outcome(
+                node,
+                registry=reg,
+                worktrees_root=default_worktrees_root(),
+                repos_root=default_repos_root(),
+                backend=args.backend,
+                run_hydrate_cmds=args.run_cmds,
+                allow_empty_repos=True,
+            )
+            payload = {
+                "outcomeId": res.outcome_id,
+                "primaryPath": str(res.primary_path),
+                "reachPaths": {k: str(v) for k, v in res.reach_paths.items()},
+                "skillsLinked": res.skills_linked,
+                "warnings": res.preflight_warnings,
+            }
+            print(json.dumps(payload, indent=2) if args.json else str(res.primary_path))
+            return 0
+
+        if args.cmd == "launch":
+            mode = "new" if args.force_new else ("open" if args.open_existing else args.mode)
+            return _launch_omp(
+                store,
+                args.id,
+                mode=mode,
+                dry_run=args.dry_run,
+                in_tern=args.tern,
+                emit_json=args.json,
+            )
+
+        if args.cmd == "stage":
+            res = store.set_oh_stage(
+                args.id,
+                args.stage,
+                expected_revision=args.expected_revision,
+            )
+            print(json.dumps(res, indent=2) if args.json else f"{args.id} -> stage:{res['ohStage']} (rev {res['revision']})")
+            return 0
+
+        if args.cmd == "adversarial":
+            node = store.get_node(args.id)
+            pack_path = store.root / "packs" / args.id / "general.md"
+            store.read_pack(args.id)
+            prompt = _adversarial_prompt(node, args.kind, pack_path)
+            if args.dry_run:
+                prep = _prepare_launch(store, args.id, mode="new", skip_tern_inspect=True)
+                cmd = _build_omp_cmd(prep["ompBin"], prep["cwd"], initial_prompt=prompt)
+                print(json.dumps({
+                    "outcomeId": args.id,
+                    "kind": args.kind,
+                    "ohStage": node.get("ohStage") or "aim",
+                    "cwd": prep["cwd"],
+                    "pack": str(pack_path),
+                    "prompt": prompt,
+                    "cmd": cmd,
+                }, indent=2))
+                return 0
+            rec = store.record_adversarial_check(
+                args.id,
+                args.kind,
+                verdict=args.verdict,
+                summary=args.summary,
+                expected_revision=args.expected_revision,
+            )
+            if args.tern:
+                prep = _prepare_launch(store, args.id, mode="new", skip_tern_inspect=True)
+                omp_bin = prep["ompBin"]
+                if not (os.path.isabs(omp_bin) and os.access(omp_bin, os.X_OK)):
+                    omp_bin = resolve_omp_bin(strict=True)
+                tern_bin = prep["ternBin"]
+                if not tern_bin:
+                    raise OutcomeError("Cannot open Tern tab because `tern` binary was not found.")
+                cmd = _build_omp_cmd(omp_bin, prep["cwd"], initial_prompt=prompt)
+                env_args = [f"{k}={v}" for k, v in prep["env"].items()]
+                tern_cmd = [tern_bin, "new", "tab", "--json", "--cwd", prep["cwd"], "--", "env", *env_args, *cmd]
+                res = subprocess.run(tern_cmd, capture_output=True, text=True, check=False)
+                if res.returncode != 0:
+                    detail = res.stderr.strip() or res.stdout.strip() or f"exit {res.returncode}"
+                    raise OutcomeError(f"Could not open adversarial {args.kind} tab: {detail}")
+                pane_id = _extract_tern_pane_id(res.stdout)
+                print(json.dumps({
+                    "outcomeId": args.id,
+                    "kind": args.kind,
+                    "ohStage": rec["check"]["stage"],
+                    "paneId": pane_id,
+                    "revision": rec["revision"],
+                    "check": rec["check"],
+                }))
+                return 0
+            print(json.dumps(rec, indent=2) if args.json else f"Recorded {args.kind} on {args.id} @ {rec['check']['stage']} (rev {rec['revision']})")
+            return 0
+
+        if args.cmd == "archive":
+            reg = WorktreeRegistry(default_registry_path())
+            res = store.archive_outcome(
+                args.id,
+                status=args.status,
+                dirty_checker=lambda oid: dirty_worktrees_for_outcome(reg, oid),
+                force=args.force,
+                expected_revision=args.expected_revision,
+            )
+            print(json.dumps(res, indent=2) if args.json else f"{args.status} {args.id} (rev {res['revision']})")
+            return 0
+
+        if args.cmd == "match-cwd":
+            reg = WorktreeRegistry(default_registry_path())
+            oid = reg.match_outcome_for_cwd(args.cwd)
+            print(json.dumps({"outcomeId": oid}) if args.json else (oid or ""))
+            return 0
+
+        if args.cmd == "dispatch-plan":
+            node = store.get_node(args.id)
+            hosts = discover_hosts(default_hosts_config())
+            plan = build_dispatch_plan(
+                node.get("capabilityTags", []),
+                args.remote_cmd,
+                hosts,
+                local_capabilities=args.local_cap,
+                fallback_cmd=args.fallback,
+            )
+            payload = {
+                "mode": plan.mode,
+                "requiredTags": plan.required_tags,
+                "host": plan.host.name if plan.host else None,
+                "command": plan.command,
+                "note": plan.note,
+            }
+            print(json.dumps(payload, indent=2) if args.json else f"[{plan.mode}] {plan.note}")
+            return 0
+
+        if args.cmd == "swarm":
+            client = TetherClient()
+            if args.swarm_cmd == "peers" or args.swarm_cmd is None:
+                info = client.list_peers()
+                if args.json:
+                    print(json.dumps(info, indent=2))
+                elif not info["online"]:
+                    print(f"Tether offline ({info['url']}). Local sessions still work; start wm3/tether for Swarm peers.")
+                elif not info["peers"]:
+                    print(f"Tether online at {info['url']} (here: {info['here']}), no remote Swarm peers configured.")
+                else:
+                    for p in info["peers"]:
+                        name = p.get("name") or "?"
+                        addr = p.get("address") or ""
+                        port = p.get("port") or ""
+                        print(f"{name:28s} {addr}:{port}")
+                return 0
+
+            if args.swarm_cmd == "move":
+                node = store.get_node(args.id)
+                st = client.status(timeout=2.0)
+                if not st["online"]:
+                    raise OutcomeError(
+                        f"Tether is offline at {st['url']}. Start wm3/tether or set WMMM_TETHER before moving a session."
+                    )
+                sess_reg = SessionRegistry(default_sessions_path())
+                chat_id = (args.chat_id or "").strip()
+                if not chat_id:
+                    for entry in sess_reg.for_outcome(args.id):
+                        if entry.get("tetherChatId"):
+                            chat_id = str(entry["tetherChatId"])
+                            break
+                if not chat_id:
+                    # Start a Tether chat scoped to this step's folder so the move carries real context
+                    prep = _prepare_launch(store, args.id, mode="new", skip_tern_inspect=True)
+                    chat = client.start_chat(node["title"], folder=prep["cwd"])
+                    chat_id = str(chat["id"])
+                moved = client.move_chat(chat_id, args.to)
+                sess_reg.record(args.id, tether_chat_id=chat_id, peer=args.to)
+                if args.json:
+                    print(json.dumps({"outcomeId": args.id, **moved}, indent=2))
+                else:
+                    print(f"Queued Tether Swarm move for '{node['title']}' (chat {chat_id}) -> {args.to}")
+                return 0
+
+    except (OutcomeError, HydrationError, TetherError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

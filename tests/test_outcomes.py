@@ -1,0 +1,634 @@
+"""Adversarial unit tests for N-level S&T Outcome Core, Hydration, Sessions, Tether, Dispatch, and CLI.
+
+Covers:
+- Arbitrary N-level S&T recursion (depth 0..N), ancestor spine, children_of, edit_step, recursive Context Packs
+- Dual-speed capture vs S&T rigor gating on 'selected'
+- Optimistic CAS revision conflict rejection
+- Append-only deterministic boundary checkpoints + Context Pack freshness
+- Parallel worktree hydration + unborn git repo fallback + empty-repos workspace fallback + dirty-worktree archive guard
+- SessionRegistry, live Tern pane resolution, and absolute `omp` binary discovery under restricted daemon PATH
+- Direct Tether HTTP client (swarm peers, chat start, move) + graceful offline degradation
+- Local-first capability-tagged hardware dispatch + offline portable fallback
+"""
+from __future__ import annotations
+
+import json
+import os
+import stat
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Dict, List, Tuple
+
+from outcomes_core import (
+    CapabilityHost,
+    ConflictError,
+    DirtyWorktreeError,
+    OutcomeStore,
+    SessionRegistry,
+    TetherClient,
+    ValidationError,
+    WorktreeRegistry,
+    build_dispatch_plan,
+    hydrate_outcome,
+    resolve_omp_bin,
+    resolve_session_state,
+)
+from outcomes_core.hydration import dirty_worktrees_for_outcome
+
+
+def _init_git_repo(path: Path, *, commit: bool = True) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "test",
+        "GIT_AUTHOR_EMAIL": "test@local",
+        "GIT_COMMITTER_NAME": "test",
+        "GIT_COMMITTER_EMAIL": "test@local",
+    }
+    subprocess.run(["git", "-C", str(path), "init", "-b", "main"], check=True, capture_output=True, env=env)
+    if commit:
+        (path / "README.md").write_text("# demo\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(path), "add", "README.md"], check=True, capture_output=True, env=env)
+        subprocess.run(["git", "-C", str(path), "commit", "-m", "init"], check=True, capture_output=True, env=env)
+
+
+class OutcomeCoreTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.store = OutcomeStore(self.root / "store")
+
+    def test_unlimited_roots_and_archiving(self) -> None:
+        ids = []
+        for i in range(6):
+            res = self.store.create_outcome(f"Root {i + 1}")
+            ids.append(res["outcome"]["id"])
+        self.assertEqual(len(self.store.active_roots()), 6)
+        self.store.archive_outcome(ids[0])
+        self.assertEqual(len(self.store.active_roots()), 5)
+
+    def test_n_level_st_hierarchy_ancestor_spine_and_edit_step(self) -> None:
+        # Build a 4-level S&T tree (depth 0 -> 1 -> 2 -> 3) plus a sibling at depth 1
+        d0 = self.store.create_outcome(
+            "Ship Outcomes S&T",
+            strategy="Give every session explicit strategic lineage",
+            tactic="Embed zoomable S&T steps natively in Tern and omp",
+            sufficiency="Three core surfaces cover capture, navigation, and execution",
+        )["outcome"]
+        d1_a = self.store.create_outcome(
+            "Tern Zoomable S&T Block",
+            parent_id=d0["id"],
+            strategy="Local fidelity without losing higher-level why",
+            tactic="Zoom into Step X with compressed ancestor spine",
+            sufficiency="Spine + local card + leaf nesting cover full tree traversal",
+        )["outcome"]
+        d1_sib = self.store.create_outcome(
+            "Sibling Strategy Branch",
+            parent_id=d0["id"],
+            strategy="Unrelated sibling that must NOT appear in d1_a's child ancestor spine",
+        )["outcome"]
+        d2 = self.store.create_outcome(
+            "Inline S&T Step Editor",
+            parent_id=d1_a["id"],
+            strategy="Progressive elaboration without leaving Tern",
+            tactic="Dock field switcher editing S/T/N/TJ/Su",
+        )["outcome"]
+        d3_leaf = self.store.create_outcome(
+            "Sufficiency Field Sync",
+            parent_id=d2["id"],
+            strategy="Keep step sufficiency aligned with child coverage",
+            tactic="Store sufficiency text on step and render in pack",
+        )["outcome"]
+
+        self.assertEqual(d0["depth"], 0)
+        self.assertEqual(d1_a["depth"], 1)
+        self.assertEqual(d2["depth"], 2)
+        self.assertEqual(d3_leaf["depth"], 3)
+
+        # Ancestor spine for depth 3 must be exact direct path [d0, d1_a, d2] — NO d1_sib!
+        spine_ids = [a["id"] for a in self.store.ancestor_chain(d3_leaf["id"])]
+        self.assertEqual(spine_ids, [d0["id"], d1_a["id"], d2["id"]])
+        self.assertNotIn(d1_sib["id"], spine_ids)
+
+        # Direct children vs recursive descendants
+        self.assertEqual({c["id"] for c in self.store.children_of(d0["id"])}, {d1_a["id"], d1_sib["id"]})
+        self.assertEqual(len(self.store.descendants_of(d0["id"])), 4)
+        self.assertEqual(self.store.children_of(d3_leaf["id"]), [])
+
+        # edit_step works on ANY depth (including root depth 0 and leaf depth 3)
+        edited_leaf = self.store.edit_step(
+            d3_leaf["id"],
+            necessity="Without sufficiency text, parent reviews miss gaps",
+            tactic_justification="Single string field allows fast progressive elaboration before formal groups",
+            sufficiency="Leaf — add nested steps when protocol splits",
+        )["outcome"]
+        self.assertEqual(edited_leaf["necessity"], "Without sufficiency text, parent reviews miss gaps")
+        self.assertEqual(
+            edited_leaf["parallelAssumption"],
+            "Single string field allows fast progressive elaboration before formal groups",
+        )
+        self.assertEqual(edited_leaf["sufficiency"], "Leaf — add nested steps when protocol splits")
+
+        # Recursive Context Pack includes full ancestor spine, parent tactic, and step fields
+        pack = self.store.read_pack(d3_leaf["id"])
+        self.assertIn("depth: 3", pack)
+        self.assertIn(d0["id"], pack)
+        self.assertIn(d1_a["id"], pack)
+        self.assertIn(d2["id"], pack)
+        self.assertNotIn(d1_sib["id"], pack)
+        self.assertIn("**Parent Tactic:** Dock field switcher editing S/T/N/TJ/Su", pack)
+        self.assertIn("**Sufficiency (children):** Leaf — add nested steps when protocol splits", pack)
+
+        # step_view returns focused step + ancestors + direct children
+        view = self.store.step_view(d1_a["id"])
+        self.assertEqual([a["id"] for a in view["ancestors"]], [d0["id"]])
+        self.assertEqual([c["id"] for c in view["children"]], [d2["id"]])
+
+    def test_dual_speed_capture_vs_selected_st_proof_gate(self) -> None:
+        root = self.store.create_outcome("Ship outcome layer", tactic="Native Tern + omp S&T layer")["outcome"]
+        split = self.store.capture_or_steer(root["id"], "split", "Build Android Outcomes tab", source="mobile")
+        child = split["createdChild"]
+        self.assertEqual(child["disposition"], "provisional")
+        self.assertEqual(child["depth"], 1)
+
+        with self.assertRaises(ValidationError) as ctx:
+            self.store.promote_or_update(child["id"], disposition="selected")
+        self.assertIn("missing_necessity", str(ctx.exception))
+        self.assertIn("missing_sufficiency_group", str(ctx.exception))
+
+        self.store.set_sufficiency_group(
+            root["id"],
+            "g1",
+            [child["id"]],
+            coverage_claim="Android tab covers mobile glance & steer in v1",
+            mode="all_required",
+        )
+        promoted = self.store.promote_or_update(
+            child["id"],
+            tactic="Add opt-in Outcomes tab in wm3/android",
+            necessity="Phone is the primary away-from-desk steering surface",
+            parallel_assumption="Additive wm3.schema.json avoids double mobile churn",
+            invalidation_signal="User ignores Outcomes tab and reverts to Chats list",
+            disposition="selected",
+        )
+        self.assertEqual(promoted["outcome"]["disposition"], "selected")
+        snap = self.store.snapshot()
+        node = next(n for n in snap["nodes"] if n["id"] == child["id"])
+        self.assertEqual(node["coherence"]["stGaps"], [])
+
+    def test_cas_revision_conflict_rejected(self) -> None:
+        r1 = self.store.create_outcome("Root A")
+        stale_rev = r1["revision"]
+        self.store.capture_or_steer(r1["outcome"]["id"], "note", "first note", expected_revision=stale_rev)
+        with self.assertRaises(ConflictError):
+            self.store.capture_or_steer(r1["outcome"]["id"], "steer", "raced steer", expected_revision=stale_rev)
+
+    def test_append_only_checkpoints_and_context_pack_freshness(self) -> None:
+        root = self.store.create_outcome("Coherence across PC and phone", capability_tags=["macos-arm64"])["outcome"]
+        t0 = time.monotonic()
+        self.store.record_checkpoint(
+            root["id"],
+            session_id="pc-sess-1",
+            host_id="linux-ws",
+            oh_stage="execute",
+            cwd="/tmp/worktree-a",
+            branch="outcome/test",
+            head="abc1234",
+            dirty=True,
+            last_decision="Used additive wm3.schema.json routes",
+            open_blocker="",
+            next_step="Wire Android OutcomesScreen",
+        )
+        self.store.record_checkpoint(
+            root["id"],
+            session_id="phone-sess-2",
+            host_id="mac-seed",
+            oh_stage="review",
+            last_decision="Confirmed <5s glance card layout",
+            surface="mobile-tether",
+        )
+        elapsed_ms = (time.monotonic() - t0) * 1000
+        self.assertLess(elapsed_ms, 2000)
+
+        cps = self.store.list_checkpoints(root["id"])
+        self.assertEqual(len(cps), 2)
+        pack = self.store.read_pack(root["id"])
+        self.assertIn("# Context pack: Coherence across PC and phone", pack)
+        self.assertIn("oh-stage: review", pack)
+        self.assertIn("Used additive wm3.schema.json routes", pack)
+        self.assertIn("Confirmed <5s glance card layout", pack)
+        self.assertIn("capabilities: macos-arm64", pack)
+
+    def test_parallel_worktree_hydration_and_dirty_archive_guard(self) -> None:
+        base_repo = self.root / "repos" / "demo"
+        _init_git_repo(base_repo)
+        skills_root = self.root / "skills"
+        (skills_root / "aim").mkdir(parents=True)
+        (skills_root / "aim" / "SKILL.md").write_text("# aim\n", encoding="utf-8")
+
+        o1 = self.store.create_outcome(
+            "Outcome One",
+            repos=[{"name": "demo", "role": "primary", "skills": ["aim"]}],
+        )["outcome"]
+        o2 = self.store.create_outcome(
+            "Outcome Two",
+            repos=[{"name": "demo", "role": "primary", "skills": ["aim"]}],
+        )["outcome"]
+
+        reg = WorktreeRegistry(self.root / "registry.json")
+        h1 = hydrate_outcome(
+            o1,
+            registry=reg,
+            worktrees_root=self.root / "worktrees",
+            repos_root=self.root / "repos",
+            skills_root=skills_root,
+            host_id="test-host",
+        )
+        h2 = hydrate_outcome(
+            o2,
+            registry=reg,
+            worktrees_root=self.root / "worktrees",
+            repos_root=self.root / "repos",
+            skills_root=skills_root,
+            host_id="test-host",
+        )
+        self.assertNotEqual(h1.primary_path, h2.primary_path)
+        self.assertTrue((h1.primary_path / ".agents" / "skills" / "aim").is_symlink())
+        self.assertEqual(reg.match_outcome_for_cwd(h1.primary_path, host_id="test-host"), o1["id"])
+        self.assertEqual(reg.match_outcome_for_cwd(h2.primary_path, host_id="test-host"), o2["id"])
+
+        (h1.primary_path / "WIP.txt").write_text("uncommitted work\n", encoding="utf-8")
+        with self.assertRaises(DirtyWorktreeError):
+            self.store.archive_outcome(
+                o1["id"],
+                dirty_checker=lambda oid: dirty_worktrees_for_outcome(reg, oid, host_id="test-host"),
+            )
+        archived = self.store.archive_outcome(
+            o1["id"],
+            dirty_checker=lambda oid: dirty_worktrees_for_outcome(reg, oid, host_id="test-host"),
+            force=True,
+        )
+        self.assertEqual(archived["outcome"]["status"], "archived")
+        self.assertTrue(archived["outcome"].get("parkedDirty"))
+
+    def test_unborn_git_repo_and_empty_repos_fallback(self) -> None:
+        unborn_repo = self.root / "repos" / "unborn-outcomes"
+        _init_git_repo(unborn_repo, commit=False)
+        o_unborn = self.store.create_outcome(
+            "Unborn Repo Step",
+            repos=[{"name": "unborn-outcomes", "role": "primary"}],
+        )["outcome"]
+        reg = WorktreeRegistry(self.root / "registry.json")
+        res = hydrate_outcome(
+            o_unborn,
+            registry=reg,
+            worktrees_root=self.root / "worktrees",
+            repos_root=self.root / "repos",
+            host_id="test-host",
+        )
+        self.assertEqual(res.primary_path, unborn_repo.resolve())
+        self.assertTrue(any("no commits yet" in w for w in res.preflight_warnings))
+
+        o_empty = self.store.create_outcome("Strategic Review (No Repos)")["outcome"]
+        res_empty = hydrate_outcome(
+            o_empty,
+            registry=reg,
+            worktrees_root=self.root / "worktrees",
+            repos_root=self.root / "repos",
+            host_id="test-host",
+            allow_empty_repos=True,
+        )
+        self.assertTrue(res_empty.primary_path.is_dir())
+
+    def test_session_registry_and_daemon_path_omp_resolution(self) -> None:
+        # Simulate Tern daemon PATH missing omp while ~/.local/share/tern/omp/bin/omp exists
+        fake_home = self.root / "fake-home"
+        fake_omp = fake_home / ".local" / "share" / "tern" / "omp" / "bin" / "omp"
+        fake_omp.parent.mkdir(parents=True, exist_ok=True)
+        fake_omp.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        fake_omp.chmod(fake_omp.stat().st_mode | stat.S_IXUSR)
+
+        resolved = resolve_omp_bin(env={"HOME": str(fake_home), "PATH": "/usr/bin:/bin"}, strict=True)
+        self.assertEqual(resolved, str(fake_omp))
+
+        # Create a real on-disk omp session journal in a temporary OMP_SESSIONS_DIR
+        sess_dir = self.root / "omp-sessions" / "-tmp-step-1"
+        sess_dir.mkdir(parents=True, exist_ok=True)
+        real_sid = "01a29099-05e8-70f5-82ed-72dc3d951471"
+        real_journal = sess_dir / f"2026-12-20T08-00-00Z_{real_sid}.jsonl"
+        real_journal.write_text('{"type":"session"}\n', encoding="utf-8")
+        prev_sess_env = os.environ.get("OMP_SESSIONS_DIR")
+        os.environ["OMP_SESSIONS_DIR"] = str(self.root / "omp-sessions")
+        self.addCleanup(
+            lambda: os.environ.__setitem__("OMP_SESSIONS_DIR", prev_sess_env)
+            if prev_sess_env is not None
+            else os.environ.pop("OMP_SESSIONS_DIR", None)
+        )
+
+        # Session registry + live pane vs saved session resolution
+        sreg = SessionRegistry(self.root / "sessions.json")
+        sreg.record("step-1", pane_id="999001", cwd="/tmp/step-1")
+        live_panes = {
+            "999001": {
+                "paneId": "999001",
+                "title": "omp: step-1",
+                "cwd": "/tmp/step-1",
+                "exited": None,
+                "live": True,
+                "working": True,
+                "ompSessionFile": "/tmp/2026-12-20T08-00-00Z_01a29099-05e8-70f5-82ed-72dc3d951471.jsonl",
+                "sessionId": "01a29099-05e8-70f5-82ed-72dc3d951471",
+            }
+        }
+        st_live = resolve_session_state(
+            "step-1",
+            session_entries=sreg.for_outcome("step-1"),
+            checkpoints=[],
+            live_panes=live_panes,
+        )
+        self.assertTrue(st_live["hasExisting"])
+        self.assertTrue(st_live["hasLivePane"])
+        self.assertEqual(st_live["livePaneId"], "999001")
+        self.assertEqual(st_live["savedSessionId"], "01a29099-05e8-70f5-82ed-72dc3d951471")
+        self.assertEqual(st_live["summary"], "Working in Tern")
+
+        # After pane closes, saved session ID remains resumable
+        sreg.record("step-1", session_id="01a29099-05e8-70f5-82ed-72dc3d951471", cwd="/tmp/step-1")
+        st_saved = resolve_session_state(
+            "step-1",
+            session_entries=sreg.for_outcome("step-1"),
+            checkpoints=[],
+            live_panes={},
+        )
+        self.assertTrue(st_saved["hasExisting"])
+        self.assertFalse(st_saved["hasLivePane"])
+        self.assertEqual(st_saved["savedSessionId"], "01a29099-05e8-70f5-82ed-72dc3d951471")
+        self.assertEqual(st_saved["summary"], "Saved session")
+
+        # Fake or nonexistent session IDs in checkpoints must NEVER claim hasExisting
+        st_fake = resolve_session_state(
+            "step-fake",
+            session_entries=[],
+            checkpoints=[{"sessionId": "today-session", "cwd": "/tmp/step-1"}],
+            live_panes={},
+        )
+        self.assertFalse(st_fake["hasExisting"])
+        self.assertIsNone(st_fake["savedSessionId"])
+        self.assertEqual(st_fake["summary"], "No session yet")
+
+        # Step with no session
+        st_none = resolve_session_state("step-empty", session_entries=[], checkpoints=[], live_panes={})
+        self.assertFalse(st_none["hasExisting"])
+        self.assertEqual(st_none["summary"], "No session yet")
+
+    def test_tether_client_live_http_and_offline_degradation(self) -> None:
+        recorded: List[Tuple[str, str, Any]] = []
+
+        class MockTetherHandler(BaseHTTPRequestHandler):
+            def log_message(self, format: str, *args: Any) -> None:
+                return
+
+            def do_GET(self) -> None:
+                recorded.append(("GET", self.path, None))
+                if self.path == "/chats":
+                    body = json.dumps({
+                        "swarm": [{"name": "9950x-columbus", "address": "100.64.0.9", "port": 8733}],
+                        "chats": [{"id": "c-101", "title": "Step", "peer": "muness-mbp", "state": "ended"}],
+                    }).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                self.send_response(404)
+                self.end_headers()
+
+            def do_POST(self) -> None:
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length).decode("utf-8") if length else "{}"
+                payload = json.loads(raw)
+                recorded.append(("POST", self.path, payload))
+                if self.path == "/chats":
+                    resp = {"id": "c-202", "state": "ended"}
+                elif self.path.endswith("/rename"):
+                    resp = {"ok": True}
+                elif self.path.endswith("/chats"):
+                    resp = {"ok": True, "movedTo": payload["args"]["to"]}
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps(resp).encode("utf-8"))
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), MockTetherHandler)
+        port = srv.server_address[1]
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(srv.shutdown)
+        self.addCleanup(srv.server_close)
+
+        client = TetherClient(base_url=f"http://127.0.0.1:{port}")
+        st = client.status()
+        self.assertTrue(st["online"])
+        self.assertEqual(st["swarm"][0]["name"], "9950x-columbus")
+
+        chat = client.start_chat("Zoom Step")
+        self.assertEqual(chat["id"], "c-202")
+        moved = client.move_chat("c-202", "9950x-columbus")
+        self.assertEqual(moved["to"], "9950x-columbus")
+        self.assertIn(
+            ("POST", "/chats/c-202/chats", {"tool": "move", "args": {"to": "9950x-columbus"}}),
+            recorded,
+        )
+
+        # Offline Tether degrades cleanly without raising on status()
+        offline = TetherClient(base_url="http://127.0.0.1:1", timeout=0.3).status()
+        self.assertFalse(offline["online"])
+        self.assertEqual(offline["swarm"], [])
+
+    def test_capability_dispatch_local_first_remote_ssh_and_fallback(self) -> None:
+        hosts = [
+            CapabilityHost(
+                name="artium-vm",
+                ssh_target="artium@artium-codex-vm.ts.net",
+                capabilities=["macos-arm64", "xcode"],
+                single_slot_lock=True,
+                fallback_cmd="swift test --package-path app",
+                online=True,
+            ),
+            CapabilityHost(
+                name="gpu-box",
+                ssh_target="muness@9950x.ts.net",
+                capabilities=["linux-cuda"],
+                online=False,
+                fallback_cmd="pytest -m cpu",
+            ),
+        ]
+        p_local = build_dispatch_plan([], "pytest", hosts)
+        self.assertEqual(p_local.mode, "local")
+
+        p_mac = build_dispatch_plan(["macos-arm64", "xcode"], "xcodebuild test", hosts)
+        self.assertEqual(p_mac.mode, "remote-ssh")
+        self.assertEqual(p_mac.host.name, "artium-vm")
+        self.assertIn("Single-slot lock", p_mac.note)
+
+        p_gpu = build_dispatch_plan(["linux-cuda"], "python train.py", hosts)
+        self.assertEqual(p_gpu.mode, "local-fallback")
+        self.assertIn("pytest -m cpu", " ".join(p_gpu.command))
+
+    def test_cli_roundtrip_edit_and_dry_run_launch_modes(self) -> None:
+        cli = Path(__file__).resolve().parent.parent / "cli" / "outcomes.py"
+        cli_sess_dir = self.root / "cli-omp-sessions" / "-bucket"
+        cli_sess_dir.mkdir(parents=True, exist_ok=True)
+        (cli_sess_dir / "2026-12-20T08-00-00Z_01a29099-05e8-70f5-82ed-72dc3d951471.jsonl").write_text(
+            '{"type":"session"}\n', encoding="utf-8"
+        )
+        env = {
+            **os.environ,
+            "OUTCOMES_STORE": str(self.root / "cli-store"),
+            "OUTCOMES_REGISTRY": str(self.root / "cli-reg.json"),
+            "OUTCOMES_SESSIONS": str(self.root / "cli-sessions.json"),
+            "OUTCOMES_REPOS_ROOT": str(self.root),
+            "OMP_SESSIONS_DIR": str(self.root / "cli-omp-sessions"),
+            "OUTCOMES_SKIP_TERN": "1",
+            "OUTCOMES_SKIP_TETHER": "1",
+            "TERN_PANE": "",
+        }
+        add = subprocess.run(
+            ["python3", str(cli), "--json", "add", "CLI Root Step", "--tactic", "Launch omp per step"],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=True,
+        )
+        oid = json.loads(add.stdout)["outcome"]["id"]
+
+        # Edit S&T fields via CLI
+        subprocess.run(
+            [
+                "python3",
+                str(cli),
+                "--json",
+                "edit",
+                oid,
+                "--necessity",
+                "Needed to keep work anchored",
+                "--sufficiency",
+                "Single root step sufficient for smoke test",
+            ],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=True,
+        )
+
+        # Dry-run --new launch resolves absolute omp path & configured workspace cwd
+        launch_new = subprocess.run(
+            ["python3", str(cli), "launch", oid, "--new", "--dry-run"],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=True,
+        )
+        info = json.loads(launch_new.stdout)
+        self.assertEqual(info["outcomeId"], oid)
+        self.assertEqual(info["sessionMode"], "new_session")
+        self.assertEqual(Path(info["cwd"]).resolve(), self.root.resolve())
+        self.assertTrue(Path(info["pack"]).is_file())
+
+        # Record a saved session -> --open --dry-run plans resume_session with --resume
+        subprocess.run(
+            [
+                "python3",
+                str(cli),
+                "session-record",
+                oid,
+                "--session-id",
+                "01a29099-05e8-70f5-82ed-72dc3d951471",
+                "--cwd",
+                str(self.root),
+            ],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=True,
+        )
+        launch_open = subprocess.run(
+            ["python3", str(cli), "launch", oid, "--open", "--dry-run"],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=True,
+        )
+        open_info = json.loads(launch_open.stdout)
+        self.assertEqual(open_info["sessionMode"], "resume_session")
+        self.assertIn("--resume", open_info["cmd"])
+        self.assertTrue(any("01a29099-05e8-70f5-82ed-72dc3d951471.jsonl" in arg for arg in open_info["cmd"]))
+
+    def test_oh_workflow_stage_progression_and_adversarial_dissent_review(self):
+        root = self.store.create_outcome(
+            "Pipeline step",
+            strategy="Deliver clean OH stage tracking",
+            tactic="Track aim -> ... -> ship + dissent/review at any stage",
+        )["outcome"]
+        oid = root["id"]
+        self.assertEqual(root["ohStage"], "aim")
+
+        # Advance via 'next' and jump directly to execute
+        r1 = self.store.set_oh_stage(oid, "next")
+        self.assertEqual(r1["ohStage"], "problem-space")
+        self.assertIn("aim", r1["outcome"]["completedStages"])
+
+        r2 = self.store.set_oh_stage(oid, "execute")
+        self.assertEqual(r2["ohStage"], "execute")
+        self.assertIn("solution-space", r2["outcome"]["completedStages"])
+
+        # Adversarial dissent & alignment review at any stage
+        self.store.record_adversarial_check(oid, "dissent", verdict="PROCEED (ADJUSTED)", summary="Added cross-tree lenses")
+        self.store.record_adversarial_check(oid, "review", verdict="aligned", summary="Matches root aim")
+        pack = self.store.read_pack(oid)
+        self.assertIn("Open Horizons Workflow Stage", pack)
+        self.assertIn("[*execute*]", pack)
+        self.assertIn("Adversarial Checks", pack)
+        self.assertIn("dissent", pack)
+        self.assertIn("review", pack)
+
+        # CLI stage + adversarial --dry-run
+        cli = Path(__file__).resolve().parents[1] / "cli" / "outcomes.py"
+        env = {**os.environ, "OUTCOMES_STORE": str(self.store.root), "OUTCOMES_REPOS_ROOT": str(self.root)}
+        adv = subprocess.run(
+            ["python3", str(cli), "adversarial", oid, "dissent", "--dry-run"],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=True,
+        )
+        adv_info = json.loads(adv.stdout)
+        self.assertEqual(adv_info["kind"], "dissent")
+        self.assertEqual(adv_info["ohStage"], "execute")
+        self.assertIn("/skill:dissent", adv_info["prompt"])
+
+        salv = subprocess.run(
+            ["python3", str(cli), "--json", "adversarial", oid, "salvage", "--dry-run"],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        salv_info = json.loads(salv.stdout)
+        self.assertEqual(salv_info["kind"], "salvage")
+        self.assertEqual(salv_info["ohStage"], "execute")
+        self.assertIn("/skill:salvage", salv_info["prompt"])
+
+
+if __name__ == "__main__":
+    unittest.main()
