@@ -55,12 +55,33 @@ A sub-step cannot be marked *selected* until it says why it is necessary, why th
 ln -s "$PWD/omp-extension/skills/outcomes" ~/.agents/skills/outcomes
 ```
 
+## Continuing on another machine
+
+Say "keep going on studio" and the step moves there. Any machine your own `ssh` gets into will do; nothing needs setting up on it first.
+
+```sh
+outcomes swarm continue STEP --on studio    # or the short form: outcomes continue STEP --on studio
+```
+
+It prints one line per step and stops at the first one that fails, saying what to do:
+
+1. Checks that your `ssh` gets into the machine. If it does not, that is the only thing missing.
+2. Adds the machine to Tern (`tern remote setup`), makes Tern there come back after a reboot, installs `omp` (the same version as here, checksum-verified) if it is missing, and copies this version of Outcomes over with its `omp` and Tern plugins. The machine needs `git` and `python3`; nothing is installed with `sudo`, and the machine needs no GitHub access.
+3. Shares the tree both ways: what was recorded on either machine is kept on both.
+4. Brings the step's worktrees over as they are, uncommitted and untracked files included (ignored files stay behind), without touching your working tree here. Work changed on the other machine since is never overwritten: it stops and says so.
+5. Brings this step's conversation, so the agent there resumes it.
+6. Starts the step's agent in Tern on that machine, where it keeps running when you disconnect, opens it in your Tern window, and notes "Continued on studio" on the step.
+
+Run it again any time; what is already there is left alone. `--dry-run` lists what it would do and changes nothing.
+
+`outcomes swarm add studio` does only step 2's setup, to get a machine ready. `outcomes swarm pair studio` shows a code that pairs a phone with that machine (it works once, for 10 minutes). `outcomes swarm peers` lists the machines Tern knows and your Tether Swarm peers.
+
 ## Layout
 
 - **`outcomes_core/`** — Python 3.9+, standard library only. The Git-backed outcome store (N-level steps, the *selected* gate, a revision file other tools watch, notes and steers, append-only checkpoints, an archive guard for dirty worktrees, context packs); worktree hydration (`git worktree` plus `mise`, venv and skills; `ovnfs` optional); the session registry; capability-tagged dispatch; the Tether client.
 - **`tern-plugin/`** — Tern plugin (`plugin.toml`, `host.luau` service, `ui.luau` + `pane.css` client UI, `window.luau` commands): the Outcomes block with a **Tree** view (done steps hidden until **Show done** or `h`) and a **Map** view (`m`), the focused step's card with its stage, an agent at every step, and adding sub-steps.
 - **`omp-extension/`** — `omp` plugin: `/outcomes` and `Alt+O` open the tree overlay; a widget above the editor shows the bound step; `/outcome-bind` and `/outcome-split`; the `outcome_tree` tool; context pack injection; session recording and a checkpoint at the end of each turn; the `outcomes` skill.
-- **`cli/outcomes.py`** — the headless CLI, text or `--json`: `list`, `detail`, `add`, `edit`, `steer`, `promote`, `sufficiency`, `stage`, `adversarial`, `checkpoint`, `session-record`, `pack`, `hydrate`, `launch`, `agent-tabs`, `attach`, `archive`, `match-cwd`, `match-pane`, `dispatch-plan`, `swarm`.
+- **`cli/outcomes.py`** — the headless CLI, text or `--json`: `list`, `detail`, `add`, `edit`, `steer`, `promote`, `sufficiency`, `stage`, `adversarial`, `checkpoint`, `session-record`, `pack`, `hydrate`, `launch`, `agent-tabs`, `attach`, `archive`, `match-cwd`, `match-pane`, `dispatch-plan`, `swarm` (`peers`, `add`, `continue`, `pair`, `move`), `continue`.
 
 ## Install
 

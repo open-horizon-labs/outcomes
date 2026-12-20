@@ -131,6 +131,30 @@ outcomes checkpoint STEP_ID --session-id "SESSION_ID" \
   --next "What you will do once it is answered"
 ```
 
+## 7. Keep going on another machine
+
+When the user says to keep going, continue, or move this work on or to another
+machine, find the step first: the bound step (`$OUTCOMES_ACTIVE_ID`), else
+`outcomes match-cwd "$PWD"`. Then run, with the machine name as they said it:
+
+```sh
+outcomes swarm continue STEP_ID --on MACHINE    # short form: outcomes continue STEP_ID --on MACHINE
+```
+
+It prints one line per thing it does: reach the machine, set it up, bring over
+the tree, the work in progress and this conversation, and open the agent there
+in their Tern window. Pass those lines on as they are. It is safe to run again.
+When it prints a `tern remote attach` command instead of opening the agent,
+give the user that command to run in Tern.
+
+If it stops at the first line because SSH was refused, tell the user that the
+one thing needed is for their SSH to get into that machine, and show the SSH
+error. For any other stop, relay the line that failed; it says what to do.
+
+To only get a machine ready, `outcomes swarm add MACHINE`. To use it from a
+phone, `outcomes swarm pair MACHINE` shows a code to scan (it works once, for
+10 minutes). `outcomes swarm peers` lists the machines already known.
+
 ## Rules
 
 - One step per piece of work that could be finished or dropped on its own.

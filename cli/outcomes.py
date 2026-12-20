@@ -41,6 +41,7 @@ from outcomes_core.hydration import (  # noqa: E402
     dirty_worktrees_for_outcome,
     is_omp_plugin_linked,
 )
+from outcomes_core.remote import SshTransport, add_host, continue_on, list_tern_hosts, pair_phone  # noqa: E402
 from outcomes_core.tether_client import local_peer_name  # noqa: E402
 from outcomes_core.store import OH_ADVERSARIAL_KINDS, OH_STAGE_ORDER  # noqa: E402
 
@@ -336,6 +337,7 @@ def _launch_omp(
     in_tern: bool = False,
     emit_json: bool = False,
     window_key: Optional[str] = None,
+    session_name: Optional[str] = None,
 ) -> int:
     info = _prepare_launch(store, outcome_id, mode=mode)
     for w in info["warnings"]:
@@ -399,14 +401,17 @@ def _launch_omp(
                 "Cannot open a Tern tab because `tern` was not found (checked TERN_BIN, PATH, ~/.local/bin/tern)."
             )
         env_args = [f"{k}={v}" for k, v in info["env"].items()]
+        # A tab joins the session a window shows; a machine nobody sits at gets a session of its own.
+        new_what = ["session", session_name] if session_name else ["tab"]
         tern_cmd = [
             tern_bin,
             "new",
-            "tab",
+            *new_what,
             *_tern_window_args(window_key),
             "--json",
             "--cwd",
             info["cwd"],
+            *(["--keep-open"] if session_name else []),
             "--",
             "env",
             *env_args,
@@ -415,7 +420,7 @@ def _launch_omp(
         res = subprocess.run(tern_cmd, capture_output=True, text=True, check=False)
         if res.returncode != 0:
             detail = res.stderr.strip() or res.stdout.strip() or f"exit {res.returncode}"
-            raise OutcomeError(f"Could not open Tern tab for '{info['title']}': {detail}")
+            raise OutcomeError(f"Could not open Tern {new_what[0]} for '{info['title']}': {detail}")
         pane_id = _extract_tern_pane_id(res.stdout)
         sess_reg.record(
             outcome_id,
@@ -557,6 +562,39 @@ def _enrich_snapshot(
     return snap
 
 
+def _step_printer(as_json: bool):
+    """One plain line per step as it happens; on stderr when stdout carries the JSON report."""
+    if as_json:
+        return lambda line: print(line, file=sys.stderr, flush=True)
+    return lambda line: print(line, flush=True)
+
+
+def _finish_report(report: Dict[str, Any], as_json: bool) -> int:
+    if as_json:
+        print(json.dumps(report, indent=2))
+    failed = report["failedStep"]
+    if failed:
+        print(f"Stopped at '{failed['step']}': {failed['detail']}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def _continue_cmd(store: OutcomeStore, args: argparse.Namespace) -> int:
+    as_json = args.json or args.cmd_json
+    report = continue_on(
+        store,
+        args.id,
+        args.host,
+        SshTransport(args.host),
+        source_repo=REPO_ROOT,
+        worktrees=WorktreeRegistry(default_registry_path()),
+        sessions=SessionRegistry(default_sessions_path()),
+        dry_run=args.dry_run,
+        emit=_step_printer(as_json),
+    )
+    return _finish_report(report, as_json)
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="outcomes", description="Headless Outcome S&T tree CLI")
     parser.add_argument("--store", default=str(default_store_dir()), help="Path to Git-backed Outcome Store")
@@ -684,6 +722,19 @@ def main(argv: Optional[List[str]] = None) -> int:
         default=None,
         help='Tern window key to open or focus in (the window that asked; "" is the first window)',
     )
+    p_launch.add_argument(
+        "--session-name",
+        default=None,
+        help="With --tern: open the agent in a new Tern session of this name instead of a tab",
+    )
+
+    def add_continue_args(p: argparse.ArgumentParser) -> None:
+        p.add_argument("id")
+        p.add_argument("--on", dest="host", required=True, help="[user@]HOST[:PORT] as your ssh knows it")
+        p.add_argument("--dry-run", action="store_true", help="Print the steps it would take; change nothing")
+        p.add_argument("--json", dest="cmd_json", action="store_true", help="Print the report as JSON")
+
+    add_continue_args(sub.add_parser("continue", help="Short for `swarm continue`: keep going on a step on another machine"))
 
     p_stage = sub.add_parser("stage", help="Set or advance a step's Open Horizons workflow stage (aim -> ... -> ship)")
     p_stage.add_argument("id")
@@ -731,9 +782,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_disp.add_argument("--local-cap", action="append", default=[])
     p_disp.add_argument("--fallback", default=None)
 
-    p_swarm = sub.add_parser("swarm", help="Inspect Tether Swarm peers and move outcome chats across peers")
+    p_swarm = sub.add_parser("swarm", help="Your machines: list them, add one, continue a step on one, pair a phone")
     swarm_sub = p_swarm.add_subparsers(dest="swarm_cmd")
-    swarm_sub.add_parser("peers", help="List Tether Swarm peers from GET /chats")
+    swarm_sub.add_parser("peers", help="List Tether Swarm peers and the machines Tern knows")
+    p_sw_add = swarm_sub.add_parser("add", help="Make a machine your ssh reaches ready to continue steps on")
+    p_sw_add.add_argument("host", help="[user@]HOST[:PORT] as your ssh knows it")
+    p_sw_add.add_argument("--dry-run", action="store_true", help="Print the steps it would take; change nothing")
+    p_sw_add.add_argument("--json", dest="cmd_json", action="store_true", help="Print the report as JSON")
+    add_continue_args(swarm_sub.add_parser("continue", help="Keep going on a step on another machine: add it, then move the step there"))
+    p_sw_pair = swarm_sub.add_parser("pair", help="Show a code that pairs a phone with a machine (works once, for 10 minutes)")
+    p_sw_pair.add_argument("host", help="[user@]HOST[:PORT] as your ssh knows it")
     p_sw_move = swarm_sub.add_parser("move", help="Move an outcome's Tether chat to another Swarm peer")
     p_sw_move.add_argument("id")
     p_sw_move.add_argument("to", help="Target Tether Swarm peer name")
@@ -926,7 +984,11 @@ def main(argv: Optional[List[str]] = None) -> int:
                 in_tern=args.tern,
                 emit_json=args.json,
                 window_key=args.window_key,
+                session_name=args.session_name,
             )
+
+        if args.cmd == "continue":
+            return _continue_cmd(store, args)
 
         if args.cmd == "stage":
             res = store.set_oh_stage(
@@ -1065,12 +1127,23 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0
 
         if args.cmd == "swarm":
+            if args.swarm_cmd == "continue":
+                return _continue_cmd(store, args)
+            if args.swarm_cmd == "add":
+                as_json = args.json or args.cmd_json
+                report = add_host(args.host, SshTransport(args.host), source_repo=REPO_ROOT,
+                                  dry_run=args.dry_run, emit=_step_printer(as_json))
+                return _finish_report(report, as_json)
+            if args.swarm_cmd == "pair":
+                return pair_phone(SshTransport(args.host))
             client = TetherClient()
             if args.swarm_cmd == "peers" or args.swarm_cmd is None:
                 info = client.list_peers()
+                tern_hosts = list_tern_hosts()
                 if args.json:
-                    print(json.dumps(info, indent=2))
-                elif not info["online"]:
+                    print(json.dumps({**info, "ternHosts": tern_hosts}, indent=2))
+                    return 0
+                if not info["online"]:
                     print(f"Tether offline ({info['url']}). Local sessions still work; start wm3/tether for Swarm peers.")
                 elif not info["peers"]:
                     print(f"Tether online at {info['url']} (here: {info['here']}), no remote Swarm peers configured.")
@@ -1080,6 +1153,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                         addr = p.get("address") or ""
                         port = p.get("port") or ""
                         print(f"{name:28s} {addr}:{port}")
+                if tern_hosts:
+                    print("Machines Tern knows:")
+                    for h in tern_hosts:
+                        print(f"{h['name'] or h['address']:28s} {h['address']}")
                 return 0
 
             if args.swarm_cmd == "move":

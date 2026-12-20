@@ -1,0 +1,1295 @@
+"""Your machines: `outcomes swarm add HOST`, `outcomes swarm continue STEP --on HOST`
+(short form `outcomes continue`), `outcomes swarm pair HOST`.
+
+Everything that touches the other machine goes through a `Transport`: run a shell
+script there, push or fetch git refs to or from a repository there, copy a file
+there, and (for pairing a phone) run one command on a real terminal there. Paths
+on the other machine are relative to its home directory.
+`SshTransport` uses the user's own `ssh` and `git`; `LocalHomeTransport` treats a
+local directory as the other machine's home (tests, and trying the flow out).
+
+`add_host` and `continue_on` run their steps in order. Each one is safe to run again, records
+`{step, status, detail}` and prints one plain line as it happens.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+from .hydration import (
+    SessionRegistry,
+    WorktreeRegistry,
+    default_host_id,
+    resolve_omp_bin,
+    resolve_session_state,
+    resolve_tern_bin,
+)
+from .store import OutcomeError, OutcomeStore
+
+OUTCOMES_REL = ".local/share/outcomes"
+STORE_REL = ".outcomes/store"
+WORKTREES_REL = ".outcomes/worktrees"
+OMP_SESSIONS_REL = ".omp/agent/sessions"
+OMP_RELEASES_REPO = "can1357/oh-my-pi"
+OMP_ASSETS = ("omp-linux-x64", "omp-linux-arm64", "omp-linux-musl-x64", "omp-linux-musl-arm64", "omp-darwin-arm64")
+
+# Shared prelude of every script run on the other machine. `~/.local/bin` is not
+# on PATH there for a non-interactive ssh, so omp and tern are called by absolute
+# path: omp found the way `resolve_omp_bin` finds it, tern where Tern installs it.
+_PRELUDE = r'''OMP=""
+for c in "${OMP_BIN:-}" "$(command -v omp 2>/dev/null)" "$HOME/.local/share/tern/omp/bin/omp" "$HOME/.local/bin/omp" "$HOME/.bun/bin/omp"; do
+  if [ -n "$c" ] && [ -f "$c" ] && [ -x "$c" ]; then OMP="$c"; break; fi
+done
+TERN=""
+for c in "${TERN_BIN:-}" "$(command -v tern 2>/dev/null)" "$HOME/.local/bin/tern" /usr/local/bin/tern; do
+  if [ -n "$c" ] && [ -f "$c" ] && [ -x "$c" ]; then TERN="$c"; break; fi
+done
+'''
+_GIT_IDENTITY = (
+    'GIT_AUTHOR_NAME="${GIT_AUTHOR_NAME:-outcomes}"; GIT_AUTHOR_EMAIL="${GIT_AUTHOR_EMAIL:-outcomes@local}"\n'
+    'GIT_COMMITTER_NAME="${GIT_COMMITTER_NAME:-outcomes}"; GIT_COMMITTER_EMAIL="${GIT_COMMITTER_EMAIL:-outcomes@local}"\n'
+    "export GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL\n"
+)
+
+
+# -- Transport -------------------------------------------------------------------
+
+
+@dataclass
+class RunResult:
+    status: int
+    stdout: str = ""
+    stderr: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return self.status == 0
+
+    @property
+    def error(self) -> str:
+        """The most telling line of what went wrong."""
+        text = (self.stderr or "").strip() or (self.stdout or "").strip()
+        lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+        return lines[-1] if lines else f"exit status {self.status}"
+
+
+Runner = Callable[[Sequence[str], float], RunResult]
+
+
+def _run(argv: Sequence[str], *, timeout: float, input: Optional[str] = None,
+         env: Optional[Dict[str, str]] = None, cwd: Optional[str] = None) -> RunResult:
+    try:
+        res = subprocess.run(
+            list(argv),
+            input=input,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env=env,
+            cwd=cwd,
+            stdin=None if input is not None else subprocess.DEVNULL,
+            check=False,
+        )
+    except FileNotFoundError as exc:
+        return RunResult(127, "", f"{argv[0]}: not found ({exc})")
+    except subprocess.TimeoutExpired:
+        return RunResult(124, "", f"{argv[0]}: no answer within {int(timeout)}s")
+    return RunResult(res.returncode, res.stdout, res.stderr)
+
+
+def run_local(argv: Sequence[str], timeout: float) -> RunResult:
+    """The default runner for local `tern`, `omp` and `gh` calls."""
+    return _run(argv, timeout=timeout)
+
+
+def run_local_on_terminal(argv: Sequence[str], timeout: float) -> int:
+    """Run with this process's own terminal: `tern remote attach` does nothing from a pipe."""
+    try:
+        return subprocess.call(list(argv), timeout=timeout)
+    except FileNotFoundError:
+        return 127
+    except subprocess.TimeoutExpired:
+        return 124
+
+
+def on_terminal() -> bool:
+    """Whether this runs in a Tern pane or a real terminal."""
+    return bool(os.environ.get("TERN_PANE")) or sys.stdout.isatty()
+
+
+# A script is read whole before it runs, so a command in it that reads stdin
+# cannot swallow the rest of the script.
+_EVAL_STDIN = 'eval "$(cat)"'
+
+
+class Transport:
+    """What `continue_on` may do on the other machine. Paths are relative to its home."""
+
+    host: str = ""
+
+    def run(self, script: str, timeout: float = 120) -> RunResult:
+        raise NotImplementedError
+
+    def push(self, local_repo: Path, refspecs: Sequence[str], remote_path: str, timeout: float = 900) -> RunResult:
+        raise NotImplementedError
+
+    def fetch(self, local_repo: Path, refspecs: Sequence[str], remote_path: str, timeout: float = 900) -> RunResult:
+        raise NotImplementedError
+
+    def copy(self, local_file: Path, remote_path: str, timeout: float = 300) -> RunResult:
+        raise NotImplementedError
+
+    def run_tty(self, command: str) -> int:
+        """Run one shell command there on a real terminal, its output straight to ours."""
+        raise NotImplementedError
+
+
+def _split_host(host: str) -> Tuple[str, Optional[str]]:
+    """`[user@]HOST[:PORT]` -> (`[user@]HOST`, PORT)."""
+    dest, sep, port = host.rpartition(":")
+    if sep and port.isdigit() and dest:
+        return dest, port
+    return host, None
+
+
+class SshTransport(Transport):
+    """The user's own `ssh` and `git`: batch mode (never prompts), bounded waits,
+    their ssh config and keys as they are."""
+
+    def __init__(self, host: str, *, connect_timeout: int = 10) -> None:
+        self.host = host
+        self.dest, self.port = _split_host(host)
+        self.ssh_opts = [
+            "-o", "BatchMode=yes",
+            "-o", f"ConnectTimeout={connect_timeout}",
+            "-o", "ServerAliveInterval=15",
+            "-o", "ServerAliveCountMax=4",
+        ]
+        if self.port:
+            self.ssh_opts += ["-p", self.port]
+
+    def _ssh(self, remote_cmd: str) -> List[str]:
+        return ["ssh", "-T", *self.ssh_opts, self.dest, remote_cmd]
+
+    def _git_env(self) -> Dict[str, str]:
+        return {**os.environ, "GIT_SSH_COMMAND": " ".join(["ssh", *self.ssh_opts]), "GIT_TERMINAL_PROMPT": "0"}
+
+    def _url(self, remote_path: str) -> str:
+        if self.port:
+            return f"ssh://{self.dest}:{self.port}/~/{remote_path}"
+        return f"{self.dest}:{remote_path}"  # scp form: relative to the home directory there
+
+    def run(self, script: str, timeout: float = 120) -> RunResult:
+        return _run(self._ssh(f"sh -c {shlex.quote(_EVAL_STDIN)}"), timeout=timeout, input=script + "\n:\n")
+
+    def push(self, local_repo: Path, refspecs: Sequence[str], remote_path: str, timeout: float = 900) -> RunResult:
+        return _run(["git", "-C", str(local_repo), "push", "--quiet", self._url(remote_path), *refspecs],
+                    timeout=timeout, env=self._git_env())
+
+    def fetch(self, local_repo: Path, refspecs: Sequence[str], remote_path: str, timeout: float = 900) -> RunResult:
+        return _run(["git", "-C", str(local_repo), "fetch", "--quiet", "--no-tags", self._url(remote_path), *refspecs],
+                    timeout=timeout, env=self._git_env())
+
+    def copy(self, local_file: Path, remote_path: str, timeout: float = 300) -> RunResult:
+        parent = os.path.dirname(remote_path) or "."
+        inner = 'mkdir -p "$1" && cat > "$2.part" && mv "$2.part" "$2"'
+        cmd = f"sh -c {shlex.quote(inner)} sh {shlex.quote(parent)} {shlex.quote(remote_path)}"
+        try:
+            with open(local_file, "rb") as fh:
+                res = subprocess.run(self._ssh(cmd), stdin=fh, capture_output=True, timeout=timeout, check=False)
+        except FileNotFoundError as exc:
+            return RunResult(127, "", f"ssh: not found ({exc})")
+        except subprocess.TimeoutExpired:
+            return RunResult(124, "", f"ssh: no answer within {int(timeout)}s")
+        return RunResult(res.returncode, res.stdout.decode(errors="replace"), res.stderr.decode(errors="replace"))
+
+    def run_tty(self, command: str) -> int:
+        argv = ["ssh", "-t", *self.ssh_opts, self.dest, f"sh -c {shlex.quote(command)}"]
+        try:
+            return subprocess.call(argv)
+        except FileNotFoundError:
+            return 127
+
+
+class LocalHomeTransport(Transport):
+    """A local directory standing in for the other machine's home.
+
+    Scripts run with only HOME and PATH set (`path` defaults to this process's PATH),
+    as a fresh SSH login would.
+    """
+
+    def __init__(self, home: str | Path, *, path: Optional[str] = None, host: str = "local") -> None:
+        self.home = Path(home).expanduser().resolve()
+        self.home.mkdir(parents=True, exist_ok=True)
+        self.path = path if path is not None else os.environ.get("PATH", "/usr/bin:/bin")
+        self.host = host
+
+    def run(self, script: str, timeout: float = 120) -> RunResult:
+        env = {"HOME": str(self.home), "PATH": self.path, "LANG": "C.UTF-8"}
+        return _run(["/bin/sh", "-c", _EVAL_STDIN], timeout=timeout, input=script + "\n:\n", env=env, cwd=str(self.home))
+
+    def push(self, local_repo: Path, refspecs: Sequence[str], remote_path: str, timeout: float = 900) -> RunResult:
+        return _run(["git", "-C", str(local_repo), "push", "--quiet", str(self.home / remote_path), *refspecs],
+                    timeout=timeout)
+
+    def fetch(self, local_repo: Path, refspecs: Sequence[str], remote_path: str, timeout: float = 900) -> RunResult:
+        return _run(["git", "-C", str(local_repo), "fetch", "--quiet", "--no-tags", str(self.home / remote_path), *refspecs],
+                    timeout=timeout)
+
+    def run_tty(self, command: str) -> int:
+        env = {"HOME": str(self.home), "PATH": self.path, "LANG": "C.UTF-8", "TERM": os.environ.get("TERM", "dumb")}
+        return subprocess.call(["/bin/sh", "-c", command], env=env, cwd=str(self.home))
+
+    def copy(self, local_file: Path, remote_path: str, timeout: float = 300) -> RunResult:
+        dest = self.home / remote_path
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(local_file, dest)
+        except OSError as exc:
+            return RunResult(1, "", str(exc))
+        return RunResult(0)
+
+
+# -- Shared helpers --------------------------------------------------------------
+
+
+class StepFailed(Exception):
+    """A step could not finish; the message says what to do."""
+
+
+@dataclass
+class HostContext:
+    """What the steps learn about the other machine as they go."""
+
+    host: str
+    home: str = ""
+    worktrees: Dict[str, str] = field(default_factory=dict)  # repo name -> path relative to home
+    cwd_rel: str = ""  # the agent's working directory, relative to home ("" is home)
+
+    def abs(self, rel: str) -> str:
+        return f"{self.home}/{rel}" if rel else self.home
+
+
+def _git_env() -> Dict[str, str]:
+    return {
+        **os.environ,
+        "GIT_AUTHOR_NAME": os.environ.get("GIT_AUTHOR_NAME", "outcomes"),
+        "GIT_AUTHOR_EMAIL": os.environ.get("GIT_AUTHOR_EMAIL", "outcomes@local"),
+        "GIT_COMMITTER_NAME": os.environ.get("GIT_COMMITTER_NAME", "outcomes"),
+        "GIT_COMMITTER_EMAIL": os.environ.get("GIT_COMMITTER_EMAIL", "outcomes@local"),
+    }
+
+
+def _git(repo: Path, *args: str, env: Optional[Dict[str, str]] = None, check: bool = True) -> str:
+    res = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True,
+                         env=env or _git_env(), check=False)
+    if check and res.returncode != 0:
+        raise StepFailed(f"git {' '.join(args[:2])} failed in {repo}: {(res.stderr or res.stdout).strip()}")
+    return res.stdout.strip() if res.returncode == 0 else ""
+
+
+def _git_ok(repo: Path, *args: str) -> bool:
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, check=False).returncode == 0
+
+
+def _blob(repo: Path, rev: Optional[str], path: str) -> Optional[bytes]:
+    if not rev:
+        return None
+    res = subprocess.run(["git", "-C", str(repo), "cat-file", "blob", f"{rev}:{path}"], capture_output=True, check=False)
+    return res.stdout if res.returncode == 0 else None
+
+
+def _fields(stdout: str) -> Dict[str, str]:
+    """`key value` lines a host script printed."""
+    out: Dict[str, str] = {}
+    for line in stdout.splitlines():
+        key, _, val = line.strip().partition(" ")
+        if key:
+            out[key] = val.strip()
+    return out
+
+
+def _host_slug(host: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", host).strip("-") or "host"
+
+
+def _py_on_host(code: str, *args: str) -> str:
+    """A shell fragment running Python on the host with its copy of Outcomes importable."""
+    quoted = " ".join(shlex.quote(a) for a in args)
+    return (
+        f'python3 - {quoted} <<\'OUTCOMES_PY\'\n'
+        "import os, sys\n"
+        'sys.path.insert(0, os.path.join(os.path.expanduser("~"), ".local/share/outcomes"))\n'
+        f"{code.strip()}\n"
+        "OUTCOMES_PY\n"
+    )
+
+
+# -- a. Reach the host -------------------------------------------------------------
+
+
+def reach_host(transport: Transport, ctx: HostContext) -> Tuple[str, str]:
+    res = transport.run('echo outcomes-ok\nprintf "home %s\\n" "$HOME"\nprintf "system %s %s\\n" "$(uname -s)" "$(uname -m)"', timeout=30)
+    info = _fields(res.stdout)
+    if not res.ok or "outcomes-ok" not in info or not info.get("home"):
+        raise StepFailed(
+            f"The only thing missing is that your SSH gets into {ctx.host}; ssh said: {res.error}"
+        )
+    ctx.home = info["home"]
+    return "done", f"ssh gets into {ctx.host} ({info.get('system', 'unknown system')})"
+
+
+# -- b. Tern knows the host ------------------------------------------------------
+
+
+def parse_tern_hosts(listing: str) -> List[Dict[str, str]]:
+    """`tern remote hosts` prints one `address<TAB>name` line per saved host."""
+    hosts = []
+    for line in listing.splitlines():
+        address, _, name = line.strip().partition("\t")
+        if address:
+            hosts.append({"address": address.strip(), "name": name.strip()})
+    return hosts
+
+
+def list_tern_hosts(*, runner: Runner = run_local, tern_bin: Optional[str] = None) -> List[Dict[str, str]]:
+    """The machines this machine's Tern knows; [] when Tern is not here or does not answer."""
+    tern = tern_bin or resolve_tern_bin()
+    if not tern:
+        return []
+    res = runner([tern, "remote", "hosts"], 20)
+    return parse_tern_hosts(res.stdout) if res.ok else []
+
+
+def _host_listed(hosts: List[Dict[str, str]], host: str) -> bool:
+    def bare(token: str) -> str:
+        return _split_host(token)[0].rpartition("@")[2]
+
+    want = bare(host)
+    return any(want in (bare(h["address"]), h["name"]) for h in hosts)
+
+
+def ensure_tern_host(host: str, *, runner: Runner, tern_bin: str) -> Tuple[str, str]:
+    listed = runner([tern_bin, "remote", "hosts"], 20)
+    if not listed.ok:
+        raise StepFailed(f"Tern on this machine did not answer (`tern remote hosts`: {listed.error}). Open Tern and run this again.")
+    if _host_listed(parse_tern_hosts(listed.stdout), host):
+        return "skipped", f"Tern already knows {host}"
+    setup = runner([tern_bin, "remote", "setup", host], 900)
+    if not setup.ok:
+        raise StepFailed(
+            f"Tern could not set up {host} ({setup.error}). Run `tern remote setup {host}` to see what it needs, then run this again."
+        )
+    return "done", f"set {host} up for Tern (tern remote setup)"
+
+
+# -- c. Tools on the host --------------------------------------------------------
+
+TOOLS_SCRIPT = _PRELUDE + r'''
+missing=""
+command -v git >/dev/null 2>&1 || missing="$missing git"
+command -v python3 >/dev/null 2>&1 || missing="$missing python3"
+if [ -n "$missing" ]; then echo "missing$missing"; exit 10; fi
+if [ -n "$OMP" ]; then
+  echo "present $("$OMP" --version 2>/dev/null | head -n 1)"
+  exit 0
+fi
+os=$(uname -s); arch=$(uname -m)
+case "$arch" in
+  x86_64|amd64) arch=x64 ;;
+  aarch64|arm64) arch=arm64 ;;
+  *) echo "unsupported $os $arch"; exit 11 ;;
+esac
+case "$os" in
+  Linux)
+    libc=""
+    if ls /lib/ld-musl-* >/dev/null 2>&1 || { ldd --version 2>&1 | grep -qi musl; }; then libc="musl-"; fi
+    asset="omp-linux-$libc$arch" ;;
+  Darwin)
+    [ "$arch" = arm64 ] || { echo "unsupported $os $arch"; exit 11; }
+    asset="omp-darwin-arm64" ;;
+  *) echo "unsupported $os $arch"; exit 11 ;;
+esac
+line=$(printf '%s\n' "${OMP_ASSETS:-}" | grep "^$asset " | head -n 1)
+if [ -z "$line" ]; then echo "need $asset"; exit 20; fi
+sha=$(printf '%s\n' "$line" | cut -d' ' -f2)
+url=$(printf '%s\n' "$line" | cut -d' ' -f3-)
+mkdir -p "$HOME/.local/bin" || exit 1
+tmp="$HOME/.local/bin/.omp.download.$$"
+case "$url" in
+  file://*) cp "${url#file://}" "$tmp" ;;
+  *)
+    if command -v curl >/dev/null 2>&1; then curl -fsSL -o "$tmp" "$url"
+    elif command -v wget >/dev/null 2>&1; then wget -q -O "$tmp" "$url"
+    else echo "missing curl"; exit 10
+    fi ;;
+esac
+if [ $? -ne 0 ] || [ ! -s "$tmp" ]; then rm -f "$tmp"; echo "download-failed $url"; exit 12; fi
+if command -v sha256sum >/dev/null 2>&1; then got=$(sha256sum "$tmp" | cut -d' ' -f1)
+elif command -v shasum >/dev/null 2>&1; then got=$(shasum -a 256 "$tmp" | cut -d' ' -f1)
+else rm -f "$tmp"; echo "missing sha256sum"; exit 10
+fi
+if [ "$got" != "$sha" ]; then rm -f "$tmp"; echo "checksum-mismatch $asset"; exit 13; fi
+chmod 755 "$tmp" && mv "$tmp" "$HOME/.local/bin/omp" || { rm -f "$tmp"; echo "install-failed"; exit 1; }
+echo "installed $asset"
+'''
+
+OmpRelease = Callable[[str], Dict[str, Dict[str, str]]]
+
+
+def _parse_release(data: Dict[str, Any]) -> Dict[str, Dict[str, str]]:
+    assets: Dict[str, Dict[str, str]] = {}
+    for a in data.get("assets") or []:
+        digest = str(a.get("digest") or "")
+        if a.get("name") and a.get("browser_download_url") and digest.startswith("sha256:"):
+            assets[str(a["name"])] = {"url": str(a["browser_download_url"]), "sha256": digest[len("sha256:"):]}
+    return assets
+
+
+def fetch_omp_release(version: str, *, runner: Runner = run_local) -> Dict[str, Dict[str, str]]:
+    """Asset name -> {url, sha256} from the GitHub release of omp `version` ({} when unreadable)."""
+    api = f"repos/{OMP_RELEASES_REPO}/releases/tags/v{version}"
+    try:
+        req = urllib.request.Request(
+            f"https://api.github.com/{api}",
+            headers={"Accept": "application/vnd.github+json", "User-Agent": "outcomes-continue"},
+        )
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return _parse_release(json.loads(resp.read().decode("utf-8")))
+    except (OSError, ValueError):
+        pass
+    res = runner(["gh", "api", api], 30)
+    if res.ok:
+        try:
+            return _parse_release(json.loads(res.stdout))
+        except ValueError:
+            pass
+    return {}
+
+
+def ensure_tools(transport: Transport, ctx: HostContext, *, runner: Runner, omp_bin: str,
+                 omp_release: OmpRelease) -> Tuple[str, str]:
+    res = transport.run(TOOLS_SCRIPT, timeout=120)
+    out = _fields(res.stdout)
+    if res.status == 10:
+        what = " and ".join(out.get("missing", "").split()) or res.error
+        raise StepFailed(f"{ctx.host} needs {what}: install it there with its package manager, then run this again.")
+    if res.status == 11:
+        raise StepFailed(f"omp has no release for {ctx.host} ({out.get('unsupported', res.error)}). Install omp there yourself, then run this again.")
+    if res.ok:
+        return "skipped", f"git, python3 and omp are on {ctx.host} ({out.get('present') or 'omp'})"
+    if res.status != 20:
+        raise StepFailed(f"Could not check the tools on {ctx.host}: {res.error}")
+
+    asset = out.get("need", "")
+    ver = runner([omp_bin, "--version"], 20)
+    m = re.search(r"(\d+\.\d+\.\d+\S*)", ver.stdout or "")
+    if not ver.ok or not m:
+        raise StepFailed(f"Could not read this machine's omp version ({ver.error}), so omp was not installed on {ctx.host}.")
+    version = m.group(1)
+    release = omp_release(version)
+    item = release.get(asset)
+    if not item or not re.fullmatch(r"[0-9a-fA-F]{64}", item.get("sha256", "")):
+        raise StepFailed(
+            f"Could not read the checksum of {asset} for omp {version}, so nothing unverified was installed. "
+            f"Check your network or `gh auth status`, then run this again."
+        )
+    table = f"{asset} {item['sha256'].lower()} {item['url']}"
+    res = transport.run(f"OMP_ASSETS={shlex.quote(table)}\n" + TOOLS_SCRIPT, timeout=1800)
+    out = _fields(res.stdout)
+    if res.status == 13:
+        raise StepFailed(f"The omp download for {ctx.host} did not match its published checksum; nothing was installed. Run this again.")
+    if res.status == 10:
+        raise StepFailed(f"{ctx.host} needs {out.get('missing') or res.error} to install omp: install it there, then run this again.")
+    if not res.ok:
+        raise StepFailed(f"Could not install omp on {ctx.host}: {res.error}")
+    return "done", f"installed omp {version} ({asset}) into ~/.local/bin on {ctx.host}"
+
+
+# -- d. Outcomes on the host -----------------------------------------------------
+
+_CODE_PREP_SCRIPT = _PRELUDE + r'''
+d="$HOME/.local/share/outcomes"
+if [ ! -e "$d/.git" ]; then mkdir -p "$d" && git init -q "$d" || exit 1; fi
+git -C "$d" config receive.denyCurrentBranch updateInstead || exit 1
+printf 'branch %s\n' "$(git -C "$d" symbolic-ref --short -q HEAD || echo main)"
+printf 'head %s\n' "$(git -C "$d" rev-parse -q --verify HEAD)"
+'''
+
+_OMP_LINKED_PY = "from outcomes_core.hydration import is_omp_plugin_linked\nsys.exit(0 if is_omp_plugin_linked() else 1)"
+
+_PLUGIN_LINK_SCRIPT = _PRELUDE + r'''
+if [ "${OUTCOMES_UPDATED:-0}" = 1 ]; then git -C "$HOME/.local/share/outcomes" reset -q --hard || exit 1; fi
+[ -n "$OMP" ] || { echo "omp-failed"; exit 5; }
+if ''' + _py_on_host(_OMP_LINKED_PY) + r'''then echo "omp already"
+else "$OMP" plugin link "$HOME/.local/share/outcomes/omp-extension" >/dev/null 2>&1 || { echo "omp-failed"; exit 5; }; echo "omp linked"
+fi
+if [ -n "$TERN" ]; then
+  want="$HOME/.local/share/outcomes/tern-plugin"
+  pd=$("$TERN" plugin dir 2>/dev/null)
+  if [ -n "$pd" ] && [ "$(cat "$pd/outcomes.path" 2>/dev/null)" = "$want" ]; then
+    echo "tern already"
+    [ "${OUTCOMES_UPDATED:-0}" = 1 ] && { "$TERN" plugin reload outcomes >/dev/null 2>&1 || true; }
+  else
+    "$TERN" plugin link "$want" >/dev/null 2>&1 || { echo "tern-failed"; exit 6; }
+    echo "tern linked"
+  fi
+else
+  echo "tern absent"
+fi
+'''
+
+
+def push_outcomes_code(transport: Transport, ctx: HostContext, *, source_repo: Path) -> Tuple[str, str]:
+    head = _git(source_repo, "rev-parse", "HEAD")
+    prep = transport.run(_CODE_PREP_SCRIPT, timeout=60)
+    if not prep.ok:
+        raise StepFailed(f"Could not prepare ~/{OUTCOMES_REL} on {ctx.host}: {prep.error}")
+    info = _fields(prep.stdout)
+    updated = info.get("head") != head
+    if updated:
+        pushed = transport.push(source_repo, [f"+{head}:refs/heads/{info.get('branch') or 'main'}"], OUTCOMES_REL)
+        if not pushed.ok:
+            raise StepFailed(
+                f"Could not update Outcomes on {ctx.host} ({pushed.error}). "
+                f"If ~/{OUTCOMES_REL} there has local edits, discard them, then run this again."
+            )
+    linked = transport.run(f"OUTCOMES_UPDATED={1 if updated else 0}\n" + _PLUGIN_LINK_SCRIPT, timeout=120)
+    states = _fields(linked.stdout)
+    if not linked.ok:
+        which = "omp" if "omp-failed" in linked.stdout else "Tern"
+        raise StepFailed(f"Could not link the Outcomes {which} plugin on {ctx.host}: {linked.error}")
+    did = [f"Outcomes {head[:12]} is on {ctx.host}" + ("" if updated else " already")]
+    if states.get("omp") == "linked":
+        did.append("linked the omp plugin")
+    if states.get("tern") == "linked":
+        did.append("linked the Tern plugin")
+    elif states.get("tern") == "absent":
+        did.append("Tern is not on its PATH yet, so its pane plugin waits for the next run")
+    changed = updated or states.get("omp") == "linked" or states.get("tern") == "linked"
+    return ("done" if changed else "skipped"), "; ".join(did)
+
+
+# -- e. The tree -----------------------------------------------------------------
+
+_STORE_PREP_SCRIPT = _PRELUDE + _GIT_IDENTITY + r'''
+s="$HOME/.outcomes/store"
+if [ ! -e "$s/.git" ]; then
+  mkdir -p "$s" || exit 1
+  git init -q -b main "$s" 2>/dev/null || { git init -q "$s" && git -C "$s" symbolic-ref HEAD refs/heads/main; } || exit 1
+fi
+git -C "$s" config receive.denyCurrentBranch updateInstead || exit 1
+if [ -n "$(git -C "$s" status --porcelain)" ]; then
+  git -C "$s" add -A && git -C "$s" commit -q -m "outcomes: save before sync" || exit 1
+fi
+printf 'branch %s\n' "$(git -C "$s" symbolic-ref --short -q HEAD || echo main)"
+printf 'head %s\n' "$(git -C "$s" rev-parse -q --verify HEAD)"
+'''
+
+_MISSING = object()
+
+
+def _ordered_key(items: List[Any]) -> Optional[str]:
+    if not items or not all(isinstance(i, dict) for i in items):
+        return None
+    for key in ("id", "name"):
+        if all(key in i for i in items):
+            return key
+    return None
+
+
+def _merge_json(base: Any, ours: Any, theirs: Any, prefer_theirs: bool = False) -> Any:
+    """Three-way merge of store JSON: nothing either side added is lost.
+
+    Lists of objects with an `id` (or `name`) are merged item by item; lists of
+    plain values as sets; a value both sides changed differently goes to the side
+    whose enclosing object has the newer `updatedAt` (ties: this machine).
+    An item one side removed goes only when the other side left it unchanged.
+    """
+    if ours == theirs:
+        return ours
+    if base is not _MISSING and base == ours:
+        return theirs
+    if base is not _MISSING and base == theirs:
+        return ours
+    if isinstance(ours, dict) and isinstance(theirs, dict):
+        b = base if isinstance(base, dict) else {}
+        if "updatedAt" in ours and "updatedAt" in theirs:
+            prefer_theirs = str(theirs["updatedAt"]) > str(ours["updatedAt"])
+        out: Dict[str, Any] = {}
+        for k in list(ours) + [k for k in theirs if k not in ours]:
+            bv, ov, tv = b.get(k, _MISSING), ours.get(k, _MISSING), theirs.get(k, _MISSING)
+            if ov is _MISSING:
+                if bv is _MISSING or bv != tv:
+                    out[k] = tv
+                continue
+            if tv is _MISSING:
+                if bv is _MISSING or bv != ov:
+                    out[k] = ov
+                continue
+            out[k] = _merge_json(bv, ov, tv, prefer_theirs)
+        return out
+    if isinstance(ours, list) and isinstance(theirs, list):
+        b = base if isinstance(base, list) else []
+        key = _ordered_key(ours + theirs + b)
+        if key:
+            bmap = {i[key]: i for i in b}
+            omap = {i[key]: i for i in ours}
+            tmap = {i[key]: i for i in theirs}
+            out_list: List[Any] = []
+            for i in ours:
+                k = i[key]
+                if k in tmap:
+                    out_list.append(_merge_json(bmap.get(k, _MISSING), i, tmap[k], prefer_theirs))
+                elif not (k in bmap and bmap[k] == i):
+                    out_list.append(i)
+            for i in theirs:
+                k = i[key]
+                if k not in omap and not (k in bmap and bmap[k] == i):
+                    out_list.append(i)
+            stamps = [i.get("at") or i.get("recordedAt") for i in out_list]
+            if all(isinstance(s, str) for s in stamps):
+                out_list.sort(key=lambda i: str(i.get("at") or i.get("recordedAt")))
+            return out_list
+        if all(not isinstance(i, (dict, list)) for i in ours + theirs + b):
+            kept = [i for i in ours if not (i in b and i not in theirs)]
+            return kept + [i for i in theirs if i not in ours and i not in b]
+    return theirs if prefer_theirs else ours
+
+
+def _merge_file(path: str, base: Optional[bytes], ours: Optional[bytes], theirs: Optional[bytes]) -> Optional[bytes]:
+    if ours is None:
+        return theirs
+    if theirs is None:
+        return ours
+    if path.endswith(".json"):
+        try:
+            b = json.loads(base.decode("utf-8")) if base is not None else _MISSING
+            merged = _merge_json(b, json.loads(ours.decode("utf-8")), json.loads(theirs.decode("utf-8")))
+            return (json.dumps(merged, indent=2, sort_keys=True) + "\n").encode("utf-8")
+        except ValueError:
+            return ours
+    lines = ours.decode("utf-8", "replace").splitlines()
+    extra = [ln for ln in theirs.decode("utf-8", "replace").splitlines() if ln not in lines]
+    return ("\n".join(lines + extra) + "\n").encode("utf-8")
+
+
+def _changed(root: Path, base: Optional[str], rev: str) -> List[str]:
+    out = (
+        _git(root, "diff", "--name-only", "-z", "--no-renames", base, rev)
+        if base
+        else _git(root, "ls-tree", "-r", "-z", "--name-only", rev)
+    )
+    return [p for p in out.split("\0") if p]
+
+
+def _save_uncommitted(root: Path) -> None:
+    if _git(root, "status", "--porcelain"):
+        _git(root, "add", "-A")
+        _git(root, "commit", "-q", "-m", "outcomes: save before sync")
+
+
+def merge_store(store: OutcomeStore, theirs_ref: str, host: str) -> str:
+    """Bring the host's store history (`theirs_ref`) into the local store. Returns what happened."""
+    root = store.root
+    ours = _git(root, "rev-parse", "HEAD")
+    theirs = _git(root, "rev-parse", theirs_ref)
+    if ours == theirs:
+        return "same"
+    if _git_ok(root, "merge-base", "--is-ancestor", theirs, ours):
+        return "nothing new there"
+    if _git_ok(root, "merge-base", "--is-ancestor", ours, theirs):
+        _git(root, "merge", "-q", "--ff-only", theirs)
+        return f"brought in {host}'s changes"
+    base = _git(root, "merge-base", ours, theirs, check=False) or None
+    changed_ours = set(_changed(root, base, ours))
+    changed_theirs = _changed(root, base, theirs)
+    with store._lock:
+        _git(root, "merge", "-q", "-s", "ours", "--no-commit", "--allow-unrelated-histories", theirs)
+        try:
+            for path in changed_theirs:
+                if path == ".revision" or path.startswith("packs/"):
+                    continue
+                tv = _blob(root, theirs, path)
+                content = tv if path not in changed_ours else _merge_file(
+                    path, _blob(root, base, path), _blob(root, ours, path), tv
+                )
+                target = root / path
+                if content is None:
+                    if target.exists():
+                        target.unlink()
+                else:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(content)
+
+            def rev_of(rev: str) -> int:
+                try:
+                    return int((_blob(root, rev, ".revision") or b"0").decode().strip() or 0)
+                except ValueError:
+                    return 0
+
+            (root / ".revision").write_text(f"{max(rev_of(ours), rev_of(theirs)) + 1}\n", encoding="utf-8")
+            for node in store.list_nodes(include_archived=True):
+                store._write_pack(node["id"])
+            _git(root, "add", "-A")
+            _git(root, "commit", "-q", "-m", f"outcomes: merge the tree from {host}")
+        except BaseException:
+            _git(root, "merge", "--abort", check=False)
+            _git(root, "reset", "-q", "--hard", ours, check=False)
+            raise
+    return f"merged {host}'s changes with this machine's"
+
+
+def sync_store(store: OutcomeStore, transport: Transport, ctx: HostContext, *, attempts: int = 3) -> Tuple[str, str]:
+    root = store.root
+    if not (root / ".git").exists():
+        raise StepFailed(f"The tree on this machine ({root}) is not kept in git, so it cannot be shared with {ctx.host}.")
+    _save_uncommitted(root)
+    ref = f"refs/outcomes/hosts/{_host_slug(ctx.host)}"
+    for attempt in range(attempts):
+        prep = transport.run(_STORE_PREP_SCRIPT, timeout=60)
+        if not prep.ok:
+            raise StepFailed(f"Could not open the tree on {ctx.host} (~/{STORE_REL}): {prep.error}")
+        info = _fields(prep.stdout)
+        host_head, branch = info.get("head", ""), info.get("branch") or "main"
+        what = f"{ctx.host} had no tree yet"
+        if host_head:
+            got = transport.fetch(root, [f"+refs/heads/{branch}:{ref}"], STORE_REL)
+            if not got.ok:
+                raise StepFailed(f"Could not read the tree on {ctx.host}: {got.error}")
+            what = merge_store(store, ref, ctx.host)
+        local_head = _git(root, "rev-parse", "HEAD")
+        count = len(store.list_nodes(include_archived=True))
+        steps = f"{count} step{'' if count == 1 else 's'}"
+        if local_head == host_head:
+            return "skipped", f"the tree is the same on both machines ({steps})"
+        pushed = transport.push(root, [f"{local_head}:refs/heads/{branch}"], STORE_REL)
+        if pushed.ok:
+            return "done", f"{what}; both machines now hold the same tree ({steps})"
+        if attempt + 1 == attempts or not re.search(r"rejected|fetch first|non-fast-forward|stale", pushed.stderr):
+            raise StepFailed(f"Could not send the tree to {ctx.host} ({pushed.error}). Run this again.")
+    raise StepFailed(f"The tree on {ctx.host} kept changing while it was being shared. Run this again.")
+
+
+# -- f. The work in progress -----------------------------------------------------
+
+_WORK_PREP_SCRIPT = _PRELUDE + r'''
+cd "$HOME" || exit 1
+w="$REL"
+if [ -e "$w" ] && [ ! -e "$w/.git" ] && [ -n "$(ls -A "$w" 2>/dev/null)" ]; then
+  echo "conflict ~/$w is there but is not a git checkout"; exit 3
+fi
+if [ ! -e "$w/.git" ]; then mkdir -p "$w" && git init -q "$w" || exit 1; echo "state new"; exit 0; fi
+cd "$w" || exit 1
+base=$(git rev-parse -q --verify refs/outcomes/base)
+if [ -z "$base" ]; then
+  if git rev-parse -q --verify HEAD >/dev/null || [ -n "$(git status --porcelain)" ]; then
+    echo "conflict ~/$w holds work that did not come from this machine"; exit 3
+  fi
+  echo "state new"; exit 0
+fi
+head=$(git rev-parse -q --verify HEAD)
+if [ "$head" != "$base" ]; then echo "conflict commits were made in ~/$w since it was last brought over"; exit 3; fi
+idx="$(git rev-parse --git-dir)/outcomes-snapshot.idx"
+rm -f "$idx"; cp "$(git rev-parse --git-path index)" "$idx" 2>/dev/null || true
+now=$(GIT_INDEX_FILE="$idx" git add -A && GIT_INDEX_FILE="$idx" git write-tree); rm -f "$idx"
+if [ "$now" != "$(git rev-parse -q --verify 'refs/outcomes/wip^{tree}')" ]; then
+  echo "conflict files in ~/$w were changed since they were last brought over"; exit 3
+fi
+if [ "$head" = "$WANT_HEAD" ] && [ "$now" = "$WANT_TREE" ]; then echo "state same"; else echo "state ours"; fi
+'''
+
+_WORK_APPLY_SCRIPT = _PRELUDE + r'''
+cd "$HOME/$REL" || exit 1
+h=$(git rev-parse -q --verify refs/outcomes/incoming/head) || exit 1
+w=$(git rev-parse -q --verify refs/outcomes/incoming/wip) || exit 1
+if git rev-parse -q --verify HEAD >/dev/null; then git reset -q --hard && git clean -fdq || exit 1; fi
+git checkout -q -f -B "$BRANCH" "$h" || exit 1
+git read-tree -m -u HEAD "$w" || exit 1
+git reset -q || exit 1
+git update-ref refs/outcomes/base "$h" && git update-ref refs/outcomes/wip "$w" || exit 1
+if [ -n "$ORIGIN" ] && ! git remote get-url origin >/dev/null 2>&1; then git remote add origin "$ORIGIN"; fi
+echo "applied"
+'''
+
+_REGISTER_PY = '''
+import json
+from outcomes_core.hydration import WorktreeRegistry, default_host_id
+home = os.path.expanduser("~")
+reg = WorktreeRegistry(os.environ.get("OUTCOMES_REGISTRY") or os.path.join(home, ".outcomes/worktrees.json"))
+host_id = default_host_id()
+for name, rel in json.loads(sys.argv[2]).items():
+    reg.bind(sys.argv[1], host_id, name, os.path.join(home, rel))
+'''
+
+
+def _vars(**values: str) -> str:
+    return "".join(f"{k}={shlex.quote(v)}\n" for k, v in values.items())
+
+
+@dataclass
+class WorkSnapshot:
+    head: str
+    branch: str
+    wip: str  # commit on `head` whose tree is the working tree as it is (ignored files excluded)
+    tree: str
+
+
+def snapshot_worktree(repo: Path, fallback_branch: str) -> WorkSnapshot:
+    """Commit the working tree as it is without touching the worktree, its index or the stash.
+
+    A copy of the index (for its file stat cache) takes `git add -A`; `write-tree`
+    and `commit-tree` then make a commit nothing points at. The dates come from
+    HEAD, so the same working tree always gives the same commit.
+    """
+    head = _git(repo, "rev-parse", "HEAD")
+    branch = _git(repo, "symbolic-ref", "--short", "-q", "HEAD", check=False) or fallback_branch
+    when = _git(repo, "log", "-1", "--format=%ct", head)
+    with tempfile.TemporaryDirectory(prefix="outcomes-snapshot-") as td:
+        idx = Path(td) / "index"
+        real = Path(_git(repo, "rev-parse", "--git-path", "index"))
+        real = real if real.is_absolute() else repo / real
+        env = {**_git_env(), "GIT_INDEX_FILE": str(idx)}
+        if real.is_file():
+            shutil.copyfile(real, idx)
+        else:
+            _git(repo, "read-tree", head, env=env)
+        _git(repo, "add", "-A", env=env)
+        tree = _git(repo, "write-tree", env=env)
+    env = {
+        **_git_env(),
+        "GIT_AUTHOR_NAME": "outcomes", "GIT_AUTHOR_EMAIL": "outcomes@local",
+        "GIT_COMMITTER_NAME": "outcomes", "GIT_COMMITTER_EMAIL": "outcomes@local",
+        "GIT_AUTHOR_DATE": f"@{when} +0000", "GIT_COMMITTER_DATE": f"@{when} +0000",
+    }
+    wip = _git(repo, "commit-tree", tree, "-p", head, "-m", "outcomes: work in progress", env=env)
+    return WorkSnapshot(head=head, branch=branch, wip=wip, tree=tree)
+
+
+def _carry_repo(transport: Transport, ctx: HostContext, local: Path, rel: str, snap: WorkSnapshot, origin: str) -> str:
+    prep = transport.run(_vars(REL=rel, WANT_HEAD=snap.head, WANT_TREE=snap.tree) + _WORK_PREP_SCRIPT, timeout=300)
+    info = _fields(prep.stdout)
+    if prep.status == 3:
+        raise StepFailed(
+            f"On {ctx.host}, {info.get('conflict', 'the copy there has its own changes')}. Nothing was changed there: "
+            f"bring that work back here or discard it on {ctx.host}, then run this again."
+        )
+    if not prep.ok:
+        raise StepFailed(f"Could not prepare ~/{rel} on {ctx.host}: {prep.error}")
+    if info.get("state") == "same":
+        return "same"
+    pushed = transport.push(local, [f"+{snap.head}:refs/outcomes/incoming/head", f"+{snap.wip}:refs/outcomes/incoming/wip"], rel)
+    if not pushed.ok:
+        raise StepFailed(f"Could not send {local.name} to {ctx.host}: {pushed.error}")
+    applied = transport.run(_vars(REL=rel, BRANCH=snap.branch, ORIGIN=origin) + _WORK_APPLY_SCRIPT, timeout=300)
+    if not applied.ok:
+        raise StepFailed(f"Could not check out the work in ~/{rel} on {ctx.host}: {applied.error}")
+    return "updated"
+
+
+def carry_work(store: OutcomeStore, step_id: str, transport: Transport, ctx: HostContext, *,
+               worktrees: WorktreeRegistry, local_host_id: str) -> Tuple[str, str]:
+    node = store.get_node(step_id)
+    repos = node.get("repos") or []
+    if not repos:
+        ctx.cwd_rel = ""
+        return "skipped", f"the step has no repositories; its agent starts in the home directory on {ctx.host}"
+    plans = []
+    for repo in repos:
+        local = worktrees.resolve(step_id, local_host_id, repo["name"])
+        if local and local.is_dir() and _git_ok(local, "rev-parse", "--verify", "-q", "HEAD"):
+            plans.append((repo, local))
+    if not plans:
+        ctx.cwd_rel = ""
+        return "skipped", "no worktree of this step on this machine; the agent on the other machine prepares its own"
+    did: List[str] = []
+    changed = False
+    for repo, local in plans:
+        rel = f"{WORKTREES_REL}/{step_id}/{repo['name']}"
+        snap = snapshot_worktree(local, repo.get("branch") or f"outcome/{step_id}")
+        state = _carry_repo(transport, ctx, local, rel, snap, repo.get("origin") or "")
+        changed = changed or state != "same"
+        ctx.worktrees[repo["name"]] = rel
+        dirty = " with uncommitted changes" if snap.tree != _git(local, "rev-parse", f"{snap.head}^{{tree}}") else ""
+        did.append(f"{repo['name']} on {snap.branch} at {snap.head[:12]}{dirty}" + (" (already there)" if state == "same" else ""))
+    primary = next((r["name"] for r, _ in plans if r.get("role") == "primary"), plans[0][0]["name"])
+    ctx.cwd_rel = ctx.worktrees[primary]
+    reg = transport.run(_PRELUDE + _py_on_host(_REGISTER_PY, step_id, json.dumps(ctx.worktrees)), timeout=60)
+    if not reg.ok:
+        raise StepFailed(f"Could not register the worktrees on {ctx.host}: {reg.error}")
+    return ("done" if changed else "skipped"), f"{'; '.join(did)} in ~/{WORKTREES_REL}/{step_id} on {ctx.host}"
+
+
+# -- g. The conversation ---------------------------------------------------------
+
+
+def omp_session_dir_name(cwd_rel_to_home: str) -> str:
+    """omp's session folder name for a working directory under the home directory."""
+    return "-" + re.sub(r"[/\\:]", "-", cwd_rel_to_home) if cwd_rel_to_home else "-"
+
+
+_SESSION_CHECK_PY = '''
+import hashlib
+p = os.path.join(os.path.expanduser("~"), sys.argv[1])
+if os.path.isfile(p):
+    data = open(p, "rb").read()
+    print("size %d" % len(data))
+    print("sha %s" % hashlib.sha256(data).hexdigest())
+'''
+
+_SESSION_RECORD_PY = '''
+from outcomes_core.hydration import SessionRegistry
+home = os.path.expanduser("~")
+reg = SessionRegistry(os.environ.get("OUTCOMES_SESSIONS") or os.path.join(home, ".outcomes/sessions.json"))
+reg.record(sys.argv[1], session_id=sys.argv[2], cwd=sys.argv[3])
+'''
+
+
+def _for_host_cwd(data: bytes, cwd: str) -> bytes:
+    """The session journal with its header naming the working directory on the host."""
+    first, nl, rest = data.partition(b"\n")
+    try:
+        header = json.loads(first.decode("utf-8"))
+    except ValueError:
+        return data
+    if not isinstance(header, dict) or header.get("type") != "session":
+        return data
+    header["cwd"] = cwd
+    return json.dumps(header, separators=(",", ":")).encode("utf-8") + nl + rest
+
+
+def carry_conversation(store: OutcomeStore, step_id: str, transport: Transport, ctx: HostContext, *,
+                       sessions: SessionRegistry, worktrees: WorktreeRegistry, local_host_id: str) -> Tuple[str, str]:
+    state = resolve_session_state(
+        step_id,
+        session_entries=sessions.for_outcome(step_id),
+        checkpoints=store.list_checkpoints(step_id, limit=8),
+        live_panes={},
+        worktree_paths=worktrees.outcome_paths(step_id, host_id=local_host_id),
+        pane_owners=sessions.pane_owners(),
+    )
+    src = state.get("savedSessionFile")
+    if not src:
+        return "skipped", f"no saved conversation for this step here; the agent on {ctx.host} starts fresh with the step's context pack"
+    host_cwd = ctx.abs(ctx.cwd_rel)
+    data = _for_host_cwd(Path(src).read_bytes(), host_cwd)
+    dest = f"{OMP_SESSIONS_REL}/{omp_session_dir_name(ctx.cwd_rel)}/{Path(src).name}"
+    check = transport.run(_PRELUDE + _py_on_host(_SESSION_CHECK_PY, dest), timeout=60)
+    if not check.ok:
+        raise StepFailed(f"Could not look for the conversation on {ctx.host}: {check.error}")
+    there = _fields(check.stdout)
+    ours = hashlib.sha256(data).hexdigest()
+    if there.get("sha") == ours:
+        status, detail = "skipped", f"the conversation is already on {ctx.host}"
+    elif there.get("sha") and not (
+        int(there.get("size", "0")) < len(data)
+        and hashlib.sha256(data[: int(there.get("size", "0"))]).hexdigest() == there["sha"]
+    ):
+        status, detail = "skipped", f"the conversation on {ctx.host} has moved on since; kept it as it is there"
+    else:
+        with tempfile.TemporaryDirectory(prefix="outcomes-session-") as td:
+            tmp = Path(td) / Path(src).name
+            tmp.write_bytes(data)
+            copied = transport.copy(tmp, dest)
+        if not copied.ok:
+            raise StepFailed(f"Could not copy the conversation to {ctx.host}: {copied.error}")
+        status, detail = "done", f"copied the conversation to ~/{dest} on {ctx.host}"
+    rec = transport.run(_PRELUDE + _py_on_host(_SESSION_RECORD_PY, step_id, str(state["savedSessionId"]), host_cwd), timeout=60)
+    if not rec.ok:
+        raise StepFailed(f"Could not record the conversation on {ctx.host}: {rec.error}")
+    return status, detail
+
+
+# -- h. Start the agent on the host and show it ----------------------------------
+
+
+_LIVE_SESSION_PY = '''
+import json, subprocess
+try:
+    out = subprocess.run([os.environ["TERN"], "inspect", "--json"], capture_output=True, text=True, timeout=15).stdout
+    data = json.loads(out or "{}")
+except (OSError, ValueError, subprocess.SubprocessError):
+    data = {}
+for s in (data.get("sessions") or []) if isinstance(data, dict) else []:
+    if isinstance(s, dict) and str(s.get("name") or "") == sys.argv[1]:
+        for tab in s.get("tabs") or []:
+            for b in tab.get("blocks") or []:
+                if isinstance(b, dict) and b.get("live", b.get("exited") is None):
+                    sys.exit(0)
+sys.exit(1)
+'''
+
+
+def start_agent_on_host(transport: Transport, ctx: HostContext, step_id: str, *,
+                        attach_runner: Callable[[Sequence[str], float], int], can_attach: bool,
+                        tern_bin: str) -> Tuple[str, str]:
+    """Start the step's agent in the host's Tern so it outlives the connection, then show it here.
+
+    On the host: `tern daemon --login` (starts the session daemon if none runs);
+    unless `tern inspect --json` already shows a session named after the step with
+    a live block, the host's own CLI runs `launch STEP --tern --session-name STEP`,
+    i.e. `tern new session STEP --json --cwd DIR --keep-open -- env OUTCOMES_*=… omp …`
+    with the host's paths. Here: `tern remote attach HOST`, which only works from a
+    Tern pane or a real terminal; elsewhere the user gets the command to run.
+    """
+    script = _PRELUDE + r'''
+[ -n "$TERN" ] || { echo "no tern"; exit 4; }
+"$TERN" daemon --login </dev/null >/dev/null 2>&1
+if TERN="$TERN" ''' + _py_on_host(_LIVE_SESSION_PY, step_id) + r'''then echo "state running"; exit 0; fi
+''' + (
+        f'TERN_BIN="$TERN" OMP_BIN="$OMP" python3 "$HOME/{OUTCOMES_REL}/cli/outcomes.py" '
+        f"launch {shlex.quote(step_id)} --tern --session-name {shlex.quote(step_id)} || exit 1\n"
+        "echo 'state started'\n"
+    )
+    started = transport.run(script, timeout=120)
+    if started.status == 4:
+        raise StepFailed(f"Tern is not installed on {ctx.host}. Run `tern remote setup {ctx.host}`, then run this again.")
+    if not started.ok:
+        raise StepFailed(f"Could not start the step's agent on {ctx.host}: {started.error}")
+    running = _fields(started.stdout).get("state") == "running"
+    how = f"its agent already runs in Tern on {ctx.host}" if running else f"started its agent in Tern on {ctx.host}"
+    command = f"tern remote attach {ctx.host}"
+    if not can_attach:
+        return ("skipped" if running else "done"), f"{how}; to see it here, run in Tern: {command}"
+    if attach_runner([tern_bin, "remote", "attach", ctx.host], 60) != 0:
+        raise StepFailed(f"{how[0].upper()}{how[1:]}, but Tern here could not show it. Run `{command}`.")
+    return "done", f"{how} and opened it here"
+
+
+# -- i. Record it ----------------------------------------------------------------
+
+
+def record_note(store: OutcomeStore, step_id: str, transport: Transport, ctx: HostContext) -> Tuple[str, str]:
+    text = f"Continued on {ctx.host}"
+    notes = store.get_node(step_id).get("notes") or []
+    if notes and notes[-1].get("text") == text:
+        return "skipped", f"the step already notes it continued on {ctx.host}"
+    store.capture_or_steer(step_id, "note", text, source="outcomes-continue")
+    # Hand the note over too; when the host moved on meanwhile, the next run carries it.
+    head = _git(store.root, "rev-parse", "HEAD")
+    branch = _fields(transport.run(_STORE_PREP_SCRIPT, timeout=60).stdout).get("branch") or "main"
+    pushed = transport.push(store.root, [f"{head}:refs/heads/{branch}"], STORE_REL)
+    where = "on both machines" if pushed.ok else "here; it reaches the other machine on the next run"
+    return "done", f"noted '{text}' on the step {where}"
+
+
+# -- Hosts come back after a reboot ----------------------------------------------
+
+# macOS: Tern's own `remote install --user --at-boot` adds an @reboot crontab entry.
+# Linux: `tern remote setup` installed a systemd user unit, which outlives a reboot
+# only while the user lingers.
+_AT_BOOT_SCRIPT = _PRELUDE + r'''
+last() { printf '%s\n' "$1" | grep . | tail -n 1; }
+case "$(uname -s)" in
+  Darwin)
+    [ -n "$TERN" ] || { echo "warn Tern is not installed there yet"; exit 0; }
+    if [ -f "$HOME/.outcomes/tern-at-boot" ] || crontab -l 2>/dev/null | grep '^@reboot' | grep -q tern; then
+      echo "state already"; exit 0
+    fi
+    if out=$("$TERN" remote install --user --at-boot </dev/null 2>&1); then
+      mkdir -p "$HOME/.outcomes" && : > "$HOME/.outcomes/tern-at-boot"
+      echo "state done"
+    else
+      printf 'warn %s\n' "$(last "$out")"
+    fi ;;
+  Linux)
+    command -v loginctl >/dev/null 2>&1 || { echo "warn loginctl is not available there"; exit 0; }
+    u=$(id -un)
+    if [ "$(loginctl show-user "$u" -p Linger 2>/dev/null)" = "Linger=yes" ]; then echo "state already"; exit 0; fi
+    if out=$(loginctl enable-linger "$u" </dev/null 2>&1); then echo "state done"
+    else printf 'warn %s\n' "$(last "$out")"
+    fi ;;
+  *) echo "warn $(uname -s) is not macOS or Linux" ;;
+esac
+'''
+
+
+def ensure_at_boot(transport: Transport, ctx: HostContext) -> Tuple[str, str]:
+    """Make Tern on the host come back after a reboot. Never fails the move: when it
+    cannot be done (no cron, no right to linger) it is a one-line warning."""
+    res = transport.run(_AT_BOOT_SCRIPT, timeout=120)
+    info = _fields(res.stdout)
+    if res.ok and info.get("state") == "already":
+        return "skipped", f"Tern on {ctx.host} already comes back after a reboot"
+    if res.ok and info.get("state") == "done":
+        return "done", f"Tern on {ctx.host} now comes back after a reboot"
+    why = info.get("warn") or res.error
+    return "skipped", f"warning: Tern on {ctx.host} will not start by itself after a reboot ({why})"
+
+
+# -- Phones --------------------------------------------------------------------
+
+
+def pair_phone(transport: Transport) -> int:
+    """`tern remote pair` on the host, on a real terminal: its QR code and link reach
+    the user unchanged. A code works once, for 10 minutes."""
+    return transport.run_tty(
+        'T="$HOME/.local/bin/tern"; [ -x "$T" ] || T=$(command -v tern) || '
+        '{ echo "Tern is not installed there; run outcomes swarm add first." >&2; exit 4; }; '
+        'exec "$T" remote pair'
+    )
+
+
+# -- The whole move --------------------------------------------------------------
+
+ADD_STEPS = ("reach", "tern-host", "at-boot", "tools", "outcomes")
+CONTINUE_STEPS = ADD_STEPS + ("tree", "work", "conversation", "agent", "note")
+Action = Callable[[], Tuple[str, str]]
+
+
+def _new_report(host: str, dry_run: bool, **extra: Any) -> Dict[str, Any]:
+    return {**extra, "host": host, "dryRun": dry_run, "ok": True, "steps": [], "failedStep": None}
+
+
+def _run_steps(report: Dict[str, Any], actions: List[Tuple[str, Action]], emit: Callable[[str], None]) -> bool:
+    """Run steps in order, one recorded and printed line each; stop at the first failure."""
+    for step, action in actions:
+        try:
+            status, detail = action()
+        except (StepFailed, OutcomeError, OSError) as exc:
+            status, detail = "failed", str(exc)
+        report["steps"].append({"step": step, "status": status, "detail": detail})
+        emit(f"{step}: {status} - {detail}")
+        if status == "failed":
+            report["ok"] = False
+            report["failedStep"] = report["steps"][-1]
+            return False
+    return True
+
+
+def _dry_add(host: str, source_repo: Path) -> List[Tuple[str, Action]]:
+    head = _git(source_repo, "rev-parse", "HEAD", check=False)[:12] or "HEAD"
+    plan = [
+        ("reach", f"would check that your ssh gets into {host}"),
+        ("tern-host", f"would run `tern remote setup {host}` unless `tern remote hosts` lists it"),
+        ("at-boot", f"would make Tern on {host} come back after a reboot (macOS: `tern remote install --user --at-boot`; "
+                    "Linux: `loginctl enable-linger`)"),
+        ("tools", f"would check git and python3 on {host} and install this machine's omp version into ~/.local/bin if omp is missing"),
+        ("outcomes", f"would push Outcomes {head} to ~/{OUTCOMES_REL} on {host} and link its omp and Tern plugins"),
+    ]
+    return [(step, lambda d=detail: ("skipped", f"dry run: {d}")) for step, detail in plan]
+
+
+def _dry_continue(store: OutcomeStore, step_id: str, host: str, *, worktrees: WorktreeRegistry,
+                  sessions: SessionRegistry, local_host_id: str) -> List[Tuple[str, Action]]:
+    node = store.get_node(step_id)
+    work: List[str] = []
+    for repo in node.get("repos") or []:
+        local = worktrees.resolve(step_id, local_host_id, repo["name"])
+        if local and local.is_dir():
+            work.append(f"{repo['name']} from {local} to ~/{WORKTREES_REL}/{step_id}/{repo['name']}, uncommitted changes included")
+    state = resolve_session_state(
+        step_id,
+        session_entries=sessions.for_outcome(step_id),
+        checkpoints=store.list_checkpoints(step_id, limit=8),
+        live_panes={},
+        worktree_paths=worktrees.outcome_paths(step_id, host_id=local_host_id),
+        pane_owners=sessions.pane_owners(),
+    )
+    plan = [
+        ("tree", f"would merge the tree on {host} into this one and send the result to ~/{STORE_REL} there"),
+        ("work", "would carry " + "; ".join(work) if work else f"no worktree to carry; the agent starts in the home directory on {host}"),
+        ("conversation", f"would copy {state['savedSessionFile']} to {host}" if state.get("savedSessionFile")
+         else "no saved conversation; the agent starts fresh with the step's context pack"),
+        ("agent", f"would start the step's agent in Tern on {host} and attach it here"),
+        ("note", f"would note 'Continued on {host}' on the step"),
+    ]
+    return [(step, lambda d=detail: ("skipped", f"dry run: {d}")) for step, detail in plan]
+
+
+def _add_actions(host: str, transport: Transport, ctx: HostContext, *, source_repo: Path, runner: Runner,
+                 tern: str, omp: str, release: OmpRelease) -> List[Tuple[str, Action]]:
+    return [
+        ("reach", lambda: reach_host(transport, ctx)),
+        ("tern-host", lambda: ensure_tern_host(host, runner=runner, tern_bin=tern)),
+        ("at-boot", lambda: ensure_at_boot(transport, ctx)),
+        ("tools", lambda: ensure_tools(transport, ctx, runner=runner, omp_bin=omp, omp_release=release)),
+        ("outcomes", lambda: push_outcomes_code(transport, ctx, source_repo=source_repo)),
+    ]
+
+
+def add_host(
+    host: str,
+    transport: Transport,
+    *,
+    source_repo: Path,
+    runner: Runner = run_local,
+    tern_bin: Optional[str] = None,
+    omp_bin: Optional[str] = None,
+    omp_release: Optional[OmpRelease] = None,
+    dry_run: bool = False,
+    emit: Callable[[str], None] = print,
+) -> Dict[str, Any]:
+    """`outcomes swarm add HOST`: make a machine ready for steps to continue on it."""
+    report = _new_report(host, dry_run)
+    if dry_run:
+        actions = _dry_add(host, source_repo)
+    else:
+        actions = _add_actions(host, transport, HostContext(host=host), source_repo=source_repo, runner=runner,
+                               tern=tern_bin or resolve_tern_bin() or "tern", omp=omp_bin or resolve_omp_bin(),
+                               release=omp_release or (lambda v: fetch_omp_release(v, runner=runner)))
+    if _run_steps(report, actions, emit):
+        emit(f"To use {host} from a phone: outcomes swarm pair {host}")
+    return report
+
+
+def continue_on(
+    store: OutcomeStore,
+    step_id: str,
+    host: str,
+    transport: Transport,
+    *,
+    source_repo: Path,
+    worktrees: WorktreeRegistry,
+    sessions: SessionRegistry,
+    local_host_id: Optional[str] = None,
+    runner: Runner = run_local,
+    attach_runner: Callable[[Sequence[str], float], int] = run_local_on_terminal,
+    can_attach: Optional[bool] = None,
+    tern_bin: Optional[str] = None,
+    omp_bin: Optional[str] = None,
+    omp_release: Optional[OmpRelease] = None,
+    dry_run: bool = False,
+    emit: Callable[[str], None] = print,
+) -> Dict[str, Any]:
+    """`outcomes swarm continue STEP --on HOST`: everything `add_host` does, then move
+    the step's tree, work, conversation and agent there. Stops at the first failed step."""
+    node = store.get_node(step_id)
+    here = local_host_id or default_host_id()
+    report = _new_report(host, dry_run, step=step_id, title=node.get("title"))
+    if dry_run:
+        actions = _dry_add(host, source_repo) + _dry_continue(
+            store, step_id, host, worktrees=worktrees, sessions=sessions, local_host_id=here
+        )
+        _run_steps(report, actions, emit)
+        return report
+
+    tern = tern_bin or resolve_tern_bin() or "tern"
+    ctx = HostContext(host=host)
+    actions = _add_actions(
+        host, transport, ctx, source_repo=source_repo, runner=runner, tern=tern,
+        omp=omp_bin or resolve_omp_bin(), release=omp_release or (lambda v: fetch_omp_release(v, runner=runner)),
+    ) + [
+        ("tree", lambda: sync_store(store, transport, ctx)),
+        ("work", lambda: carry_work(store, step_id, transport, ctx, worktrees=worktrees, local_host_id=here)),
+        ("conversation", lambda: carry_conversation(store, step_id, transport, ctx, sessions=sessions,
+                                                    worktrees=worktrees, local_host_id=here)),
+        ("agent", lambda: start_agent_on_host(
+            transport, ctx, step_id, attach_runner=attach_runner,
+            can_attach=on_terminal() if can_attach is None else can_attach, tern_bin=tern,
+        )),
+        ("note", lambda: record_note(store, step_id, transport, ctx)),
+    ]
+    _run_steps(report, actions, emit)
+    return report
