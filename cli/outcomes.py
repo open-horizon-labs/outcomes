@@ -41,7 +41,14 @@ from outcomes_core.hydration import (  # noqa: E402
     dirty_worktrees_for_outcome,
     is_omp_plugin_linked,
 )
-from outcomes_core.remote import SshTransport, add_host, continue_on, list_tern_hosts, pair_phone  # noqa: E402
+from outcomes_core.remote import (  # noqa: E402
+    SshTransport,
+    add_host,
+    continue_on,
+    list_tern_hosts,
+    pair_phone,
+    paired_phone_keys,
+)
 from outcomes_core.tether_client import local_peer_name  # noqa: E402
 from outcomes_core.store import OH_ADVERSARIAL_KINDS, OH_STAGE_ORDER  # noqa: E402
 
@@ -589,6 +596,7 @@ def _continue_cmd(store: OutcomeStore, args: argparse.Namespace) -> int:
         source_repo=REPO_ROOT,
         worktrees=WorktreeRegistry(default_registry_path()),
         sessions=SessionRegistry(default_sessions_path()),
+        phone_keys=paired_phone_keys(),
         dry_run=args.dry_run,
         emit=_step_printer(as_json),
     )
@@ -1132,6 +1140,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             if args.swarm_cmd == "add":
                 as_json = args.json or args.cmd_json
                 report = add_host(args.host, SshTransport(args.host), source_repo=REPO_ROOT,
+                                  phone_keys=paired_phone_keys(),
                                   dry_run=args.dry_run, emit=_step_printer(as_json))
                 return _finish_report(report, as_json)
             if args.swarm_cmd == "pair":

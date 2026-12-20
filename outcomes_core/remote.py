@@ -1134,6 +1134,42 @@ def ensure_at_boot(transport: Transport, ctx: HostContext) -> Tuple[str, str]:
 
 # -- Phones --------------------------------------------------------------------
 
+_PAIRED_MARK = "tern-paired"
+
+
+def paired_phone_keys(authorized_keys: Optional[Path] = None) -> List[str]:
+    """The phones paired with this computer: the lines Tern's pairing added to
+    `~/.ssh/authorized_keys` (their comment starts with `tern-paired`)."""
+    path = authorized_keys or Path.home() / ".ssh" / "authorized_keys"
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    return [ln.strip() for ln in lines if not ln.lstrip().startswith("#") and _PAIRED_MARK in ln.split()]
+
+
+def share_phones(transport: Transport, ctx: HostContext, keys: Sequence[str]) -> Tuple[str, str]:
+    """Let the phones already paired with this computer into the host, so they need no
+    pairing code there. Appends missing lines only; nothing in the host's file is changed."""
+    if not keys:
+        return "skipped", ("no phone is paired with this computer yet "
+                           f"(pair one here with Connect from mobile, or with {ctx.host}: outcomes swarm pair {ctx.host})")
+    script = (
+        'mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"; f="$HOME/.ssh/authorized_keys"; touch "$f"; chmod 600 "$f"\n'
+        "added=0\n"
+        "for line in " + " ".join(shlex.quote(k) for k in keys) + "; do\n"
+        '  grep -qxF "$line" "$f" || { printf \'%s\\n\' "$line" >> "$f"; added=$((added+1)); }\n'
+        'done\necho "added $added"\n'
+    )
+    res = transport.run(script, timeout=60)
+    if not res.ok:
+        return "skipped", f"warning: could not let your phone into {ctx.host} ({res.error})"
+    count = len(keys)
+    who = "your paired phone" if count == 1 else f"your {count} paired phones"
+    if _fields(res.stdout).get("added") in ("0", None):
+        return "skipped", f"{who} can already open {ctx.host}"
+    return "done", f"{who} can now open {ctx.host} without a code (in Tern on the phone: add a host by address, {ctx.host})"
+
 
 def pair_phone(transport: Transport) -> int:
     """`tern remote pair` on the host, on a real terminal: its QR code and link reach
@@ -1147,7 +1183,7 @@ def pair_phone(transport: Transport) -> int:
 
 # -- The whole move --------------------------------------------------------------
 
-ADD_STEPS = ("reach", "tern-host", "at-boot", "tools", "outcomes")
+ADD_STEPS = ("reach", "tern-host", "at-boot", "phones", "tools", "outcomes")
 CONTINUE_STEPS = ADD_STEPS + ("tree", "work", "conversation", "agent", "note")
 Action = Callable[[], Tuple[str, str]]
 
@@ -1179,6 +1215,7 @@ def _dry_add(host: str, source_repo: Path) -> List[Tuple[str, Action]]:
         ("tern-host", f"would run `tern remote setup {host}` unless `tern remote hosts` lists it"),
         ("at-boot", f"would make Tern on {host} come back after a reboot (macOS: `tern remote install --user --at-boot`; "
                     "Linux: `loginctl enable-linger`)"),
+        ("phones", f"would let the phones paired with this computer into {host}"),
         ("tools", f"would check git and python3 on {host} and install this machine's omp version into ~/.local/bin if omp is missing"),
         ("outcomes", f"would push Outcomes {head} to ~/{OUTCOMES_REL} on {host} and link its omp and Tern plugins"),
     ]
@@ -1213,11 +1250,12 @@ def _dry_continue(store: OutcomeStore, step_id: str, host: str, *, worktrees: Wo
 
 
 def _add_actions(host: str, transport: Transport, ctx: HostContext, *, source_repo: Path, runner: Runner,
-                 tern: str, omp: str, release: OmpRelease) -> List[Tuple[str, Action]]:
+                 tern: str, omp: str, release: OmpRelease, phone_keys: Sequence[str] = ()) -> List[Tuple[str, Action]]:
     return [
         ("reach", lambda: reach_host(transport, ctx)),
         ("tern-host", lambda: ensure_tern_host(host, runner=runner, tern_bin=tern)),
         ("at-boot", lambda: ensure_at_boot(transport, ctx)),
+        ("phones", lambda: share_phones(transport, ctx, phone_keys)),
         ("tools", lambda: ensure_tools(transport, ctx, runner=runner, omp_bin=omp, omp_release=release)),
         ("outcomes", lambda: push_outcomes_code(transport, ctx, source_repo=source_repo)),
     ]
@@ -1232,6 +1270,7 @@ def add_host(
     tern_bin: Optional[str] = None,
     omp_bin: Optional[str] = None,
     omp_release: Optional[OmpRelease] = None,
+    phone_keys: Sequence[str] = (),
     dry_run: bool = False,
     emit: Callable[[str], None] = print,
 ) -> Dict[str, Any]:
@@ -1242,9 +1281,10 @@ def add_host(
     else:
         actions = _add_actions(host, transport, HostContext(host=host), source_repo=source_repo, runner=runner,
                                tern=tern_bin or resolve_tern_bin() or "tern", omp=omp_bin or resolve_omp_bin(),
-                               release=omp_release or (lambda v: fetch_omp_release(v, runner=runner)))
+                               release=omp_release or (lambda v: fetch_omp_release(v, runner=runner)),
+                               phone_keys=phone_keys)
     if _run_steps(report, actions, emit):
-        emit(f"To use {host} from a phone: outcomes swarm pair {host}")
+        emit(f"To pair another phone with {host}: outcomes swarm pair {host}")
     return report
 
 
@@ -1264,6 +1304,7 @@ def continue_on(
     tern_bin: Optional[str] = None,
     omp_bin: Optional[str] = None,
     omp_release: Optional[OmpRelease] = None,
+    phone_keys: Sequence[str] = (),
     dry_run: bool = False,
     emit: Callable[[str], None] = print,
 ) -> Dict[str, Any]:
@@ -1284,6 +1325,7 @@ def continue_on(
     actions = _add_actions(
         host, transport, ctx, source_repo=source_repo, runner=runner, tern=tern,
         omp=omp_bin or resolve_omp_bin(), release=omp_release or (lambda v: fetch_omp_release(v, runner=runner)),
+        phone_keys=phone_keys,
     ) + [
         ("tree", lambda: sync_store(store, transport, ctx)),
         ("work", lambda: carry_work(store, step_id, transport, ctx, worktrees=worktrees, local_host_id=here)),

@@ -512,10 +512,42 @@ class ContinueTests(unittest.TestCase):
         self.assertEqual(self.lines[ADD_STEPS.index("at-boot")],
                          "at-boot: skipped - warning: Tern on z will not start by itself after a reboot "
                          "(tern: crontab is not available)")
-        self.assertEqual(self.lines[-1], "To use z from a phone: outcomes swarm pair z")
+        self.assertEqual(self.lines[-1], "To pair another phone with z: outcomes swarm pair z")
         self.assertEqual(len(self.lines), len(ADD_STEPS) + 1)
         self.assertFalse((self.home / ".outcomes" / "store").exists())
         self.assertIn("remote install --user --at-boot", (self.home / "tern-calls.log").read_text())
+
+    def test_paired_phones_are_let_into_the_host_once_and_nothing_else_is_touched(self) -> None:
+        from outcomes_core.remote import paired_phone_keys, share_phones
+        local = self.root / "local-authorized_keys"
+        local.write_text(
+            "ssh-ed25519 AAAAphone tern-paired 2026-12-05\n"
+            "# a comment\n"
+            "ssh-ed25519 AAAAlaptop me@elsewhere\n"
+            "ssh-ed25519 AAAAtablet tern-paired 2026-12-09\n"
+        )
+        keys = paired_phone_keys(local)
+        self.assertEqual(keys, ["ssh-ed25519 AAAAphone tern-paired 2026-12-05", "ssh-ed25519 AAAAtablet tern-paired 2026-12-09"])
+        self.assertEqual(paired_phone_keys(self.root / "missing"), [])
+
+        ctx = HostContext("z")
+        host_file = self.home / ".ssh" / "authorized_keys"
+        host_file.parent.mkdir(parents=True, exist_ok=True)
+        host_file.write_text("ssh-ed25519 AAAAexisting tern@laptop\nssh-ed25519 AAAAphone tern-paired 2026-12-05\n")
+
+        status, detail = share_phones(self.transport, ctx, keys)
+        self.assertEqual(status, "done")
+        self.assertIn("your 2 paired phones can now open z", detail)
+        self.assertEqual(
+            host_file.read_text().splitlines(),
+            ["ssh-ed25519 AAAAexisting tern@laptop", "ssh-ed25519 AAAAphone tern-paired 2026-12-05",
+             "ssh-ed25519 AAAAtablet tern-paired 2026-12-09"],
+        )
+        self.assertEqual(share_phones(self.transport, ctx, keys)[0], "skipped")
+        self.assertEqual(len(host_file.read_text().splitlines()), 3)
+        status, detail = share_phones(self.transport, ctx, [])
+        self.assertEqual(status, "skipped")
+        self.assertIn("no phone is paired with this computer yet", detail)
 
     def test_linux_host_lingers_or_warns(self) -> None:
         from outcomes_core.remote import ensure_at_boot
