@@ -69,6 +69,7 @@ It prints one line per step and stops at the first one that fails, saying what t
 
 1. Checks that your `ssh` gets into the machine. If it does not, that is the only thing missing.
 2. Adds the machine to Tern (`tern remote setup`), makes Tern there come back after a reboot, installs `omp` (the same version as here, checksum-verified) if it is missing, and copies this version of Outcomes over with its `omp` and Tern plugins. The machine needs `git` and `python3`; nothing is installed with `sudo`, and the machine needs no GitHub access.
+   If the machine's `omp` is not signed in to a provider this computer uses, the machine starts its own sign-in and the provider's page opens in your browser here: approve it and the machine is signed in. Each machine gets a login of its own; no login is copied between machines. Left alone, it moves on after two minutes and the agent there asks you to sign in instead.
 3. Shares the tree both ways: what was recorded on either machine is kept on both.
 4. Brings the step's worktrees over as they are, uncommitted and untracked files included (ignored files stay behind), without touching your working tree here. Work changed on the other machine since is never overwritten: it stops and says so.
 5. Brings this step's conversation, so the agent there resumes it.
@@ -76,7 +77,7 @@ It prints one line per step and stops at the first one that fails, saying what t
 
 Run it again any time; what is already there is left alone. `--dry-run` lists what it would do and changes nothing.
 
-`outcomes swarm add studio` does only step 2's setup, to get a machine ready. `outcomes swarm pair studio` shows a code that pairs a phone with that machine (it works once, for 10 minutes). `outcomes swarm machines` lists the machines a step can continue on. `outcomes swarm peers` lists the machines Tern knows and your Tether Swarm peers.
+`outcomes swarm add studio` does only step 2's setup, to get a machine ready. `outcomes swarm sign-in studio` does only the sign-in; run it in a terminal if a provider's page shows a code to type in. `outcomes swarm pair studio` shows a code that pairs a phone with that machine (it works once, for 10 minutes). `outcomes swarm machines` lists the machines a step can continue on. `outcomes swarm peers` lists the machines Tern knows and your Tether Swarm peers.
 
 ## Layout
 

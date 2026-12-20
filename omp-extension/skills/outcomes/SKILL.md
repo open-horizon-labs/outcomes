@@ -147,6 +147,12 @@ in their Tern window. Pass those lines on as they are. It is safe to run again.
 When it prints a `tern remote attach` command instead of opening the agent,
 give the user that command to run in Tern.
 
+A `sign-in:` line that says to approve in the browser means a tab opened in the
+user's browser on this computer: tell them to approve it there. That signs the
+other machine in with a login of its own; nothing is copied. A provider whose
+page shows a code to type in is finished by the user in a terminal with
+`outcomes swarm sign-in MACHINE PROVIDER`.
+
 If it stops at the first line because SSH was refused, tell the user that the
 one thing needed is for their SSH to get into that machine, and show the SSH
 error. For any other stop, relay the line that failed; it says what to do.
