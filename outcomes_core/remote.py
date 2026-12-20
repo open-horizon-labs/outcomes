@@ -1046,11 +1046,15 @@ def start_agent_on_host(transport: Transport, ctx: HostContext, step_id: str, *,
     script = _PRELUDE + r'''
 [ -n "$TERN" ] || { echo "no tern"; exit 4; }
 "$TERN" daemon --login </dev/null >/dev/null 2>&1
-if TERN="$TERN" ''' + _py_on_host(_LIVE_SESSION_PY, step_id) + r'''then echo "state running"; exit 0; fi
+if TERN="$TERN" ''' + _py_on_host(_LIVE_SESSION_PY, step_id) + r'''then echo "state running"; else
 ''' + (
-        f'TERN_BIN="$TERN" OMP_BIN="$OMP" python3 "$HOME/{OUTCOMES_REL}/cli/outcomes.py" '
+        # A step without repositories works in the host's home folder, not beside this code.
+        f'TERN_BIN="$TERN" OMP_BIN="$OMP" OUTCOMES_REPOS_ROOT="$HOME" python3 "$HOME/{OUTCOMES_REL}/cli/outcomes.py" '
         f"launch {shlex.quote(step_id)} --tern --session-name {shlex.quote(step_id)} || exit 1\n"
-        "echo 'state started'\n"
+        "echo 'state started'\nfi\n"
+        # The host's window may be showing another session: put this agent in front,
+        # so the window that attaches opens on it.
+        f'"$TERN" focus {shlex.quote(step_id + "/omp")} </dev/null >/dev/null 2>&1 || true\n'
     )
     started = transport.run(script, timeout=120)
     if started.status == 4:
