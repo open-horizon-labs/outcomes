@@ -521,11 +521,18 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 
 					return (
 						<col onKey={handleKey}>
-							<card title="Outcomes S&T Tree">
+							<card title="Outcomes tree: what this work is for">
 								<text
 									spans={[
 										{
-											t: "→/Enter zoom in · ← up · 0 roots · b bind · o open/start · N new · e edit S&T · s nest step · t steer · q close",
+											t: "Moving around changes nothing. To have the agent update the tree, close this (q) and type /outcomes followed by what you want.",
+										},
+									]}
+								/>
+								<text
+									spans={[
+										{
+											t: "Enter or → open a step · ← back · 0 top · b work on this step in this session · o open its agent · N new step · e edit · s add a step under it · t note · q close",
 											s: "dim",
 										},
 									]}
@@ -830,9 +837,17 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 	});
 
 	pi.registerCommand("outcomes", {
-		description: "Open the N-level zoomable Outcomes S&T overlay",
-		handler: async (_args, ctx) => {
-			await openOutcomesOverlay(ctx);
+		description: "Ask the agent to work on the Outcomes tree (/outcomes what you want), or browse the tree (/outcomes alone)",
+		handler: async (args, ctx) => {
+			const request = args.trim();
+			if (!request) {
+				await openOutcomesOverlay(ctx);
+				return;
+			}
+			// Words after the command are a request for the agent, never keys for the tree browser.
+			pi.sendUserMessage(
+				`Use the outcomes skill (read skill://outcomes first) for this request about the Outcomes tree:\n\n${request}`,
+			);
 		},
 	});
 

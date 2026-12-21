@@ -49,7 +49,7 @@ A sub-step cannot be marked *selected* until it says why it is necessary, why th
 
 ### The `outcomes` skill
 
-`omp-extension/skills/outcomes/` teaches an agent to do this itself: find out whether the repository it is in is on the tree, add it if not, bind the session, and write each skill's result to the right place as it works through aim → ship. It is installed with the plugins: `omp` loads it with the extension, and the install below links it into `~/.agents/skills` for other agents (and into `~/.claude/skills` when Claude Code is set up). Machines you add with `outcomes swarm add` get it the same way.
+`omp-extension/skills/outcomes/` teaches an agent to do this itself: find out whether the repository it is in is on the tree, add it if not, bind the session, and write each skill's result to the right place as it works through aim → ship. Asked to, it also brings the tree up to date from the session it is in: in `omp`, type `/outcomes` followed by what you want, for example `/outcomes put this project on the tree` or `/outcomes record what this session did`. It is installed with the plugins: `omp` loads it with the extension, and the install below links it into `~/.agents/skills` for other agents (and into `~/.claude/skills` when Claude Code is set up). Machines you add with `outcomes swarm add` get it the same way.
 
 ## Continuing on another machine
 
@@ -81,7 +81,7 @@ Run it again any time; what is already there is left alone. `--dry-run` lists wh
 
 - **`outcomes_core/`** — Python 3.9+, standard library only. The Git-backed outcome store (N-level steps, the *selected* gate, a revision file other tools watch, notes and steers, append-only checkpoints, an archive guard for dirty worktrees, context packs); worktree hydration (`git worktree` plus `mise`, venv and skills; `ovnfs` optional); the session registry; capability-tagged dispatch; the Tether client.
 - **`tern-plugin/`** — Tern plugin (`plugin.toml`, `host.luau` service, `ui.luau` + `pane.css` client UI, `window.luau` commands): the Outcomes block with a **Tree** view (done steps hidden until **Show done** or `h`) and a **Map** view (`m`), the focused step's card with its stage, an agent at every step, and adding sub-steps.
-- **`omp-extension/`** — `omp` plugin: `/outcomes` and `Alt+O` open the tree overlay; a widget above the editor shows the bound step; `/outcome-bind` and `/outcome-split`; the `outcome_tree` tool; context pack injection; session recording and a checkpoint at the end of each turn; the `outcomes` skill.
+- **`omp-extension/`** — `omp` plugin: `/outcomes` alone and `Alt+O` open the tree overlay, and `/outcomes` followed by a request hands that request to the agent with the skill; a widget above the editor shows the bound step; `/outcome-bind` and `/outcome-split`; the `outcome_tree` tool; context pack injection; session recording and a checkpoint at the end of each turn; the `outcomes` skill.
 - **`cli/outcomes.py`** — the headless CLI, text or `--json`: `list`, `detail`, `add`, `edit`, `steer`, `promote`, `sufficiency`, `stage`, `adversarial`, `checkpoint`, `session-record`, `pack`, `hydrate`, `launch`, `agent-tabs`, `attach`, `archive`, `match-cwd`, `match-pane`, `dispatch-plan`, `swarm` (`peers`, `add`, `continue`, `pair`, `move`), `continue`.
 
 ## Install

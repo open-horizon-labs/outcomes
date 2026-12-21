@@ -1,6 +1,6 @@
 ---
 name: outcomes
-description: Put the work in this repository on the Outcomes Strategy & Tactics tree and keep it there while running the Open Horizons workflow (aim → problem → solution → execute → ship). Use when starting work in a repo that has no outcome step yet, when asked to set up or bind outcomes, or whenever you run /aim, /problem-space, /problem-statement, /problem-weave, /solution-space, /execute, /ship, /dissent, /review or /salvage in a repo that is on the tree.
+description: Put the work in this repository on the Outcomes Strategy & Tactics tree and keep it there while running the Open Horizons workflow (aim → problem → solution → execute → ship). Use when starting work in a repo that has no outcome step yet, when asked to set up or bind outcomes, when asked to flesh out, fill in, record or update the outcomes from the work in this session (also typed as /outcomes followed by a request), or whenever you run /aim, /problem-space, /problem-statement, /problem-weave, /solution-space, /execute, /ship, /dissent, /review or /salvage in a repo that is on the tree.
 ---
 
 # /outcomes
@@ -190,6 +190,39 @@ phone, `outcomes swarm pair MACHINE` shows a code to scan (it works once, for
 on: the ones that are ready, then the user's other computers, which are set up
 on first use. In Tern the same list is in each step's menu as "Continue on
 MACHINE".
+
+## 8. Bring the tree up to date from this session
+
+When the user asks you to flesh out, fill in, record or update the outcomes for
+this session, the tree must end up telling what the session set out to change
+and what came of it, finished work included. Do it. Do not ask them to pick a
+step or bind anything first, and do not open a tree browser.
+
+1. Find the step the session serves (section 1). With none bound, use the step
+   whose Strategy the work serves; ask only when nothing on the tree is related
+   (section 2).
+2. Go through the whole conversation, summaries of its earlier parts included,
+   and list the outcomes it pursued: what was meant to change, for whom. One
+   step per outcome, not per task, commit or command; a long session usually
+   has three to eight. Work that was parked or dropped is a step too.
+3. Read what is there with `outcomes --json list --all`. Where a step for an
+   outcome already exists, edit it; never add a twin.
+4. Write each one under the step it serves, with a Strategy (what changes and
+   why) and a Tactic (how it was or will be done), then give it its true state:
+
+   ```sh
+   outcomes --json add "Short outcome title" --parent PARENT_ID --strategy "…" --tactic "…"
+   outcomes steer STEP_ID note "What shows it: the commit, the check that was run"
+   outcomes archive STEP_ID --status done        # delivered and checked: it stays in the tree as done
+   outcomes stage STEP_ID execute                # still under way: its real stage
+   outcomes steer STEP_ID pause "Why it stopped" # parked or dropped
+   outcomes steer STEP_ID steer "A decision the user made, in their words"
+   ```
+
+   Mark a step done only for work the conversation shows was delivered and
+   checked. Say "not checked" in a note rather than rounding up.
+5. End by showing the user the part of the tree you wrote, as an indented list
+   with each step's state, and say which placements or states you were unsure of.
 
 ## Rules
 
