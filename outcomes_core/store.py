@@ -641,6 +641,12 @@ class OutcomeStore:
             current_rev = self._check_cas(expected_revision)
             node = self._read_node(outcome_id)
             old_status = node.get("status")
+            if status == "active" and old_status == "done":
+                # Reopening a step ends the wrap-up that closed it: its tab is not closed again.
+                req = node.get("request")
+                if req and req.get("kind") == "wrap-up" and not req.get("finishedAt"):
+                    req["finishedAt"] = utc_now()
+
             if title is not None:
                 if not title.strip():
                     raise ValidationError("Outcome title must be non-empty.")
@@ -832,6 +838,17 @@ class OutcomeStore:
             req["takenBy"] = taken_by
             self._write_node(outcome_id, node, f"outcome: take request {outcome_id}", current_rev)
             return dict(req)
+
+    def finish_request(self, outcome_id: str) -> None:
+        """Mark a taken request as seen through (a wrap-up whose tab was closed or reopened)."""
+        with self.exclusive():
+            current_rev = self._check_cas(None)
+            node = self._read_node(outcome_id)
+            req = node.get("request")
+            if not req or req.get("finishedAt"):
+                return
+            req["finishedAt"] = utc_now()
+            self._write_node(outcome_id, node, f"outcome: finish request {outcome_id}", current_rev)
 
     def set_autopilot(self, outcome_id: str, on: bool) -> Dict[str, Any]:
         with self.exclusive():

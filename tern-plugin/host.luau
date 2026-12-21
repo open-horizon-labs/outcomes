@@ -109,7 +109,12 @@ type State = {
 	-- Tabs open and close without the store changing, so the watcher asks again every few ticks.
 	tabsTick: number?,
 	tabsBusy: boolean?,
-	lastRetired: { id: string, title: string }?,
+	lastRetired: { id: string, title: string, note: string? }?,
+	undoTimer: TimerHandle?,
+	-- Wrap-ups whose agent tab is waiting to be closed (see `closeWrappedTabs`)
+	wrapChecking: boolean,
+	wrapTicks: number,
+	wrapNoted: { [string]: string },
 	watcher: TimerHandle?,
 	unmounted: boolean,
 }
@@ -1027,6 +1032,23 @@ local function togglePause(state: State, node: OutcomeNode, cx: BlockCx)
 	)
 end
 
+-- Undo stays on offer this long after a step is retired (done, archived or wrapped up).
+local UNDO_WINDOW_MS = 15 * 60 * 1000
+
+local function offerUndo(state: State, node: OutcomeNode, note: string?, cx: BlockCx)
+	local offered = { id = node.id, title = node.title, note = note }
+	state.lastRetired = offered
+	if state.undoTimer then
+		state.undoTimer:cancel()
+	end
+	state.undoTimer = tern.timer(UNDO_WINDOW_MS, function()
+		if state.lastRetired == offered then
+			state.lastRetired = nil
+			cx:render()
+		end
+	end)
+end
+
 local function retireNode(state: State, node: OutcomeNode, act: "done" | "archived", cx: BlockCx)
 	if state.busyId == node.id then
 		return
@@ -1052,7 +1074,7 @@ local function retireNode(state: State, node: OutcomeNode, act: "done" | "archiv
 			if res.status ~= 0 then
 				cx:toast("warning", act == "done" and "Mark done blocked" or "Archive blocked", friendlyError(res.stderr, node.title))
 			else
-				state.lastRetired = { id = node.id, title = node.title }
+				offerUndo(state, node, nil, cx)
 				cx:toast("info", act == "done" and "Marked done" or "Archived", node.title)
 			end
 			refresh(state, cx, state.zoomId)
@@ -1188,6 +1210,74 @@ local function recordDecision(state: State, node: OutcomeNode, decision: string,
 	)
 end
 
+-- A step that was wrapped up and is now done has its agent's tab closed, once nothing in
+-- its worktrees is left uncommitted and its agent has stopped. The CLI decides (and does it);
+-- this asks every few ticks while such a step exists. A closed tab brings the Undo bar.
+local WRAP_CHECK_EVERY = 4
+
+local function closeWrappedTabs(state: State, cx: BlockCx)
+	if state.wrapChecking then
+		return
+	end
+	local found: OutcomeNode? = nil
+	for _, n in state.nodes do
+		local req = n.request
+		if
+			n.status == "done"
+			and type(req) == "table"
+			and req.kind == "wrap-up"
+			and req.takenAt ~= nil
+			and req.takenAt ~= ""
+			and (req.finishedAt == nil or req.finishedAt == "")
+		then
+			found = n
+			break
+		end
+	end
+	if not found then
+		state.wrapTicks = 0
+		return
+	end
+	state.wrapTicks += 1
+	if state.wrapTicks % WRAP_CHECK_EVERY ~= 1 then
+		return
+	end
+	local node: OutcomeNode = found
+	local reqId = (node.request and node.request.id) or node.id
+	local function said(msg: string, title: string)
+		if state.wrapNoted[reqId] ~= msg then
+			state.wrapNoted[reqId] = msg
+			cx:toast("warning", title, msg)
+		end
+	end
+	state.wrapChecking = true
+	tern.process.run(
+		{ "python3", state.cliPath, "--store", state.storePath, "--json", "wrap-up", node.id, "--close" },
+		{ timeout_ms = 10000 },
+		function(res)
+			state.wrapChecking = false
+			if res.status ~= 0 then
+				said(friendlyError(res.stderr, node.title), "Could not close the agent's tab")
+				return
+			end
+			local ok, decoded = pcall(tern.json.decode, res.stdout)
+			if not ok or type(decoded) ~= "table" then
+				return
+			end
+			if decoded.closed == true then
+				offerUndo(state, node, 'Wrapped up "' .. node.title .. '". Its agent tab is closed.', cx)
+				cx:toast("info", "Wrapped up", node.title)
+				refresh(state, cx, state.zoomId)
+			elseif type(decoded.dirty) == "table" and #decoded.dirty > 0 then
+				said(tostring(decoded.reason), "Agent tab left open")
+			elseif decoded.final == true then
+				refresh(state, cx, state.zoomId)
+			end
+		end
+	)
+end
+
+local function readStoreRevision(storePath: string): number?
 local function readStoreRevision(storePath: string): number?
 	local ok, content = pcall(tern.fs.read, storePath .. "/.revision")
 	if not ok or type(content) ~= "string" then
@@ -1213,6 +1303,7 @@ local function scheduleWatcher(state: State, cx: BlockCx)
 		if state.tabsTick == 0 and state.zoomId and not state.tabsBusy and not state.loading then
 			fetchStepTabs(state, cx)
 		end
+		closeWrappedTabs(state, cx)
 		scheduleWatcher(state, cx)
 	end)
 end
@@ -1240,6 +1331,10 @@ tern.block.define("tree", {
 			agentChoice = nil,
 			choiceSeq = 0,
 			lastRetired = nil,
+			undoTimer = nil,
+			wrapChecking = false,
+			wrapTicks = 0,
+			wrapNoted = {},
 			watcher = nil,
 			unmounted = false,
 		}
@@ -1261,6 +1356,10 @@ tern.block.define("tree", {
 		if state.watcher then
 			state.watcher:cancel()
 			state.watcher = nil
+		end
+		if state.undoTimer then
+			state.undoTimer:cancel()
+			state.undoTimer = nil
 		end
 	end,
 
@@ -1405,6 +1504,11 @@ tern.block.define("tree", {
 			local n = state.byId[val]
 			if n then
 				toggleAutopilot(state, n, cx)
+			end
+		elseif action == "wrap_up" then
+			local n = state.byId[val]
+			if n then
+				askAgentToRun(state, n, "wrap-up", cx)
 			end
 		elseif action == "toggle_pause" then
 			local n = state.byId[val]

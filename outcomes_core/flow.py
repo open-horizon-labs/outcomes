@@ -1,4 +1,4 @@
-"""Running a step's workflow through its own agent: Next and Autopilot.
+"""Running a step's workflow through its own agent: Next, Autopilot and Wrap-up.
 
 A *request* is written on a step in the store. The omp extension in the session bound to
 that step asks `due` what is waiting, delivers the text it gets back to its agent as a
@@ -8,11 +8,12 @@ without an agent: the extension only forwards text.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from .store import OH_STAGE_ORDER, OutcomeStore
 
 NEXT = "next"
+WRAP_UP = "wrap-up"
 
 # Why autopilot waits when the next stage is ship.
 READY_TO_SHIP = "Ready to ship. Autopilot never ships by itself: press Next when you want to."
@@ -38,6 +39,18 @@ def next_stage_after(stage: str) -> Optional[str]:
 
 def stage_request_text(stage: str) -> str:
     return f"Run the {stage} skill for this step (read skill://{stage} first)."
+
+
+def wrap_up_text(outcome_id: str, title: str) -> str:
+    return (
+        f"Wrap up this step (\u201c{title}\u201d, {outcome_id}). Do these in order and say when each is done:\n"
+        "1. Add a note to the step saying what was learned (outcome_tree steer, stance note).\n"
+        "2. Commit the work and push it.\n"
+        "3. Run `outcomes project push` to share the tree.\n"
+        "4. Mark the step done (outcome_tree done): closing the step is the last act of shipping "
+        "(the ship rule in skill://outcomes, section 4). "
+        "If something still has to happen first, leave the step open and record what as a note."
+    )
 
 
 def pending_request(node: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -102,6 +115,39 @@ def request_next(store: OutcomeStore, outcome_id: str, *, source: str) -> Dict[s
 
 def _delivery(req: Dict[str, Any]) -> Dict[str, Any]:
     return {"due": True, "kind": req["kind"], "stage": req.get("stage") or "", "text": req["text"], "requestId": req["id"]}
+
+
+def request_wrap_up(store: OutcomeStore, outcome_id: str, *, source: str) -> Dict[str, Any]:
+    node = store.get_node(outcome_id)
+    res = store.request_run(
+        outcome_id, kind=WRAP_UP, text=wrap_up_text(outcome_id, node.get("title") or outcome_id), source=source
+    )
+    return {"requested": True, "created": res["created"], "requestId": res["request"]["id"]}
+
+
+def may_close_tab(
+    node: Dict[str, Any],
+    dirty_worktrees: List[str],
+    *,
+    working: bool = False,
+) -> Tuple[bool, str]:
+    """Whether a wrapped-up step's agent tab may be closed now, and if not, why.
+
+    All of: the step was wrapped up (a taken wrap-up request, not yet seen through), it is
+    done, none of its worktrees has uncommitted changes, and its agent is not mid-turn.
+    A step that is merely done is not enough: closing the tab then would leave the work
+    that was never committed with nobody looking at it.
+    """
+    req = node.get("request")
+    if not req or req.get("kind") != WRAP_UP or not req.get("takenAt") or req.get("finishedAt"):
+        return False, "This step is not being wrapped up."
+    if node.get("status") != "done":
+        return False, "The step is not marked done yet."
+    if dirty_worktrees:
+        return False, "There are changes that are not committed in " + ", ".join(dirty_worktrees) + "."
+    if working:
+        return False, "The agent is still working."
+    return True, ""
 
 
 def due(store: OutcomeStore, outcome_id: str, *, turn_end: bool = False, taken_by: str = "") -> Dict[str, Any]:

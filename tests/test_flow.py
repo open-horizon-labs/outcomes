@@ -1,13 +1,17 @@
-"""Running a step's workflow through its agent: Next and Autopilot (outcomes_core.flow)."""
+"""Running a step's workflow through its agent: Next, Autopilot and Wrap-up (outcomes_core.flow)."""
 from __future__ import annotations
 
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from typing import Any, Dict
 
-from outcomes_core import OutcomeStore, flow
+from outcomes_core import OutcomeStore, WorktreeRegistry, flow
+from outcomes_core.hydration import dirty_worktrees_for_outcome
+
+from tests.test_outcomes import _init_git_repo
 
 
 class FlowTests(unittest.TestCase):
@@ -65,8 +69,10 @@ class FlowTests(unittest.TestCase):
         flow.request_next(self.store, self.step, source="test")
         self.assertTrue(flow.due(self.store, self.step, taken_by="agent")["due"])
 
-    def checkpoint(self, blocker: str = "") -> None:
-        self.store.record_checkpoint(self.step, session_id="s", host_id="h", open_blocker=blocker)
+    def checkpoint(self, blocker: str = "", **kw: Any) -> None:
+        # Checkpoints are named by the millisecond; keep two of them from sharing one.
+        time.sleep(0.003)
+        self.store.record_checkpoint(self.step, session_id="s", host_id="h", open_blocker=blocker, **kw)
 
     def test_a_turn_that_ended_without_the_requested_stage_recorded_does_not_advance(self) -> None:
         self.start_autopilot("aim")  # asked for problem-space
@@ -101,7 +107,7 @@ class FlowTests(unittest.TestCase):
         self.assertFalse(res["due"])
         self.assertEqual(res["waiting"], "Waiting for you: Which repo is this for?")
         # The plugin's own end-of-turn checkpoint does not close the question the agent raised.
-        self.store.record_checkpoint(self.step, session_id="s", host_id="h", keep_blocker=True)
+        self.checkpoint(keep_blocker=True)
         self.assertFalse(flow.due(self.store, self.step, turn_end=True, taken_by="agent")["due"])
         # An answered question is cleared by a checkpoint that does not carry it.
         self.checkpoint()
@@ -129,6 +135,47 @@ class FlowTests(unittest.TestCase):
         res = flow.due(self.store, self.step, turn_end=True, taken_by="agent")
         self.assertFalse(res["due"])
         self.assertEqual(res["waiting"], "The step is paused.")
+
+    # -- Wrap-up ------------------------------------------------------------------
+
+    def wrapped_up_and_done(self) -> Dict[str, Any]:
+        flow.request_wrap_up(self.store, self.step, source="test")
+        text = flow.due(self.store, self.step, taken_by="agent")["text"]
+        self.assertIn("outcomes project push", text)
+        self.store.archive_outcome(self.step, status="done")
+        return self.node()
+
+    def test_tab_may_not_close_while_a_worktree_is_dirty_even_when_the_step_is_done(self) -> None:
+        node = self.wrapped_up_and_done()
+        self.assertEqual(node["status"], "done")
+        repo = self.root / "wt"
+        _init_git_repo(repo)
+        registry = WorktreeRegistry(self.root / "worktrees.json")
+        registry.bind(self.step, "h", "repo", repo)
+
+        (repo / "scratch.txt").write_text("not committed\n", encoding="utf-8")
+        dirty = dirty_worktrees_for_outcome(registry, self.step, host_id="h")
+        ok, reason = flow.may_close_tab(node, dirty)
+        self.assertFalse(ok)
+        self.assertIn(str(repo), reason)
+
+        (repo / "scratch.txt").unlink()
+        self.assertEqual(flow.may_close_tab(node, dirty_worktrees_for_outcome(registry, self.step, host_id="h")), (True, ""))
+
+    def test_tab_stays_open_until_the_step_is_done_and_the_agent_idle(self) -> None:
+        flow.request_wrap_up(self.store, self.step, source="test")
+        flow.due(self.store, self.step, taken_by="agent")
+        self.assertFalse(flow.may_close_tab(self.node(), [])[0])  # not done yet
+        self.store.archive_outcome(self.step, status="done")
+        self.assertFalse(flow.may_close_tab(self.node(), [], working=True)[0])
+        self.assertTrue(flow.may_close_tab(self.node(), [])[0])
+
+    def test_reopening_the_step_ends_the_wrap_up(self) -> None:
+        node = self.wrapped_up_and_done()
+        self.assertTrue(flow.may_close_tab(node, [])[0])
+        self.store.promote_or_update(self.step, status="active")
+        self.store.archive_outcome(self.step, status="done")
+        self.assertFalse(flow.may_close_tab(self.node(), [])[0])
 
 
 if __name__ == "__main__":

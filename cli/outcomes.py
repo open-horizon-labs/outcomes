@@ -830,23 +830,66 @@ def _step_agent(store: OutcomeStore, outcome_id: str) -> Dict[str, Any]:
 
 
 def _ask_cmd(store: OutcomeStore, args: argparse.Namespace) -> int:
-    """`outcomes next STEP`: ask the step's agent to run the next stage's skill.
+    """`outcomes next STEP` and `outcomes wrap-up STEP`: ask the step's agent to run something.
 
     Nothing is written when no agent is working on the step. `--here` is the agent itself
     asking (the `/next` chat command), which needs no lookup of who is working.
     """
     node = store.get_node(args.id)
+    if args.cmd == "wrap-up" and args.close:
+        return _wrap_up_close(store, node, args.json)
     if not args.here and not _step_agent(store, args.id)["hasLivePane"]:
         raise OutcomeError(flow.NO_AGENT)
-    res = flow.request_next(store, args.id, source=args.source)
-    if not res["requested"]:
-        raise OutcomeError(res["message"])
-    said = (
-        f"Asked the agent to run the {flow.stage_words(res['stage'])} stage on \u201c{node['title']}\u201d."
-        if res["created"]
-        else "That is already asked. The agent has not picked it up yet."
-    )
+    if args.cmd == "next":
+        res = flow.request_next(store, args.id, source=args.source)
+        if not res["requested"]:
+            raise OutcomeError(res["message"])
+        said = (
+            f"Asked the agent to run the {flow.stage_words(res['stage'])} stage on \u201c{node['title']}\u201d."
+            if res["created"]
+            else "That is already asked. The agent has not picked it up yet."
+        )
+    else:
+        res = flow.request_wrap_up(store, args.id, source=args.source)
+        said = (
+            f"Asked the agent to wrap up \u201c{node['title']}\u201d."
+            if res["created"]
+            else "That is already asked. The agent has not picked it up yet."
+        )
     print(json.dumps({**res, "message": said}) if args.json else said)
+    return 0
+
+
+def _wrap_up_close(store: OutcomeStore, node: Dict[str, Any], as_json: bool) -> int:
+    """`outcomes wrap-up STEP --close`: close the step's agent tab once the wrap-up is done.
+
+    Says what it did, and when not why: the pane asks again later. The tab is closed only
+    when `flow.may_close_tab` says so (done, nothing uncommitted, the agent idle).
+    """
+    outcome_id = node["id"]
+    dirty = dirty_worktrees_for_outcome(WorktreeRegistry(default_registry_path()), outcome_id)
+    agent = _step_agent(store, outcome_id)
+    ok, reason = flow.may_close_tab(node, dirty, working=bool(agent["working"]))
+    out: Dict[str, Any] = {
+        "outcomeId": outcome_id, "title": node["title"], "closed": False, "reason": reason,
+        "dirty": dirty, "final": False,
+    }
+    if ok and not agent["hasLivePane"]:
+        store.finish_request(outcome_id)
+        out.update(reason="No agent tab is open.", final=True)
+    elif ok:
+        tern_bin = resolve_tern_bin()
+        if not tern_bin:
+            raise OutcomeError("Cannot close the agent's tab because `tern` was not found.")
+        res = subprocess.run(
+            [tern_bin, "close", str(agent["livePaneId"]), "--window", agent["liveWindowKey"] or ""],
+            capture_output=True, text=True, check=False,
+        )
+        if res.returncode != 0:
+            raise OutcomeError(f"Could not close the agent's tab: {(res.stderr or res.stdout).strip() or res.returncode}")
+        store.finish_request(outcome_id)
+        out.update(closed=True, final=True)
+    print(json.dumps(out) if as_json else (f"Closed the agent's tab for \u201c{node['title']}\u201d." if out["closed"] else out["reason"]))
     return 0
 
 
@@ -1016,6 +1059,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_next.add_argument("id")
     p_next.add_argument("--here", action="store_true", help="The agent on the step is the one asking (no lookup of who is working)")
     p_next.add_argument("--source", default="cli", help="Who asked, for the record")
+    p_wrap = sub.add_parser("wrap-up", help="Ask the agent working on a step to note what was learned, push the work and mark the step done")
+    p_wrap.add_argument("id")
+    p_wrap.add_argument("--here", action="store_true", help="The agent on the step is the one asking (no lookup of who is working)")
+    p_wrap.add_argument("--source", default="cli", help="Who asked, for the record")
+    p_wrap.add_argument("--close", action="store_true", help="Close the step's agent tab once it is done with nothing uncommitted (the pane asks this)")
     p_auto = sub.add_parser("autopilot", help="Let a step's agent run each stage after the one before, stopping where you are needed")
     p_auto.add_argument("id")
     p_auto.add_argument("state", choices=["on", "off"])
@@ -1310,7 +1358,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps(res, indent=2) if args.json else f"{args.id} -> stage:{res['ohStage']} (rev {res['revision']})")
             return 0
 
-        if args.cmd == "next":
+        if args.cmd in ("next", "wrap-up"):
             return _ask_cmd(store, args)
 
         if args.cmd == "autopilot":

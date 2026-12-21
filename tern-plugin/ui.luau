@@ -199,6 +199,7 @@ local function openNodeMenu(
 		label = (n.status == "paused") and "Resume step" or "Pause step",
 	})
 	if not n.isDone then
+		table.insert(rows, { id = "wrap_up", label = "Wrap up" })
 		table.insert(rows, { id = "done", label = "Mark done" })
 	end
 	table.insert(rows, { id = "archive", label = "Archive step", destructive = true })
@@ -256,6 +257,8 @@ local function handleMenuChoice(ui: PaneUI, choice: string)
 		st.composer = { mode = "nest", targetId = n.id, title = n.title, draft = "" }
 	elseif choice == "decide" then
 		st.composer = { mode = "decide", targetId = n.id, title = n.title, draft = "" }
+	elseif choice == "wrap_up" then
+		ui.send("svc", "wrap_up", n.id)
 	elseif choice == "pause" then
 		ui.send("svc", "toggle_pause", n.id)
 	elseif choice == "done" then
@@ -1194,7 +1197,9 @@ local function renderTree(ui: PaneUI)
 		-- Undo banner after recent archive/done
 		if model.lastRetired then
 			local undoBar = kit.el(shell, "undo", "div", { class = "oc-undo-bar" })
-			kit.el(undoBar, "t", "span", { text = 'Updated "' .. model.lastRetired.title .. '"' })
+			kit.el(undoBar, "t", "span", {
+				text = model.lastRetired.note or ('Updated "' .. model.lastRetired.title .. '"'),
+			})
 			kit.el(undoBar, "b", "button", {
 				class = "oc-btn oc-btn-ghost oc-btn-sm",
 				text = "Undo",
