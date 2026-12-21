@@ -39,7 +39,7 @@ Tern shows them as five: **Aim**, **Problem** (the three problem stages), **Solu
 | `/execute` | Build | Decisions as they are made; new sub-steps when the work forks |
 | `/ship` | Ship | The step is marked done |
 
-A sub-step cannot be marked *selected* until it says why it is necessary, why this way, what would invalidate it, and which group of siblings it belongs to. The store refuses the change and names what is missing.
+A sub-step can be marked *selected* the moment it is chosen. What it does not yet say (why it is necessary, why this way, what would invalidate it, which group of siblings it belongs to) is counted on the step as gaps, to fill in when known.
 
 **Challenge at any stage.** From a step in Tern, **Challenge**, **Align** and **Salvage** open a new agent session seeded with `/dissent`, `/review` or `/salvage` and the step's context pack. The verdict is recorded on the step, shown in its details, and included in every later context pack.
 

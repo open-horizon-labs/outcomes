@@ -49,7 +49,7 @@ const OWES: Record<Stage, (step: string) => string> = {
 		`Give each candidate tactic its own nested step (outcome_tree add, parentId ${step}, disposition candidate, with strategy and tactic), then outcome_tree stage problem-weave. The group that says which of them cover the parent is made with the CLI: see skill://outcomes, section 4.`,
 	"solution-space": step =>
 		`Lay the options out as a tree: one nested step per candidate (outcome_tree add, parentId ${step}, disposition candidate, tactic = the option, justification = why it might be right). ` +
-		`When one is chosen, set the step's own tactic and justification (outcome_tree edit ${step}) and mark every candidate: outcome_tree edit with disposition selected, rejected or deferred. Selecting is refused until the candidate says why it is needed, why this way and what would prove it wrong; the refusal names what is missing. Then outcome_tree stage solution-space.`,
+		`When one is chosen, set the step's own tactic and justification (outcome_tree edit ${step}) and mark every candidate: outcome_tree edit with disposition selected, rejected or deferred. Selecting is never refused; say why the chosen one is needed and why this way when you know. Then outcome_tree stage solution-space.`,
 	execute: step =>
 		`Record each decision the user makes when they make it, in their words (outcome_tree steer ${step}), and nest a step when the work forks into something that could be finished or dropped by itself. outcome_tree stage execute as you start.`,
 	ship: step =>

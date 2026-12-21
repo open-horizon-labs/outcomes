@@ -605,7 +605,8 @@ class OutcomeStore:
         concept_refs: Optional[List[str]] = None,
         expected_revision: Optional[int] = None,
     ) -> Dict[str, Any]:
-        """Update S&T fields or promote disposition; enforces S&T proof on promotion to 'selected'."""
+        """Update S&T fields or set the disposition. Nothing is refused for missing reasons:
+        what a step still lacks is reported as `coherence.stGaps`."""
         with self._lock:
             current_rev = self._check_cas(expected_revision)
             node = self._read_node(outcome_id)
@@ -651,15 +652,6 @@ class OutcomeStore:
                 if disposition not in VALID_DISPOSITIONS:
                     raise ValidationError(f"Invalid disposition '{disposition}'.")
                 node["disposition"] = disposition
-
-            if node.get("disposition") == "selected":
-                parent_id = node.get("parentId")
-                parent_groups = self.get_sufficiency_groups(parent_id) if parent_id else []
-                gaps = self._check_st_completeness(node, parent_groups)
-                if gaps:
-                    raise ValidationError(
-                        f"Cannot mark '{outcome_id}' as 'selected' until S&T proof is complete: {', '.join(gaps)}."
-                    )
 
             node["updatedAt"] = utc_now()
             path = self._node_path(outcome_id)

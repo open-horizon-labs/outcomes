@@ -2,7 +2,7 @@
 
 Covers:
 - Arbitrary N-level S&T recursion (depth 0..N), ancestor spine, children_of, edit_step, recursive Context Packs
-- Dual-speed capture vs S&T rigor gating on 'selected'
+- Dual-speed capture; 'selected' is never refused, missing reasons show as gaps
 - Optimistic CAS revision conflict rejection
 - Append-only deterministic boundary checkpoints + Context Pack freshness
 - Parallel worktree hydration + unborn git repo fallback + empty-repos workspace fallback + dirty-worktree archive guard
@@ -155,17 +155,18 @@ class OutcomeCoreTests(unittest.TestCase):
         self.assertEqual([a["id"] for a in view["ancestors"]], [d0["id"]])
         self.assertEqual([c["id"] for c in view["children"]], [d2["id"]])
 
-    def test_dual_speed_capture_vs_selected_st_proof_gate(self) -> None:
+    def test_selecting_is_never_refused_and_missing_reasons_show_as_gaps(self) -> None:
         root = self.store.create_outcome("Ship outcome layer", tactic="Native Tern + omp S&T layer")["outcome"]
         split = self.store.capture_or_steer(root["id"], "split", "Build Android Outcomes tab", source="mobile")
         child = split["createdChild"]
         self.assertEqual(child["disposition"], "provisional")
         self.assertEqual(child["depth"], 1)
 
-        with self.assertRaises(ValidationError) as ctx:
-            self.store.promote_or_update(child["id"], disposition="selected")
-        self.assertIn("missing_necessity", str(ctx.exception))
-        self.assertIn("missing_sufficiency_group", str(ctx.exception))
+        chosen = self.store.promote_or_update(child["id"], disposition="selected")
+        self.assertEqual(chosen["outcome"]["disposition"], "selected")
+        early = next(n for n in self.store.snapshot()["nodes"] if n["id"] == child["id"])
+        self.assertIn("missing_necessity", early["coherence"]["stGaps"])
+        self.assertIn("missing_sufficiency_group", early["coherence"]["stGaps"])
 
         self.store.set_sufficiency_group(
             root["id"],

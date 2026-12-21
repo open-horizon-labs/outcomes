@@ -117,10 +117,11 @@ newest `.oh/*.md` session file, read at the end of each turn.
 | `/execute` | `execute` | decisions as they are made: `steer STEP_ID steer "…"`; nest a step when the work forks |
 | `/ship` | `ship` | `archive STEP_ID --status done` once it is delivered and checked: closing the step is the last act of shipping, not a question for the user |
 
-A nested step needs four things beyond Strategy and Tactic before it can be
-`selected`: why it is necessary (`--necessity`), why this way (`--pa`), what
-would prove it wrong (`--invalidation`), and membership of a sufficiency group
-on its parent. The CLI refuses the promotion and names what is missing.
+Mark a nested step `selected` as soon as it is chosen; nothing refuses it. Four
+things make the choice readable later, so add the ones you know: why it is
+necessary (`--necessity`), why this way (`--pa`), what would prove it wrong
+(`--invalidation`), and membership of a sufficiency group on its parent. What is
+missing is counted on the step as gaps; do not hold a decision back to fill them.
 
 ```sh
 outcomes sufficiency PARENT_ID GROUP_ID CHILD_ID [CHILD_ID …] \
@@ -276,8 +277,8 @@ step or bind anything first, and do not open a tree browser.
   Tasks and to-dos are not steps.
 - Write Strategy and Tactic in plain words a reader outside the session
   understands. A title alone is not a Strategy.
-- Never mark a step `selected` or `done` without the evidence the stage calls
-  for; `archive` refuses a dirty worktree for the same reason.
+- Never mark a step `done` without the evidence the stage calls for; `archive`
+  refuses a dirty worktree for the same reason.
 - Close a step yourself when it has shipped: pushed or merged, running where it
   runs, and checked there. Do not ask whether to close it. Say that it is closed
   and how to reopen it (`outcomes edit STEP_ID --status active`). Leave it open
