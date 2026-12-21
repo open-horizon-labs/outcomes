@@ -44,6 +44,7 @@ from outcomes_core.hydration import (  # noqa: E402
     is_omp_plugin_linked,
 )
 from outcomes_core import flow  # noqa: E402
+from outcomes_core import record as step_record  # noqa: E402
 from outcomes_core.install import install  # noqa: E402
 from outcomes_core.project import BRANCH as PROJECT_BRANCH  # noqa: E402
 from outcomes_core.project import ProjectError, adopt_machine_store, project_store  # noqa: E402
@@ -1011,6 +1012,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_pack = sub.add_parser("pack", help="Print compiled Context Pack markdown")
     p_pack.add_argument("id")
 
+    p_record = sub.add_parser("record", help="Print one document with a step's whole story: its reasoning, notes, challenges, checkpoints, sub-steps and the .oh notes of its agents")
+    p_record.add_argument("id")
+    p_record.add_argument("--write", action="store_true", help="Write it to ~/.cache/outcomes/records/ID.md (outside the tree) and print only that path")
+
     p_hyd = sub.add_parser("hydrate", help="Hydrate outcome worktrees")
     p_hyd.add_argument("id")
     p_hyd.add_argument("--backend", default="git-worktree", choices=["git-worktree", "ovnfs"])
@@ -1297,6 +1302,19 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         if args.cmd == "pack":
             print(store.read_pack(args.id), end="")
+            return 0
+
+        if args.cmd == "record":
+            folders = [e.get("cwd") for e in SessionRegistry(default_sessions_path()).for_outcome(args.id)]
+            folders += WorktreeRegistry(default_registry_path()).outcome_paths(args.id)
+            markdown = step_record.render_record(store, args.id, step_record.session_note_files(folders))
+            path = str(step_record.write_record(store, args.id, markdown)) if args.write else None
+            if args.json:
+                print(json.dumps({"path": path, "markdown": markdown}, indent=2))
+            elif path:
+                print(path)
+            else:
+                print(markdown, end="")
             return 0
 
         if args.cmd == "project":

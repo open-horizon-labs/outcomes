@@ -1003,6 +1003,16 @@ local function renderFocusCard(parent: any, n: any, stages: { any }, ui: PaneUI)
 			end
 		end
 
+		local notesBtn = kit.el(det, "open-notes", "button", {
+			class = "oc-btn oc-btn-subtle oc-details-open",
+			on = {
+				click = function(u)
+					u.send("svc", "open_notes", n.id)
+				end,
+			},
+		})
+		kit.el(notesBtn, "lbl", "span", { text = "Open notes" })
+
 		if n.checks and #n.checks > 0 then
 			local chWrap = kit.el(det, "checks", "div", { class = "oc-checks" })
 			for i, ch in ipairs(n.checks) do

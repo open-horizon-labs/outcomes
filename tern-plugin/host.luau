@@ -891,6 +891,33 @@ local function continueOn(state: State, node: OutcomeNode, target: string, cx: B
 	end)
 end
 
+-- Writes the step's whole story (`outcomes record --write`) to a file outside the tree
+-- and shows it beside the pane, in the preview of the window that asked.
+local function openNotes(state: State, node: OutcomeNode, cx: BlockCx)
+	tern.process.run(
+		{ "python3", state.cliPath, "--store", state.storePath, "record", node.id, "--write" },
+		nil,
+		function(res)
+			local path = string.match(res.stdout or "", "[^\r\n]+")
+			if res.status ~= 0 or not path then
+				cx:toast("error", "Could not open the notes", friendlyError(res.stderr, node.title))
+				return
+			end
+			local argv = { "tern", "open", "--preview" }
+			if state.windowKey then
+				table.insert(argv, "--window")
+				table.insert(argv, state.windowKey)
+			end
+			table.insert(argv, path)
+			tern.process.run(argv, nil, function(opened)
+				if opened.status ~= 0 then
+					cx:toast("error", "Could not show the notes", friendlyError(opened.stderr, path))
+				end
+			end)
+		end
+	)
+end
+
 local function attachAgentTab(state: State, node: OutcomeNode, paneId: string, cx: BlockCx)
 	if state.busyId == node.id then
 		return
@@ -1533,6 +1560,11 @@ tern.block.define("tree", {
 			local n = state.byId[val]
 			if n then
 				retireNode(state, n, "archived", cx)
+			end
+		elseif action == "open_notes" then
+			local n = state.byId[val]
+			if n then
+				openNotes(state, n, cx)
 			end
 		elseif action == "undo_retire" then
 			undoLastRetire(state, cx)

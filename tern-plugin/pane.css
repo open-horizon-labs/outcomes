@@ -598,6 +598,10 @@
   white-space: nowrap;
 }
 
+.oc-details-open {
+  align-self: flex-start;
+}
+
 .oc-details-empty {
   margin: 0;
   font-size: 12.5px;
