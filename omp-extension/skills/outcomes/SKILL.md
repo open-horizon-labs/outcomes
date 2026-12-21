@@ -112,7 +112,7 @@ newest `.oh/*.md` session file, read at the end of each turn.
 | `/problem-weave` | `problem-weave` | one nested step per candidate tactic (`add --parent STEP_ID --disposition candidate …`), then the group that covers the parent (below) |
 | `/solution-space` | `solution-space` | `edit --tactic` and `edit --pa` (why this way and not the alternatives); mark each candidate `selected`, `rejected` or `deferred` |
 | `/execute` | `execute` | decisions as they are made: `steer STEP_ID steer "…"`; nest a step when the work forks |
-| `/ship` | `ship` | `archive STEP_ID --status done` once it is delivered |
+| `/ship` | `ship` | `archive STEP_ID --status done` once it is delivered and checked: closing the step is the last act of shipping, not a question for the user |
 
 A nested step needs four things beyond Strategy and Tactic before it can be
 `selected`: why it is necessary (`--necessity`), why this way (`--pa`), what
@@ -275,5 +275,9 @@ step or bind anything first, and do not open a tree browser.
   understands. A title alone is not a Strategy.
 - Never mark a step `selected` or `done` without the evidence the stage calls
   for; `archive` refuses a dirty worktree for the same reason.
+- Close a step yourself when it has shipped: pushed or merged, running where it
+  runs, and checked there. Do not ask whether to close it. Say that it is closed
+  and how to reopen it (`outcomes edit STEP_ID --status active`). Leave it open
+  only while something still has to happen, and say what.
 - Keep the tree current as you go. A stage or decision recorded at the end of
   the session is one the user could not see while it mattered.
