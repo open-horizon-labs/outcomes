@@ -39,6 +39,16 @@ type CoherenceInfo = {
 	latestCheckpoint: Checkpoint?,
 }
 
+-- What a step's agent has been asked to do (`outcomes next`, `outcomes wrap-up`): `takenAt` is
+-- empty while the agent has not picked it up.
+type StepRequest = {
+	id: string?,
+	kind: string?,
+	stage: string?,
+	takenAt: string?,
+	finishedAt: string?,
+}
+
 type OutcomeNode = {
 	id: string,
 	title: string,
@@ -65,6 +75,7 @@ type OutcomeNode = {
 	lastCheckpoint: Checkpoint?,
 	adversarialChecks: { AdversarialCheck }?,
 	notes: { any }?,
+	request: StepRequest?,
 	updatedAt: string?,
 }
 
@@ -357,6 +368,25 @@ local function reconcileZoom(state: State, preferredZoomId: string?)
 	end
 end
 
+-- Words for a stage id: "problem-space" -> "problem space".
+local function stageWords(id: string): string
+	return (string.gsub(id, "-", " "))
+end
+
+-- The waiting request of a step as a sentence for the pane; "" when nothing waits.
+local function requestNote(n: OutcomeNode): string
+	local req = n.request
+	if type(req) ~= "table" or (req.takenAt and req.takenAt ~= "") then
+		return ""
+	end
+	if req.kind == "next" then
+		return "Asked the agent to run the " .. stageWords(req.stage or "next") .. " stage. Waiting for it to pick that up."
+	elseif req.kind == "wrap-up" then
+		return "Asked the agent to wrap up. Waiting for it to pick that up."
+	end
+	return ""
+end
+
 -- `outcomes continue` leaves the note "Continued on <machine>"; while that is the
 -- step's newest note, that machine is where the step runs.
 local function runningOn(n: OutcomeNode): string
@@ -431,6 +461,7 @@ local function serializeNode(state: State, n: OutcomeNode, includeChildren: bool
 		preferredHost = n.preferredHost or "",
 		tetherPeer = n.tetherPeer or n.peer or "",
 		runningOn = runningOn(n),
+		requestNote = requestNote(n),
 		hasLivePane = sess.hasLivePane == true,
 		hasLiveDescendant = hasLiveDescendant(state, n.id),
 		hasExistingSession = sess.hasExisting == true,
@@ -653,6 +684,32 @@ local function launchSession(state: State, node: OutcomeNode, mode: "open" | "ne
 		cx:toast("info", verb, node.title)
 		refresh(state, cx, state.zoomId)
 	end)
+end
+
+-- Ask the step's agent to run something in its own conversation: the next stage, or a
+-- wrap-up. The CLI decides (no agent working on the step: nothing is written and it says so);
+-- the agent's plugin picks the request up from the store.
+local function askAgentToRun(state: State, node: OutcomeNode, kind: "next" | "wrap-up", cx: BlockCx)
+	if state.busyId == node.id then
+		return
+	end
+	state.busyId = node.id
+	cx:render()
+	tern.process.run(
+		{ "python3", state.cliPath, "--store", state.storePath, "--json", kind, node.id, "--source", "tern" },
+		nil,
+		function(res)
+			state.busyId = nil
+			if res.status ~= 0 then
+				cx:toast("warning", kind == "next" and "Next not asked" or "Wrap-up not asked", friendlyError(res.stderr, node.title))
+			else
+				local ok, decoded = pcall(tern.json.decode, res.stdout)
+				local said = if ok and type(decoded) == "table" and type(decoded.message) == "string" then decoded.message else "Asked the agent."
+				cx:toast("info", said, node.title)
+			end
+			refresh(state, cx, state.zoomId)
+		end
+	)
 end
 
 -- Clip to `max` characters (not bytes) for a menu label.
@@ -1296,7 +1353,10 @@ tern.block.define("tree", {
 			end
 		elseif action == "advance_stage" then
 			local n = state.byId[val]
-			if n then
+			if n and n.session and n.session.hasLivePane then
+				-- An agent is on the step: Next asks it to run the next stage's skill.
+				askAgentToRun(state, n, "next", cx)
+			elseif n then
 				local idx = stageIndex(nodeStage(n))
 				if idx < #OH_STAGES then
 					setStage(state, n, OH_STAGES[idx + 1].id, cx)

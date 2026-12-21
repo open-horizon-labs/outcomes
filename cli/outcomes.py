@@ -43,6 +43,7 @@ from outcomes_core.hydration import (  # noqa: E402
     group_tabs_by_repo,
     is_omp_plugin_linked,
 )
+from outcomes_core import flow  # noqa: E402
 from outcomes_core.install import install  # noqa: E402
 from outcomes_core.project import BRANCH as PROJECT_BRANCH  # noqa: E402
 from outcomes_core.project import ProjectError, adopt_machine_store, project_store  # noqa: E402
@@ -815,6 +816,40 @@ def _continue_cmd(store: OutcomeStore, args: argparse.Namespace) -> int:
     return _finish_report(report, as_json)
 
 
+def _step_agent(store: OutcomeStore, outcome_id: str) -> Dict[str, Any]:
+    """The agent working on a step now, as `resolve_session_state` sees it through Tern."""
+    sess_reg = SessionRegistry(default_sessions_path())
+    return resolve_session_state(
+        outcome_id,
+        session_entries=sess_reg.for_outcome(outcome_id),
+        checkpoints=[],
+        live_panes=inspect_tern_panes(),
+        worktree_paths=WorktreeRegistry(default_registry_path()).outcome_paths(outcome_id),
+        pane_owners=sess_reg.pane_owners(),
+    )
+
+
+def _ask_cmd(store: OutcomeStore, args: argparse.Namespace) -> int:
+    """`outcomes next STEP`: ask the step's agent to run the next stage's skill.
+
+    Nothing is written when no agent is working on the step. `--here` is the agent itself
+    asking (the `/next` chat command), which needs no lookup of who is working.
+    """
+    node = store.get_node(args.id)
+    if not args.here and not _step_agent(store, args.id)["hasLivePane"]:
+        raise OutcomeError(flow.NO_AGENT)
+    res = flow.request_next(store, args.id, source=args.source)
+    if not res["requested"]:
+        raise OutcomeError(res["message"])
+    said = (
+        f"Asked the agent to run the {flow.stage_words(res['stage'])} stage on \u201c{node['title']}\u201d."
+        if res["created"]
+        else "That is already asked. The agent has not picked it up yet."
+    )
+    print(json.dumps({**res, "message": said}) if args.json else said)
+    return 0
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="outcomes", description="Headless Outcome S&T tree CLI")
     parser.add_argument("--store", default=str(default_store_dir()), help="Path to Git-backed Outcome Store")
@@ -975,6 +1010,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_stage.add_argument("id")
     p_stage.add_argument("stage", choices=[*OH_STAGE_ORDER, "next"])
     p_stage.add_argument("--expected-revision", type=int, default=None)
+
+    p_next = sub.add_parser("next", help="Ask the agent working on a step to run the skill of the stage after the step's current one")
+    p_next.add_argument("id")
+    p_next.add_argument("--here", action="store_true", help="The agent on the step is the one asking (no lookup of who is working)")
+    p_next.add_argument("--source", default="cli", help="Who asked, for the record")
+    p_due = sub.add_parser("due", help="What the agent on a step is to be told now (used by the omp plugin); it counts as taken")
+    p_due.add_argument("id")
+    p_due.add_argument("--session-id", default="")
+    p_due.add_argument("--pane-id", default="")
 
     p_adv = sub.add_parser("adversarial", help="Run or record adversarial dissent / alignment review at any OH stage")
     p_adv.add_argument("id")
@@ -1258,6 +1302,22 @@ def main(argv: Optional[List[str]] = None) -> int:
                 expected_revision=args.expected_revision,
             )
             print(json.dumps(res, indent=2) if args.json else f"{args.id} -> stage:{res['ohStage']} (rev {res['revision']})")
+            return 0
+
+        if args.cmd == "next":
+            return _ask_cmd(store, args)
+
+        if args.cmd == "due":
+            store.get_node(args.id)
+            owner = SessionRegistry(default_sessions_path()).pane_owners().get(args.pane_id.strip()) if args.pane_id else None
+            if owner and owner != args.id:
+                res = {"due": False}
+            else:
+                res = flow.due(store, args.id, taken_by=args.session_id)
+            if args.json:
+                print(json.dumps(res))
+            elif res["due"]:
+                print(res["text"])
             return 0
 
         if args.cmd == "adversarial":

@@ -356,6 +356,60 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		}
 	}
 
+	// What the tree asks of this session's agent (Next). Every decision is
+	// the CLI's (`outcomes due`); this only asks it what is due and sends the text it gets back
+	// to the agent as a user message, in the same conversation.
+	let lastCtx: ExtensionContext | null = null;
+
+	function requestWaiting(outcomeId: string): boolean {
+		try {
+			const node = JSON.parse(fs.readFileSync(path.join(storeDir, "nodes", `${outcomeId}.json`), "utf8"));
+			return Boolean(node.request && !node.request.takenAt);
+		} catch {
+			return false;
+		}
+	}
+
+	function deliverDue(ctx: ExtensionContext) {
+		const oid = resolveOutcomeForCwd(ctx.cwd);
+		// A store change that is no request of ours costs a file read, not a process.
+		if (!oid || !requestWaiting(oid)) return;
+		const sid = String(ctx.sessionManager?.getSessionId?.() || process.pid);
+		const args = ["--json", "due", oid, "--session-id", sid];
+		if (ternPane) args.push("--pane-id", ternPane);
+		const res = runCli(args);
+		if (!res.ok || !res.stdout) return;
+		let due: { due?: boolean; text?: string };
+		try {
+			due = JSON.parse(res.stdout);
+		} catch {
+			return;
+		}
+		if (!due.due || !due.text) return;
+		let idle = true;
+		try {
+			idle = ctx.isIdle();
+		} catch {
+			// A context from a session that has since gone: send as usual.
+		}
+		if (idle) pi.sendUserMessage(due.text);
+		else pi.sendUserMessage(due.text, { deliverAs: "followUp" });
+		updateWidget(ctx);
+	}
+
+	// A request written while the agent sits idle is delivered at once: the store's revision
+	// file changes with every write, so it is watched (not the tree read on every change).
+	fs.watchFile(path.join(storeDir, ".revision"), { interval: 500, persistent: false }, () => {
+		const ctx = lastCtx;
+		if (!ctx) return;
+		try {
+			if (!ctx.isIdle()) return; // at the end of the turn running now
+			deliverDue(ctx);
+		} catch {
+			// Never take the session down for a request
+		}
+	});
+
 	async function launchInTern(ctx: ExtensionContext, node: OutcomeNode, mode: "open" | "new" | "auto"): Promise<void> {
 		const res = runCli(["--json", "launch", node.id, "--mode", mode, "--tern"]);
 		if (res.ok) {
@@ -775,17 +829,20 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 	}
 
 	pi.on("session_start", async (_event, ctx) => {
+		lastCtx = ctx;
 		const oid = resolveOutcomeForCwd(ctx.cwd);
 		if (oid) {
 			recordLiveSession(oid, ctx);
 		}
 		updateWidget(ctx);
+		deliverDue(ctx);
 		if (!oid && ctx.mode === "tui") {
 			ctx.ui.notify("Unbound session. Press Alt+O or run /outcomes to bind an S&T step.", "info");
 		}
 	});
 
 	pi.on("session_switch", async (_event, ctx) => {
+		lastCtx = ctx;
 		const oid = resolveOutcomeForCwd(ctx.cwd);
 		if (oid) {
 			recordLiveSession(oid, ctx);
@@ -849,6 +906,7 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 	});
 
 	pi.on("agent_end", async (event: unknown, ctx) => {
+		lastCtx = ctx;
 		const oid = resolveOutcomeForCwd(ctx.cwd);
 		if (!oid) return;
 		const sid = String(ctx.sessionManager?.getSessionId?.() || process.pid);
@@ -858,6 +916,7 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 				: "";
 		const summary = rawText.split("\n")[0] || "";
 		emitCheckpoint(ctx.cwd, sid, summary);
+		deliverDue(ctx);
 		updateWidget(ctx);
 	});
 
@@ -880,6 +939,24 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 			pi.sendUserMessage(
 				`Use the outcomes skill (read skill://outcomes first) for this request about the Outcomes tree:\n\n${request}`,
 			);
+		},
+	});
+
+	pi.registerCommand("next", {
+		description: "Run the next stage's skill on this step, in this conversation",
+		handler: async (_args, ctx) => {
+			lastCtx = ctx;
+			const oid = resolveOutcomeForCwd(ctx.cwd);
+			if (!oid) {
+				ctx.ui.notify("This session is not on a step. Bind one first (/outcomes).", "warning");
+				return;
+			}
+			const res = runCli(["--json", "next", oid, "--here", "--source", "chat"]);
+			if (!res.ok) {
+				ctx.ui.notify(res.stderr.replace(/^error:\s*/, "") || "Could not ask for the next stage.", "warning");
+				return;
+			}
+			deliverDue(ctx);
 		},
 	});
 

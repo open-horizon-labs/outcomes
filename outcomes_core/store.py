@@ -10,17 +10,24 @@ Storage layout inside the Outcome Store repo:
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
 import re
 import subprocess
+import tempfile
 import threading
 import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
+
+try:  # POSIX; the lock that keeps two processes from taking one request is skipped elsewhere
+    import fcntl
+except ImportError:  # pragma: no cover
+    fcntl = None  # type: ignore[assignment]
 
 VALID_STATUSES = ("active", "paused", "blocked", "needs_judgment", "done", "archived")
 VALID_DISPOSITIONS = ("provisional", "candidate", "selected", "rejected", "deferred")
@@ -155,6 +162,29 @@ class OutcomeStore:
                 _git(self.root, "commit", "-m", "Initialize outcomes store", check=False)
 
     # -- Revision & Git helpers -------------------------------------------------
+
+    @contextlib.contextmanager
+    def exclusive(self) -> Iterator[None]:
+        """Hold the store against every other process (and thread) until the block ends.
+
+        Re-entrant. For a decision that reads the tree and then writes it, such as taking
+        a request, which must happen once however many processes ask at the same moment.
+        """
+        with self._lock:
+            depth = getattr(self, "_exclusive_depth", 0)
+            fd = None
+            if depth == 0 and fcntl is not None:
+                # Beside the tree, not in it: the tree is a git repository that is shared.
+                name = "outcomes-" + hashlib.sha1(str(self.root).encode("utf-8")).hexdigest()[:16] + ".lock"
+                fd = os.open(os.path.join(tempfile.gettempdir(), name), os.O_CREAT | os.O_RDWR, 0o600)
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            self._exclusive_depth = depth + 1
+            try:
+                yield
+            finally:
+                self._exclusive_depth = depth
+                if fd is not None:
+                    os.close(fd)
 
     def revision(self) -> int:
         with self._lock:
@@ -611,7 +641,6 @@ class OutcomeStore:
             current_rev = self._check_cas(expected_revision)
             node = self._read_node(outcome_id)
             old_status = node.get("status")
-
             if title is not None:
                 if not title.strip():
                     raise ValidationError("Outcome title must be non-empty.")
@@ -737,6 +766,66 @@ class OutcomeStore:
             pack_path = self._write_pack(outcome_id)
             rev = self._bump_revision(current_rev, f"outcome: stage {outcome_id} -> {target}", [path, pack_path])
             return {"revision": rev, "outcome": node, "ohStage": target}
+
+    # -- Requests to a step's agent, and autopilot -------------------------------
+
+    def _write_node(self, outcome_id: str, node: Dict[str, Any], message: str, current_rev: int) -> int:
+        node["updatedAt"] = utc_now()
+        path = self._node_path(outcome_id)
+        _atomic_write(path, json.dumps(node, indent=2, sort_keys=True) + "\n")
+        pack_path = self._write_pack(outcome_id)
+        return self._bump_revision(current_rev, message, [path, pack_path])
+
+    def request_run(
+        self,
+        outcome_id: str,
+        *,
+        kind: str,
+        text: str,
+        stage: str = "",
+        source: str = "",
+    ) -> Dict[str, Any]:
+        """Write a request on a step for the agent working on it: `text` is what that agent is told.
+
+        One request lives on a step at a time. Asking again for what is still waiting (the
+        same kind and stage) changes nothing, so a second click does not skip a stage.
+        """
+        with self.exclusive():
+            current_rev = self._check_cas(None)
+            node = self._read_node(outcome_id)
+            waiting = node.get("request")
+            if (
+                waiting
+                and not waiting.get("takenAt")
+                and waiting.get("kind") == kind
+                and (waiting.get("stage") or "") == stage
+            ):
+                return {"created": False, "request": waiting, "revision": current_rev}
+            now = utc_now()
+            req: Dict[str, Any] = {
+                "id": uuid.uuid4().hex[:10],
+                "kind": kind,
+                "stage": stage,
+                "text": text,
+                "source": source,
+                "at": now,
+            }
+            node["request"] = req
+            rev = self._write_node(outcome_id, node, f"outcome: request {kind} {outcome_id}", current_rev)
+            return {"created": True, "request": req, "revision": rev}
+
+    def take_request(self, outcome_id: str, taken_by: str = "") -> Optional[Dict[str, Any]]:
+        """Take the request waiting on a step: it is handed out once, to whoever asks first."""
+        with self.exclusive():
+            current_rev = self._check_cas(None)
+            node = self._read_node(outcome_id)
+            req = node.get("request")
+            if not req or req.get("takenAt"):
+                return None
+            req["takenAt"] = utc_now()
+            req["takenBy"] = taken_by
+            self._write_node(outcome_id, node, f"outcome: take request {outcome_id}", current_rev)
+            return dict(req)
 
     def record_adversarial_check(
         self,

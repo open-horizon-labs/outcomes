@@ -872,6 +872,7 @@ local function renderFocusCard(parent: any, n: any, stages: { any }, ui: PaneUI)
 	if curIdx < #stages and not n.isDone then
 		local nextBtn = kit.el(pipeRow, "next", "button", {
 			class = "oc-btn oc-btn-ghost oc-btn-sm oc-next-btn",
+			disabled = (n.requestNote or "") ~= "",
 			on = {
 				click = function(u)
 					u.send("svc", "advance_stage", n.id)
@@ -880,6 +881,11 @@ local function renderFocusCard(parent: any, n: any, stages: { any }, ui: PaneUI)
 		})
 		kit.el(nextBtn, "t", "span", { text = "Next" })
 		kit.el(nextBtn, "i", "span", { class = "oc-btn-ic", svg = SVG_ARROW_R })
+	end
+
+	-- What the agent has been asked and has not picked up yet
+	if n.requestNote and n.requestNote ~= "" and not n.isDone then
+		kit.el(card, "request", "div", { class = "oc-request", text = n.requestNote })
 	end
 
 	-- Restrained 3-control primary action bar

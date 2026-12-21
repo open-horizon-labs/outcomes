@@ -28,7 +28,9 @@ aim → problem-space → problem-statement → problem-weave → solution-space
 
 Tern shows them as five: **Aim**, **Problem** (the three problem stages), **Solution**, **Build**, **Ship**.
 
-**The stage follows the skills.** The skills keep their working notes in `.oh/<session>.md`. In an `omp` session bound to a step, the extension reads the newest of those files at the end of each turn and sets the step's stage from the phase it has reached. You can also set it yourself: click a stage or **Next** in Tern, `outcomes stage STEP next`, or the `outcome_tree` tool's `stage` action.
+**The stage follows the skills.** The skills keep their working notes in `.oh/<session>.md`. In an `omp` session bound to a step, the extension reads the newest of those files at the end of each turn and sets the step's stage from the phase it has reached. You can also set it yourself: click a stage in Tern, `outcomes stage STEP next`, or the `outcome_tree` tool's `stage` action.
+
+**Next runs the next stage.** When an agent is working on a step, **Next** in Tern asks that agent to run the skill of the stage after the step's current one, in the conversation it already has. The same ask is `outcomes next STEP`, or `/next` typed in the agent's own chat. The request shows on the step as waiting until the agent picks it up, which it does by itself, even when it is idle and nothing is typed. When no agent is working on the step, **Next** only moves the stage label, as before, and `outcomes next` says so and changes nothing.
 
 **What each skill settles lands on the step.** The skills answer the same questions an S&T step asks:
 
@@ -99,7 +101,7 @@ Run it again any time; what is already there is left alone. `--dry-run` lists wh
 - **`outcomes_core/`** — Python 3.9+, standard library only. The Git-backed outcome store (N-level steps, the *selected* gate, a revision file other tools watch, notes and steers, append-only checkpoints, an archive guard for dirty worktrees, context packs); worktree hydration (`git worktree` plus `mise`, venv and skills; `ovnfs` optional); the session registry; capability-tagged dispatch; the Tether client.
 - **`tern-plugin/`** — Tern plugin (`plugin.toml`, `host.luau` service, `ui.luau` + `pane.css` client UI, `window.luau` commands): the Outcomes block with a **Tree** view (done steps hidden until **Show done** or `h`) and a **Map** view (`m`), the focused step's card with its stage, an agent at every step, and adding sub-steps.
 - **`omp-extension/`** — `omp` plugin: `/outcomes` alone and `Alt+O` open the tree overlay, and `/outcomes` followed by a request hands that request to the agent with the skill; a widget above the editor shows the bound step; `/outcome-bind` and `/outcome-split`; the `outcome_tree` tool (it can also bind the session to a step); a note on the turn whenever a stage skill runs (`aim`, `problem-statement`, `solution-space`, `ship`…) saying what that stage writes to the tree, so the stock skills stay unchanged; context pack injection; session recording and a checkpoint at the end of each turn; the `outcomes` skill.
-- **`cli/outcomes.py`** — the headless CLI, text or `--json`: `list`, `detail`, `add`, `edit`, `steer`, `promote`, `sufficiency`, `stage`, `adversarial`, `checkpoint`, `session-record`, `pack`, `hydrate`, `launch`, `agent-tabs`, `step-tabs`, `attach`, `archive`, `match-cwd`, `match-pane`, `dispatch-plan`, `swarm` (`peers`, `add`, `continue`, `pair`, `move`), `continue`.
+- **`cli/outcomes.py`** — the headless CLI, text or `--json`: `list`, `detail`, `add`, `edit`, `steer`, `promote`, `sufficiency`, `stage`, `next`, `adversarial`, `checkpoint`, `session-record`, `pack`, `hydrate`, `launch`, `agent-tabs`, `step-tabs`, `attach`, `archive`, `match-cwd`, `match-pane`, `dispatch-plan`, `swarm` (`peers`, `add`, `continue`, `pair`, `move`), `continue`.
 
 ## Install
 
