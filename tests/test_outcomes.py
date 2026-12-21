@@ -38,6 +38,7 @@ from outcomes_core import (
     build_dispatch_plan,
     hydrate_outcome,
     inspect_tern_panes,
+    step_showing,
     resolve_omp_bin,
     resolve_session_state,
     window_agent_tabs,
@@ -485,6 +486,33 @@ class OutcomeCoreTests(unittest.TestCase):
 
         self.assertEqual([t["paneId"] for t in window_agent_tabs(panes, "2")], ["201"])
         self.assertEqual(window_agent_tabs(panes, "7"), [])
+
+    def test_step_showing_is_the_one_open_in_the_pane_nearest_the_agent(self) -> None:
+        def pane(pid, program, title, window="", tab=1, on_screen=True):
+            return {"paneId": pid, "windowKey": window, "program": program, "title": title, "live": True,
+                    "tabNumber": tab, "onScreen": on_screen, "focused": False}
+
+        nodes = [
+            {"id": "daily", "title": "Test daily flow", "status": "active"},
+            {"id": "other", "title": "Ship the thing", "status": "active"},
+            {"id": "old-twin", "title": "Test daily flow", "status": "archived"},
+        ]
+        panes = {
+            "1": pane("1", "omp", "AGENT: work", tab=2),
+            "2": pane("2", "outcomes.tree", "Outcomes · Test daily flow", tab=2),
+            "3": pane("3", "outcomes.tree", "Outcomes · Ship the thing", window="9"),
+        }
+        # The pane in the agent's own tab wins over one in another window; an archived twin is ignored.
+        shown = step_showing(panes, nodes, "1")
+        self.assertEqual((shown["where"], shown["paneId"], [n["id"] for n in shown["steps"]]), ("beside", "2", ["daily"]))
+        # Asked from another window's agent, that window's pane is the one meant.
+        panes["4"] = pane("4", "omp", "AGENT: other", window="9", tab=5)
+        shown = step_showing(panes, nodes, "4")
+        self.assertEqual((shown["where"], [n["id"] for n in shown["steps"]]), ("window", ["other"]))
+        # A pane on the tree's top level is open on no step; with no pane there is nothing to mean.
+        panes["2"]["title"] = "Outcomes"
+        self.assertEqual(step_showing(panes, nodes, "1")["steps"], [])
+        self.assertEqual(step_showing({"1": panes["1"]}, nodes, "1")["where"], "none")
 
     def test_session_registry_moves_a_tab_between_steps(self) -> None:
         sid = self._pane_session_id(501)

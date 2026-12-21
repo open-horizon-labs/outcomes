@@ -30,6 +30,7 @@ from outcomes_core import (  # noqa: E402
     discover_hosts,
     hydrate_outcome,
     inspect_tern_panes,
+    step_showing,
     resolve_omp_bin,
     resolve_session_state,
     resolve_tern_bin,
@@ -935,6 +936,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_attach.add_argument("id")
     p_attach.add_argument("--pane-id", required=True, help="Tern pane the agent runs in (see `agent-tabs`)")
 
+    p_show = sub.add_parser("showing", help="The step open in the user's Outcomes pane: what they mean by \"this one\"")
+    p_show.add_argument("pane_id", nargs="?", default=os.environ.get("TERN_PANE", ""),
+                        help="The asking agent's own Tern pane (default: $TERN_PANE); the Outcomes pane nearest to it is read")
     p_mpane = sub.add_parser("match-pane", help="Resolve the step a Tern pane's agent serves")
     p_mpane.add_argument("pane_id", nargs="?", default=os.environ.get("TERN_PANE", ""))
 
@@ -1271,6 +1275,29 @@ def main(argv: Optional[List[str]] = None) -> int:
                 if args.json
                 else f"{payload['paneTitle'] or 'The agent in that tab'} now works on {payload['title']}"
             )
+            return 0
+
+        if args.cmd == "showing":
+            shown = step_showing(inspect_tern_panes(), store.list_nodes(include_archived=True), args.pane_id.strip())
+            steps = [{"id": n["id"], "title": n.get("title"), "status": n.get("status"), "stage": n.get("ohStage")}
+                     for n in shown["steps"]]
+            if args.json:
+                print(json.dumps({"where": shown["where"], "paneId": shown["paneId"], "steps": steps}))
+                return 0 if len(steps) == 1 else 1
+            place = {"beside": "the Outcomes pane beside this agent", "window": "the Outcomes pane in this window",
+                     "elsewhere": "an Outcomes pane in another window"}.get(shown["where"])
+            if place is None:
+                print("No Outcomes pane is open in Tern, so there is no step to call \"this one\".", file=sys.stderr)
+                return 1
+            if not steps:
+                print(f"{place[0].upper()}{place[1:]} is not open on a step.", file=sys.stderr)
+                return 1
+            for step in steps:
+                print(f"{step['id']}\t{step['title']}\t{step['status']}, {step['stage']}")
+            if len(steps) > 1:
+                print(f"{place[0].upper()}{place[1:]} is open on a title that {len(steps)} steps share; ask which.", file=sys.stderr)
+                return 1
+            print(f"open in {place}", file=sys.stderr)
             return 0
 
         if args.cmd == "match-pane":

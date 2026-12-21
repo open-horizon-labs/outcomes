@@ -131,6 +131,32 @@ outcomes checkpoint STEP_ID --session-id "SESSION_ID" \
   --next "What you will do once it is answered"
 ```
 
+## Which step the user means
+
+The user talks to you about steps without ids: "this one", "the open one",
+"close this", "pause that outcome". They mean the step open in their Outcomes
+pane. Find it before you act:
+
+```sh
+outcomes showing            # prints: STEP_ID <tab> title <tab> state, stage
+```
+
+It reads the Outcomes pane beside you (same tab, else same window). One line
+back: that is the step. Nothing or several lines back: say what you found and
+ask which step they mean, by title; do not guess. Without a pane, "this one"
+is the step this session is bound to, if any.
+
+Then do what they asked and answer with the step's title, never the bare id,
+so they can see you took the right one, and say how to undo it:
+
+```sh
+outcomes steer STEP_ID steer "Their words, as they said them"   # record the decision first
+outcomes archive STEP_ID --status done      # "close", "done", "finish": stays in the tree as done
+outcomes edit STEP_ID --status active       # "reopen", "open it again"
+outcomes steer STEP_ID pause "Why"          # "park", "pause", "not now"
+outcomes archive STEP_ID                    # "drop", "remove", "archive": hidden from the tree
+```
+
 ## 7. Keep going on another machine
 
 When the user says to keep going, continue, or move this work on or to another

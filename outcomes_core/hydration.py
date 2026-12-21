@@ -10,7 +10,7 @@ import subprocess
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 _SESSION_FILE_ID_RE = re.compile(r"_([0-9a-fA-F-]{8,})\.jsonl$")
 # Icon-font glyphs omp puts in front of a title; a menu drawn in another font shows them as boxes.
@@ -287,6 +287,7 @@ def _parse_tern_inspect_payload(data: Dict[str, Any], panes: Dict[str, Dict[str,
         panes[pid] = {
             "paneId": pid,
             "windowKey": window_key,
+            "program": str(p.get("program") or ""),
             "title": str(p.get("title") or ""),
             "cwd": str(p.get("cwd") or ""),
             "exited": p.get("exited"),
@@ -306,6 +307,7 @@ def _parse_tern_inspect_payload(data: Dict[str, Any], panes: Dict[str, Dict[str,
                     panes[pid] = {
                         "paneId": pid,
                         "windowKey": window_key,
+                        "program": str(blk.get("program") or ""),
                         "title": str(blk.get("title") or ""),
                         "cwd": str(blk.get("cwd") or ""),
                         "exited": blk.get("exited"),
@@ -321,6 +323,49 @@ def _parse_tern_inspect_payload(data: Dict[str, Any], panes: Dict[str, Dict[str,
                     onScreen=bool(sess.get("shown")) and bool(tab.get("shown")),
                     focused=bool(blk.get("focused")),
                 )
+
+
+OUTCOMES_PANE_PROGRAM = "outcomes.tree"
+_OUTCOMES_PANE_TITLE = "Outcomes · "  # then the title of the step the pane is open on
+
+
+def step_showing(
+    live_panes: Dict[str, Dict[str, Any]],
+    nodes: Sequence[Dict[str, Any]],
+    pane_id: str = "",
+) -> Dict[str, Any]:
+    """The step the user has open in their Outcomes pane: what they mean by "this one".
+
+    Takes the Outcomes pane nearest to `pane_id` (the asking agent's own pane): in
+    the same tab, else the same window, else on screen anywhere, else any. The pane
+    says which step it is open on in its title, so the step is found by title; steps
+    that are not archived win when several share it.
+
+    Returns `where` (`beside`, `window`, `elsewhere`, or `none` when no Outcomes
+    pane is open), the pane's id, and `steps`: one when it is clear, none when the
+    pane is not open on a step, several when the title is not unique.
+    """
+    mine = live_panes.get(str(pane_id)) if pane_id else None
+
+    def nearness(p: Dict[str, Any]) -> int:
+        if mine and (p.get("windowKey") or "") == (mine.get("windowKey") or ""):
+            return 0 if p.get("tabNumber") == mine.get("tabNumber") else 1
+        return 2
+
+    found = [p for p in live_panes.values() if p.get("live") and p.get("program") == OUTCOMES_PANE_PROGRAM]
+    if not found:
+        return {"where": "none", "paneId": None, "steps": []}
+    found.sort(key=lambda p: (nearness(p), not p.get("onScreen"), not p.get("focused")))
+    pane = found[0]
+    title = pane.get("title") or ""
+    wanted = title[len(_OUTCOMES_PANE_TITLE):].strip() if title.startswith(_OUTCOMES_PANE_TITLE) else ""
+    steps = [n for n in nodes if wanted and (n.get("title") or "").strip() == wanted]
+    live = [n for n in steps if n.get("status") != "archived"]
+    return {
+        "where": ("beside", "window", "elsewhere")[nearness(pane)],
+        "paneId": pane["paneId"],
+        "steps": live or steps,
+    }
 
 
 def window_agent_tabs(
