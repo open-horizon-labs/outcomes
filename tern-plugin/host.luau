@@ -110,6 +110,10 @@ type State = {
 	-- Tabs open and close without the store changing, so the watcher asks again every few ticks.
 	tabsTick: number?,
 	tabsBusy: boolean?,
+	workers: { [string]: { any } },
+	workersBelow: { [string]: { any } },
+	workersRaw: string?,
+	workersBusy: boolean?,
 	lastRetired: { id: string, title: string, note: string? }?,
 	undoTimer: TimerHandle?,
 	-- Wrap-ups whose agent tab is waiting to be closed (see `closeWrappedTabs`)
@@ -196,6 +200,14 @@ local function isDone(n: OutcomeNode): boolean
 	return n.status == "done" or n.status == "archived"
 end
 
+local function isClosed(n: OutcomeNode): boolean
+	return isDone(n) or n.disposition == "rejected"
+end
+
+local function isBuilding(n: OutcomeNode): boolean
+	return not isClosed(n) and n.status ~= "paused" and nodeStage(n) == "execute" and n.disposition ~= "deferred"
+end
+
 local function needsAttention(n: OutcomeNode): boolean
 	local cp = nodeCheckpoint(n)
 	return n.status == "blocked"
@@ -222,7 +234,7 @@ local function nodeDecisionPrompt(n: OutcomeNode): string
 end
 
 local function sortWeight(n: OutcomeNode): number
-	if isDone(n) then
+	if isClosed(n) then
 		return 4
 	elseif n.status == "paused" then
 		return 3
@@ -264,12 +276,14 @@ end
 
 local function findFirstDecision(state: State, rootId: string): OutcomeNode?
 	for _, c in getChildren(state, rootId) do
-		if needsAttention(c) and not isDone(c) then
-			return c
-		end
-		local deeper = findFirstDecision(state, c.id)
-		if deeper then
-			return deeper
+		if not isClosed(c) then
+			if needsAttention(c) then
+				return c
+			end
+			local deeper = findFirstDecision(state, c.id)
+			if deeper then
+				return deeper
+			end
 		end
 	end
 	return nil
@@ -278,7 +292,7 @@ end
 local function countPendingDecisions(state: State, rootId: string): number
 	local total = 0
 	for _, c in getChildren(state, rootId) do
-		if not isDone(c) then
+		if not isClosed(c) then
 			if needsAttention(c) then
 				total += 1
 			end
@@ -288,30 +302,72 @@ local function countPendingDecisions(state: State, rootId: string): number
 	return total
 end
 
-local function countDescendants(state: State, rootId: string): (number, number)
-	local total, doneCount = 0, 0
+local function countDescendants(state: State, rootId: string): (number, number, number)
+	local total, doneCount, closedCount = 0, 0, 0
 	for _, c in getChildren(state, rootId) do
-		total += 1
-		if isDone(c) then
-			doneCount += 1
+		if isClosed(c) then
+			closedCount += 1
 		end
-		local st, sd = countDescendants(state, c.id)
-		total += st
-		doneCount += sd
+		if c.disposition ~= "rejected" then
+			total += 1
+			if isDone(c) then
+				doneCount += 1
+			end
+			local st, sd, sc = countDescendants(state, c.id)
+			total += st
+			doneCount += sd
+			closedCount += sc
+		end
 	end
-	return total, doneCount
+	return total, doneCount, closedCount
 end
 
-local function hasLiveDescendant(state: State, rootId: string): boolean
-	for _, c in getChildren(state, rootId) do
-		if c.session and c.session.hasLivePane then
-			return true
-		end
-		if hasLiveDescendant(state, c.id) then
-			return true
+local function workingCount(workers: { any }?): number
+	local count = 0
+	if workers then
+		for _, worker in workers do
+			if worker.working then
+				count += 1
+			end
 		end
 	end
-	return false
+	return count
+end
+
+local function rollUpWorkers(state: State)
+	local below: { [string]: { any } } = {}
+	for id, workers in state.workers do
+		local node = state.byId[id]
+		if node then
+			for _, worker in workers do
+				worker.stepTitle = node.title
+			end
+		end
+		while node and not isClosed(node) and node.parentId and node.parentId ~= "" do
+			local parent = state.byId[node.parentId]
+			if not parent or isClosed(parent) then
+				break
+			end
+			local group = below[parent.id]
+			if not group then
+				group = {}
+				below[parent.id] = group
+			end
+			for _, worker in workers do
+				table.insert(group, worker)
+			end
+			node = parent
+		end
+	end
+	for _, group in below do
+		table.sort(group, function(a, b)
+			if a.working ~= b.working then
+				return a.working
+			end
+			return a.paneId < b.paneId
+		end)
+	end
+	state.workersBelow = below
 end
 
 local function buildAncestors(state: State, nodeId: string?): { any }
@@ -338,6 +394,10 @@ local function buildAncestors(state: State, nodeId: string?): { any }
 			stage = stageLabel(stId),
 			stageId = stId,
 			status = a.status or "active",
+			isClosed = isClosed(a),
+			isBuilding = isBuilding(a),
+			working = workingCount(state.workers[a.id]),
+			workingBelow = workingCount(state.workersBelow[a.id]),
 			depth = i - 1,
 		})
 	end
@@ -350,7 +410,7 @@ local function seedDefaults(state: State)
 	for _, n in state.nodes do
 		if state.expanded[n.id] == nil then
 			local kids = getChildren(state, n.id)
-			if #kids > 0 and not isDone(n) then
+			if #kids > 0 and not isClosed(n) then
 				state.expanded[n.id] = true
 			end
 		end
@@ -419,7 +479,7 @@ local function serializeNode(state: State, n: OutcomeNode, includeChildren: bool
 	local hiddenDone = 0
 	if includeChildren then
 		for _, child in kids do
-			if state.showDone or not isDone(child) then
+			if state.showDone or not isClosed(child) then
 				table.insert(serializedKids, serializeNode(state, child, true, depth + 1))
 			else
 				hiddenDone += 1
@@ -456,6 +516,7 @@ local function serializeNode(state: State, n: OutcomeNode, includeChildren: bool
 		status = n.status or "active",
 		disposition = n.disposition or "",
 		isDone = isDone(n),
+		isClosed = isClosed(n),
 		needsAttention = needsAttention(n),
 		strategy = n.strategy or "",
 		tactic = n.tactic or "",
@@ -474,9 +535,12 @@ local function serializeNode(state: State, n: OutcomeNode, includeChildren: bool
 		autopilot = n.autopilot == true,
 		autopilotWait = n.autopilotWait or "",
 		hasLivePane = sess.hasLivePane == true,
-		hasLiveDescendant = hasLiveDescendant(state, n.id),
 		hasExistingSession = sess.hasExisting == true,
-		working = sess.working == true,
+		isBuilding = isBuilding(n),
+		workers = state.workers[n.id] or tern.json.array(),
+		workersBelow = if not isExp then state.workersBelow[n.id] or tern.json.array() else tern.json.array(),
+		working = workingCount(state.workers[n.id]),
+		workingBelow = workingCount(state.workersBelow[n.id]),
 		sessionSummary = sess.summary or "",
 		lastDecision = cp.lastDecision or "",
 		openBlocker = cp.openBlocker or "",
@@ -499,33 +563,35 @@ local function buildModel(state: State): any
 	local focused = state.zoomId and state.byId[state.zoomId] or nil
 
 	local allDecisions = tern.json.array()
-	for _, n in state.nodes do
-		if needsAttention(n) and not isDone(n) then
-			local parentTitle = ""
-			if n.parentId and state.byId[n.parentId] then
-				parentTitle = state.byId[n.parentId].title
+	local function addDecisions(nodes: { OutcomeNode }, parentTitle: string)
+		for _, n in nodes do
+			if not isClosed(n) then
+				if needsAttention(n) then
+					table.insert(allDecisions, {
+						id = n.id,
+						title = n.title,
+						parentTitle = parentTitle,
+						decisionPrompt = nodeDecisionPrompt(n),
+					})
+				end
+				addDecisions(getChildren(state, n.id), n.title)
 			end
-			table.insert(allDecisions, {
-				id = n.id,
-				title = n.title,
-				decisionPrompt = nodeDecisionPrompt(n),
-				parentTitle = parentTitle,
-			})
 		end
 	end
+	addDecisions(roots, "")
 
-	-- Done steps (and the subtrees under them) stay out of the tree and the map
-	-- unless asked for; `doneInScope` tells the UI how many there are to reveal.
+	-- Closed steps and their branches remain available on request, not in active work.
 	local scopeNodes = focused and getChildren(state, focused.id) or roots
-	local doneInScope = 0
+	local closedInScope = 0
 	local branchNodes = tern.json.array()
 	for _, child in scopeNodes do
-		local _, doneBelow = countDescendants(state, child.id)
-		doneInScope += doneBelow
-		if isDone(child) then
-			doneInScope += 1
+		if isClosed(child) then
+			closedInScope += 1
+		else
+			local _, _, closedBelow = countDescendants(state, child.id)
+			closedInScope += closedBelow
 		end
-		if state.showDone or not isDone(child) then
+		if state.showDone or not isClosed(child) then
 			table.insert(branchNodes, serializeNode(state, child, true, 0))
 		end
 	end
@@ -537,7 +603,7 @@ local function buildModel(state: State): any
 		table.insert(mapRoots, serializeNode(state, focused, true, 0))
 	else
 		for _, r in roots do
-			if state.showDone or not isDone(r) then
+			if state.showDone or not isClosed(r) then
 				table.insert(mapRoots, serializeNode(state, r, true, 0))
 			end
 		end
@@ -560,7 +626,7 @@ local function buildModel(state: State): any
 		stepTabs = if state.stepTabs and focused and state.stepTabs.id == focused.id then state.stepTabs.repos else tern.json.array(),
 		viewMode = state.viewMode,
 		showDone = state.showDone,
-		doneInScope = doneInScope,
+		closedInScope = closedInScope,
 		rootCount = #roots,
 		totalNodes = #state.nodes,
 		zoomId = focused and focused.id or "",
@@ -609,6 +675,30 @@ local function fetchStepTabs(state: State, cx: BlockCx)
 	end)
 end
 
+-- Pane activity changes without a store revision. Refresh just the worker snapshot.
+local function fetchWorkers(state: State, cx: BlockCx)
+	if state.workersBusy or state.unmounted then
+		return
+	end
+	state.workersBusy = true
+	tern.process.run({ "python3", state.cliPath, "--store", state.storePath, "--json", "workers" }, nil, function(res)
+		state.workersBusy = false
+		if state.unmounted then
+			return
+		end
+		local raw = if res.status == 0 then res.stdout else ""
+		if raw == state.workersRaw then
+			return
+		end
+		local ok, decoded = pcall(tern.json.decode, raw)
+		local workers = if ok and type(decoded) == "table" and type(decoded.workers) == "table" then decoded.workers else {}
+		state.workersRaw = raw
+		state.workers = workers
+		rollUpWorkers(state)
+		cx:render()
+	end)
+end
+
 -- Forward declaration
 local refresh: (state: State, cx: BlockCx, preferredZoomId: string?) -> ()
 
@@ -639,6 +729,7 @@ refresh = function(state: State, cx: BlockCx, preferredZoomId: string?)
 			state.here = type(decoded.here) == "string" and decoded.here or ""
 			state.tetherOnline = decoded.tetherOnline == true
 			rebuildIndex(state)
+			rollUpWorkers(state)
 			reconcileZoom(state, preferredZoomId)
 			cx:status("idle", { msg = string.format("%d steps", #state.nodes) })
 			cx:render()
@@ -1334,6 +1425,9 @@ local function scheduleWatcher(state: State, cx: BlockCx)
 			refresh(state, cx, state.zoomId)
 		end
 		state.tabsTick = ((state.tabsTick or 0) + 1) % 6
+		if state.tabsTick % 2 == 0 then
+			fetchWorkers(state, cx)
+		end
 		if state.tabsTick == 0 and state.zoomId and not state.tabsBusy and not state.loading then
 			fetchStepTabs(state, cx)
 		end
@@ -1362,6 +1456,8 @@ tern.block.define("tree", {
 			showDone = type(saved) == "table" and saved.showDone == true,
 			expanded = {},
 			busyId = nil,
+			workers = {},
+			workersBelow = {},
 			agentChoice = nil,
 			choiceSeq = 0,
 			lastRetired = nil,
@@ -1373,6 +1469,7 @@ tern.block.define("tree", {
 			unmounted = false,
 		}
 		refresh(state, cx, state.zoomId)
+		fetchWorkers(state, cx)
 		scheduleWatcher(state, cx)
 		return state
 	end,
@@ -1417,16 +1514,14 @@ tern.block.define("tree", {
 			state.windowKey = windowKey
 		end
 
-		if action == "focus_tab" then
-			if val ~= "" then
-				local argv = { "tern", "focus", val }
-				if state.windowKey then
-					table.insert(argv, "--window")
-					table.insert(argv, state.windowKey)
-				end
-				tern.process.run(argv, nil, function(res)
+		if action == "focus_worker" then
+			local oid, pane, sid = string.match(val, "^([^:]+):(%d+):([^:]+)$")
+			if oid and pane and sid then
+				tern.process.run({ "python3", state.cliPath, "--store", state.storePath, "focus-worker", oid, pane, sid }, nil, function(res)
 					if res.status ~= 0 then
-						cx:toast("error", "Could not open that tab", friendlyError(res.stderr, "The tab may have closed."))
+						cx:toast("warning", "Could not focus that worker", friendlyError(res.stderr, "The worker may have closed."))
+						fetchWorkers(state, cx)
+						fetchStepTabs(state, cx)
 					end
 				end)
 			end

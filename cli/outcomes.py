@@ -512,20 +512,68 @@ def _launch_omp(
     return subprocess.call(info["cmd"], cwd=info["cwd"], env={**os.environ, **info["env"]})
 
 
+def _worker_owners(panes: Dict[str, Dict[str, Any]]) -> Dict[str, str]:
+    """Only a live, registered pane still running the registered conversation is a worker."""
+    registry = SessionRegistry(default_sessions_path())
+    sessions = registry.all()
+    owners = registry.pane_owners(sessions)
+    return {
+        pane_id: owner
+        for pane_id, owner in owners.items()
+        if (pane := panes.get(pane_id)) and pane["live"] and (sid := pane.get("sessionId"))
+        and any(e.get("paneId") == pane_id and e.get("sessionId") == sid for e in sessions[owner])
+    }
+
+
+def _workers() -> Dict[str, List[Dict[str, Any]]]:
+    panes = inspect_tern_panes()
+    workers: Dict[str, List[Dict[str, Any]]] = {}
+    for pane_id, owner in sorted(_worker_owners(panes).items()):
+        p = panes[pane_id]
+        workers.setdefault(owner, []).append({
+            "outcomeId": owner,
+            "paneId": pane_id,
+            "sessionId": p["sessionId"],
+            "title": p.get("tabName") or p["title"],
+            "tab": p.get("tabNumber"),
+            "windowKey": p.get("windowKey") or "",
+            "working": p["working"],
+        })
+    return workers
+
+
+def _focus_worker(outcome_id: str, pane_id: str, session_id: str) -> None:
+    tern_bin = resolve_tern_bin()
+    if not tern_bin:
+        raise OutcomeError("Tern is unavailable.")
+    panes = inspect_tern_panes(tern_bin)
+    if _worker_owners(panes).get(pane_id) != outcome_id or panes[pane_id]["sessionId"] != session_id:
+        raise OutcomeError("That agent closed or changed steps. Pick a worker that is still open.")
+    cmd = [tern_bin, "focus", *_tern_window_args(panes[pane_id].get("windowKey")), pane_id]
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if res.returncode != 0:
+        raise OutcomeError(res.stderr.strip() or "That agent's pane is no longer available.")
+
+
 def _step_tabs(store: OutcomeStore, outcome_id: str, window_key: Optional[str]) -> Dict[str, Any]:
     """The agent tabs open in a window that serve a step or any step beneath it, by repo then step."""
     node = store.get_node(outcome_id)
-    titles = {node["id"]: str(node.get("title") or node["id"])}
-    for d in store.descendants_of(outcome_id):
-        titles[d["id"]] = str(d.get("title") or d["id"])
-    owners = SessionRegistry(default_sessions_path()).pane_owners()
+    root_title = str(node.get("title") or outcome_id)
+    titles = {}
+    if node["disposition"] != "rejected":
+        titles[outcome_id] = root_title
+        for d in store.descendants_of(outcome_id):
+            if d["disposition"] != "rejected" and d["parentId"] in titles:
+                titles[d["id"]] = str(d.get("title") or d["id"])
+    panes = inspect_tern_panes()
+    owners = _worker_owners(panes)
     win = os.environ.get("TERN_WINDOW_KEY", "") if window_key is None else window_key
     tabs = []
-    for t in window_agent_tabs(inspect_tern_panes(), win, owners):
+    for t in window_agent_tabs(panes, win, owners):
         if t["outcomeId"] in titles:
             t["outcomeTitle"] = titles[t["outcomeId"]]
             tabs.append(t)
-    return {"outcomeId": outcome_id, "title": titles[outcome_id], "repos": group_tabs_by_repo(tabs)}
+    return {"outcomeId": outcome_id, "title": root_title, "repos": group_tabs_by_repo(tabs)}
 
 
 def _step_title(store: OutcomeStore, outcome_id: Optional[str]) -> str:
@@ -1107,6 +1155,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_stabs.add_argument("id")
     p_stabs.add_argument("--window", dest="window_key", default=None, help='Tern window key to look in ("" is the first window)')
 
+    sub.add_parser("workers", help="Show live registered workers and whether they are working")
+    p_worker = sub.add_parser("focus-worker", help="Focus an exact existing worker without moving or starting it")
+    p_worker.add_argument("id")
+    p_worker.add_argument("pane_id")
+    p_worker.add_argument("session_id")
+
     p_attach = sub.add_parser("attach", help="Hand an agent tab that is already open to a step")
     p_attach.add_argument("id")
     p_attach.add_argument("--pane-id", required=True, help="Tern pane the agent runs in (see `agent-tabs`)")
@@ -1479,6 +1533,21 @@ def main(argv: Optional[List[str]] = None) -> int:
                 expected_revision=args.expected_revision,
             )
             print(json.dumps(res, indent=2) if args.json else f"{args.status} {args.id} (rev {res['revision']})")
+            return 0
+
+        if args.cmd == "workers":
+            workers = _workers()
+            if args.json:
+                print(json.dumps({"workers": workers}))
+            else:
+                for oid, bound in workers.items():
+                    for worker in bound:
+                        print(f"{oid}\t{worker['paneId']}\t{'working' if worker['working'] else 'open'}")
+            return 0
+
+        if args.cmd == "focus-worker":
+            store.get_node(args.id)
+            _focus_worker(args.id, args.pane_id, args.session_id)
             return 0
 
         if args.cmd == "step-tabs":

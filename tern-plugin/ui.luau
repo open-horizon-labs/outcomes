@@ -100,7 +100,9 @@ local function agentActionLabel(n: any): string
 end
 
 local function statusChipInfo(n: any): (string?, string?)
-	if n.status == "done" then
+	if n.disposition == "rejected" and not n.isDone then
+		return "Not chosen", "muted"
+	elseif n.status == "done" then
 		return "Done", "ok"
 	elseif n.status == "archived" then
 		return "Archived", "muted"
@@ -112,6 +114,61 @@ local function statusChipInfo(n: any): (string?, string?)
 		return "Decision needed", "warn"
 	end
 	return nil, nil
+end
+
+local function activityClass(n: any): string
+	if n.isClosed then
+		return ""
+	elseif n.working > 0 or n.workingBelow > 0 then
+		return " oc-title-working"
+	elseif n.isBuilding then
+		return " oc-title-active"
+	end
+	return ""
+end
+
+local function workerTarget(worker: any): string
+	return worker.outcomeId .. ":" .. tostring(worker.paneId) .. ":" .. worker.sessionId
+end
+
+local function workerName(worker: any): string
+	return if worker.title ~= "" then worker.title else "Tab " .. tostring(worker.tab or worker.paneId)
+end
+
+local function renderWorker(parent: any, worker: any, name: string, duplicate: boolean)
+	local state = if worker.working then "Working" else "Open"
+	local location = if worker.windowKey == "" then "" else " · Window " .. worker.windowKey
+	local qualified = if duplicate then name .. " · Tab " .. tostring(worker.tab or worker.paneId) .. location else name
+	local hint = qualified .. " · " .. state .. " on " .. worker.stepTitle
+	local btn = kit.el(parent, "worker-" .. worker.paneId, "button", {
+		class = "oc-pill-btn oc-worker " .. (if worker.working then "oc-pill-ok" else "oc-pill-muted"),
+		title = hint,
+		["aria-label"] = "Jump to " .. hint,
+		on = {
+			click = function(u)
+				u.send("svc", "focus_worker", workerTarget(worker))
+			end,
+		},
+	})
+	kit.el(btn, "t", "span", { class = "oc-worker-name", text = qualified })
+	kit.el(btn, "i", "span", { class = "oc-worker-icon", svg = SVG_ARROW_R })
+end
+
+local function renderWorkers(parent: any, own: { any }, below: { any }?)
+	local pills = kit.el(parent, "workers", "div", { class = "oc-workers" })
+	local counts: { [string]: number } = {}
+	for _, group in { own, below } do
+		for _, w in group do
+			local name = workerName(w)
+			counts[name] = (counts[name] or 0) + 1
+		end
+	end
+	for _, group in { own, below } do
+		for _, w in group do
+			local name = workerName(w)
+			renderWorker(pills, w, name, counts[name] > 1)
+		end
+	end
 end
 
 -- Menu rows for a step's agent. A step with no agent of its own can use an agent
@@ -212,6 +269,9 @@ end
 -- "pick" (the agent button) offers the tabs, or starts an agent when there are none;
 -- "menu" is the step's whole menu with the tabs and the machines in it.
 local function askAgent(ui: PaneUI, kind: "pick" | "menu", n: any, anchorKey: string, coords: { x: number, y: number }?)
+	if n.disposition == "rejected" then
+		return
+	end
 	if n.hasLivePane and kind == "pick" then
 		ui.send("svc", "launch", n.id)
 		return
@@ -411,8 +471,8 @@ local function buildMapCanvas(mapRoots: { any }, focusedId: string, hoverId: str
 			local x2 = ch.x
 			local y2 = ch.y + ch.h / 2
 			local midX = x1 + (x2 - x1) * 0.52
-			local isAttn = ch.node.needsAttention and not ch.node.isDone
-			local isLive = ch.node.hasLivePane or ch.node.hasLiveDescendant
+			local isAttn = ch.node.needsAttention and not ch.node.isClosed
+			local isLive = ch.node.working > 0 or ch.node.workingBelow > 0
 			local stroke = if isAttn then "var(--warn)" elseif isLive then "var(--ok)" else "var(--l3)"
 			local sw = if isAttn or isLive then "1.9" else "1.45"
 			table.insert(
@@ -448,7 +508,7 @@ local function buildMapCanvas(mapRoots: { any }, focusedId: string, hoverId: str
 		local hitName = "node:" .. n.id
 		local isFocused = n.id == focusedId
 		local isHovered = hoverId == hitName
-		local isAttn = n.needsAttention and not n.isDone
+		local isAttn = n.needsAttention and not n.isClosed
 
 		local fill = if isFocused then "--bg-3" elseif n.isDone then "--bg-1" else "--bg-2"
 		local stroke = if isHovered then "--accent"
@@ -471,7 +531,7 @@ local function buildMapCanvas(mapRoots: { any }, focusedId: string, hoverId: str
 		})
 
 		-- Status indicator dot (top-left of card)
-		local dotFill = if n.hasLivePane then "--ok"
+		local dotFill = if n.working > 0 and not n.isClosed then "--ok"
 			elseif isAttn then "--warn"
 			elseif n.isDone then "--ok"
 			elseif n.status == "paused" then "--t4"
@@ -488,7 +548,8 @@ local function buildMapCanvas(mapRoots: { any }, focusedId: string, hoverId: str
 		})
 
 		-- Stage label (top-left beside dot)
-		local metaText = if isAttn then "Decision"
+		local metaText = if n.disposition == "rejected" and not n.isDone then "Not chosen"
+			elseif isAttn then "Decision"
 			elseif n.isDone then "Done"
 			else (n.stageLabel or "Aim")
 		local metaInk = if isAttn then "--warn"
@@ -523,7 +584,9 @@ local function buildMapCanvas(mapRoots: { any }, focusedId: string, hoverId: str
 
 		-- Title (up to 2 lines)
 		local l1, l2 = wrapTwoLines(n.title or "", 27)
-		local titleInk = if n.isDone then "--t3" else "--t1"
+		local titleInk = if n.isClosed then "--t3"
+			elseif n.working > 0 or n.workingBelow > 0 then "--ok"
+			elseif n.isBuilding then "--accent" else "--t1"
 		table.insert(items, {
 			"text",
 			ln.x + 12,
@@ -637,7 +700,9 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 	local hasKids = #kids > 0
 	local isExpanded = hasKids and (n.expanded == true)
 	local pending = n.pendingDecisions or 0
-	local needsDecision = n.needsAttention and not n.isDone
+	local needsDecision = n.needsAttention and not n.isClosed
+	local hasWorker = not n.isClosed and #n.workers > 0
+	local hasWorkersBelow = not n.isClosed and #n.workersBelow > 0
 
 	-- One state per node. The marker's colour carries it; its shape carries
 	-- structure (a chevron means the step has sub-steps).
@@ -648,9 +713,9 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 		state = "warn"
 	elseif pending > 0 then
 		state = "warn-soft"
-	elseif n.hasLivePane then
+	elseif hasWorker and n.working > 0 then
 		state = "live"
-	elseif n.hasLiveDescendant then
+	elseif n.workingBelow > 0 then
 		state = "live-soft"
 	elseif n.status == "paused" then
 		state = "paused"
@@ -676,7 +741,9 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 	})
 
 	local row = kit.el(branch, "row", "div", {
-		class = hasKids and "oc-row oc-row-parent" or "oc-row",
+		class = "oc-row" .. (if hasKids then " oc-row-parent" else "")
+			.. (if hasWorker or hasWorkersBelow then " oc-row-with-workers" else "")
+			.. (if not n.isClosed and #n.workers + #n.workersBelow > 2 then " oc-row-worker-stack" else ""),
 		swipe = { right = "zoom", left = "agent" },
 		on = {
 			contextmenu = function(u, ev)
@@ -686,8 +753,12 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 				local val = ev.value or ""
 				if string.find(val, "commit right", 1, true) then
 					u.send("svc", "zoom", n.id)
-				elseif string.find(val, "commit left", 1, true) then
-					askAgent(u, "pick", n, rowNode.key, nil)
+				elseif string.find(val, "commit left", 1, true) and not n.isClosed then
+					if hasWorker and #n.workers == 1 then
+						u.send("svc", "focus_worker", workerTarget(n.workers[1]))
+					elseif not hasWorker and not hasWorkersBelow then
+						askAgent(u, "pick", n, rowNode.key, nil)
+					end
 				end
 			end,
 		},
@@ -726,7 +797,7 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 		end
 	end
 
-	kit.el(main, "title", "span", { class = "oc-row-title", text = n.title })
+	kit.el(main, "title", "span", { class = "oc-row-title" .. activityClass(n), text = n.title })
 
 	local total = n.totalDescendants or 0
 	if total > 0 then
@@ -757,18 +828,18 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 		end
 	end
 
-	-- Row end: what needs the user. Done rows say nothing more than their marker; a
-	-- branch names decisions below only while collapsed; a live agent is the row end.
+	if hasWorker or hasWorkersBelow then
+		renderWorkers(row, n.workers, n.workersBelow)
+	end
+
+	-- Decisions remain visible beside the worker control.
 	local noteClass, noteText = nil, nil
-	local agentIsEnd = false
 	if needsDecision then
 		noteClass, noteText = "oc-row-end oc-pill oc-pill-warn", "Decision"
-	elseif pending > 0 and not isExpanded and not n.isDone then
+	elseif pending > 0 and not isExpanded and not n.isClosed then
 		noteClass = "oc-row-end oc-row-note oc-row-note-warn"
 		noteText = pending == 1 and "1 decision" or string.format("%d decisions", pending)
-	elseif n.hasLivePane then
-		agentIsEnd = true
-	elseif n.isDone then
+	elseif n.isClosed then
 		-- marker and dimmed title already say it
 	elseif n.status == "paused" then
 		noteClass, noteText = "oc-row-end oc-row-note", "Paused"
@@ -785,19 +856,19 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 		})
 	end
 
-	-- Otherwise the agent button appears over the row end on hover; it reserves
-	-- no column, so titles keep the width.
-	kit.el(row, "qagent", "button", {
-		class = agentIsEnd and "oc-icon-btn oc-qagent oc-qagent-live" or "oc-icon-btn oc-qagent",
-		svg = SVG_TERM,
-		title = agentActionLabel(n),
-		["aria-label"] = agentActionLabel(n),
-		on = {
-			click = function(u, _ev, btnNode)
-				askAgent(u, "pick", n, btnNode.key, nil)
-			end,
-		},
-	})
+	if not hasWorker and not hasWorkersBelow and not n.isClosed then
+		kit.el(row, "qagent", "button", {
+			class = "oc-icon-btn oc-qagent",
+			svg = SVG_TERM,
+			title = agentActionLabel(n),
+			["aria-label"] = agentActionLabel(n),
+			on = {
+				click = function(u, _ev, btnNode)
+					askAgent(u, "pick", n, btnNode.key, nil)
+				end,
+			},
+		})
+	end
 
 	if isExpanded then
 		local kidsWrap = kit.el(branch, "k", "div", { class = "oc-children" })
@@ -812,7 +883,7 @@ local function renderFocusCard(parent: any, n: any, stages: { any }, ui: PaneUI)
 
 	-- Card Head: Title + optional non-default status pill
 	local head = kit.el(card, "head", "div", { class = "oc-card-head" })
-	kit.el(head, "title", "h2", { class = "oc-card-title", text = n.title })
+	kit.el(head, "title", "h2", { class = "oc-card-title" .. activityClass(n), text = n.title })
 	local chipLabel, chipTone = statusChipInfo(n)
 	if chipLabel then
 		kit.el(head, "status", "span", {
@@ -834,7 +905,7 @@ local function renderFocusCard(parent: any, n: any, stages: { any }, ui: PaneUI)
 	end
 
 	-- Decision callout OR Waiting below jump bar
-	if n.needsAttention and not n.isDone then
+	if n.needsAttention and not n.isClosed then
 		local promptText = (n.decisionPrompt and n.decisionPrompt ~= "") and n.decisionPrompt
 			or (n.openBlocker and n.openBlocker ~= "") and n.openBlocker
 			or "Choose how to proceed on this step."
@@ -851,7 +922,7 @@ local function renderFocusCard(parent: any, n: any, stages: { any }, ui: PaneUI)
 				end,
 			},
 		})
-	elseif n.waitingBelowId and n.waitingBelowId ~= "" then
+	elseif not n.isClosed and n.waitingBelowId and n.waitingBelowId ~= "" then
 		local waitBar = kit.el(card, "wait-below", "button", {
 			class = "oc-wait-bar",
 			on = {
@@ -878,6 +949,7 @@ local function renderFocusCard(parent: any, n: any, stages: { any }, ui: PaneUI)
 		end
 		local stepBtn = kit.el(track, "st-" .. s.id, "button", {
 			class = cls,
+			disabled = n.isClosed,
 			on = {
 				click = function(u)
 					if i ~= curIdx then
@@ -893,7 +965,7 @@ local function renderFocusCard(parent: any, n: any, stages: { any }, ui: PaneUI)
 		end
 		kit.el(stepBtn, "lb", "span", { text = s.label })
 	end
-	if curIdx < #stages and not n.isDone then
+	if curIdx < #stages and not n.isClosed then
 		local nextBtn = kit.el(pipeRow, "next", "button", {
 			class = "oc-btn oc-btn-ghost oc-btn-sm oc-next-btn",
 			disabled = (n.requestNote or "") ~= "",
@@ -908,12 +980,12 @@ local function renderFocusCard(parent: any, n: any, stages: { any }, ui: PaneUI)
 	end
 
 	-- What the agent has been asked and has not picked up yet
-	if n.requestNote and n.requestNote ~= "" and not n.isDone then
+	if n.requestNote and n.requestNote ~= "" and not n.isClosed then
 		kit.el(card, "request", "div", { class = "oc-request", text = n.requestNote })
 	end
 
 	-- Autopilot: the agent runs each stage after the one before, and the reason it stopped
-	if not n.isDone then
+	if not n.isClosed then
 		local autoRow = kit.el(card, "autopilot-row", "div", { class = "oc-auto-row" })
 		local autoLabel = if n.autopilot then "Autopilot on" else "Autopilot off"
 		local autoBtn = kit.el(autoRow, "autopilot", "button", {
@@ -935,21 +1007,21 @@ local function renderFocusCard(parent: any, n: any, stages: { any }, ui: PaneUI)
 	local actions = kit.el(card, "actions", "div", { class = "oc-actions" })
 	local isBusy = model and model.busyId == n.id
 
-	local primaryBtn = kit.el(actions, "agent", "button", {
-		class = n.hasLivePane and "oc-btn oc-btn-live" or "oc-btn oc-btn-primary",
-		disabled = isBusy,
-		on = {
-			click = function(u, _ev, btnNode)
-				askAgent(u, "pick", n, btnNode.key, nil)
-			end,
-		},
-	})
-	if n.hasLivePane then
-		kit.el(primaryBtn, "dot", "span", { class = "oc-live-pulse" })
-	else
+	if not n.isClosed and #n.workers > 0 then
+		renderWorkers(actions, n.workers, nil)
+	elseif n.disposition ~= "rejected" then
+		local primaryBtn = kit.el(actions, "agent", "button", {
+			class = "oc-btn oc-btn-primary",
+			disabled = isBusy,
+			on = {
+				click = function(u, _ev, btnNode)
+					askAgent(u, "pick", n, btnNode.key, nil)
+				end,
+			},
+		})
 		kit.el(primaryBtn, "ic", "span", { class = "oc-btn-ic", svg = SVG_TERM })
+		kit.el(primaryBtn, "lbl", "span", { text = isBusy and "Opening…" or agentActionLabel(n) })
 	end
-	kit.el(primaryBtn, "lbl", "span", { text = isBusy and "Working…" or agentActionLabel(n) })
 
 	local detBtn = kit.el(actions, "details-btn", "button", {
 		class = st.detailsOpen and "oc-btn oc-btn-subtle oc-btn-active" or "oc-btn oc-btn-subtle",
@@ -962,16 +1034,18 @@ local function renderFocusCard(parent: any, n: any, stages: { any }, ui: PaneUI)
 	kit.el(detBtn, "lbl", "span", { text = "Details" })
 	kit.el(detBtn, "ic", "span", { class = "oc-btn-ic", svg = st.detailsOpen and SVG_CHEV_D or SVG_CHEV_R })
 
-	kit.el(actions, "more-btn", "button", {
-		class = "oc-btn oc-btn-subtle oc-btn-icon",
-		svg = SVG_DOTS,
-		["aria-label"] = "More actions",
-		on = {
-			click = function(u, _ev, btnNode)
-				askAgent(u, "menu", n, btnNode.key, nil)
-			end,
-		},
-	})
+	if n.disposition ~= "rejected" then
+		kit.el(actions, "more-btn", "button", {
+			class = "oc-btn oc-btn-subtle oc-btn-icon",
+			svg = SVG_DOTS,
+			["aria-label"] = "More actions",
+			on = {
+				click = function(u, _ev, btnNode)
+					askAgent(u, "menu", n, btnNode.key, nil)
+				end,
+			},
+		})
+	end
 
 	-- Disclosed S&T Reasoning & Context (`Details`)
 	if st.detailsOpen then
@@ -1058,7 +1132,7 @@ local function renderStepTabs(parent: any, repos: any)
 					class = "oc-tabs-row",
 					on = {
 						click = function(u)
-							u.send("svc", "focus_tab", tostring(t.paneId))
+							u.send("svc", "focus_worker", workerTarget(t))
 						end,
 					},
 				})
@@ -1266,7 +1340,7 @@ local function renderTree(ui: PaneUI)
 						end,
 					},
 				})
-				kit.el(ancBtn, "t", "span", { class = "oc-ancestor-title", text = anc.title })
+				kit.el(ancBtn, "t", "span", { class = "oc-ancestor-title" .. activityClass(anc), text = anc.title })
 				kit.el(ancBtn, "s", "span", { class = "oc-ancestor-stage", text = anc.stage })
 				-- Crisp centered vertical connector stem down to next tier / focused card
 				kit.el(spine, "s-" .. ak, "div", { class = "oc-spine-stem", svg = SVG_STEM })
@@ -1334,22 +1408,21 @@ local function renderTree(ui: PaneUI)
 		-- ------------------------------------------------------------ Outline Mode
 		if model.focused then
 			renderFocusCard(body, model.focused, model.stages or {}, ui)
-			renderStepTabs(body, model.stepTabs)
 		end
 
 		local branches = model.branches or {}
-		local doneInScope = model.doneInScope or 0
+		local closedInScope = model.closedInScope or 0
 		local treeSec = kit.el(body, "tree-sec", "section", { class = "oc-tree-section" })
 
-		if #branches > 0 or doneInScope > 0 then
+		if #branches > 0 or closedInScope > 0 then
 			local secHead = kit.el(treeSec, "head", "div", { class = "oc-sec-head" })
 			local label = if model.focused then model.focused.title else "Outcomes"
 			kit.el(secHead, "lbl", "span", { class = "oc-sec-label", text = label })
 			kit.el(secHead, "cnt", "span", { class = "oc-sec-count", text = tostring(#branches) })
-			if doneInScope > 0 then
+			if closedInScope > 0 then
 				kit.el(secHead, "done", "button", {
 					class = "oc-sec-toggle",
-					text = if model.showDone then "Hide done" else string.format("Show %d done", doneInScope),
+					text = if model.showDone then "Hide closed" else string.format("Show %d closed", closedInScope),
 					on = {
 						click = function(u)
 							u.send("svc", "set_show_done", if model.showDone then "0" else "1")
@@ -1364,16 +1437,16 @@ local function renderTree(ui: PaneUI)
 			for idx, b in ipairs(branches) do
 				renderBranch(root, list, b, 0, idx == #branches, ui)
 			end
-		elseif doneInScope > 0 then
+		elseif closedInScope > 0 then
 			local allDone = kit.el(treeSec, "leaf", "div", { class = "oc-leaf-hint" })
-			kit.el(allDone, "t", "span", { text = "Everything here is done." })
+			kit.el(allDone, "t", "span", { text = "No open steps here." })
 		elseif model.focused then
 			local leafNote = kit.el(treeSec, "leaf", "div", { class = "oc-leaf-hint" })
 			kit.el(leafNote, "t", "span", { text = "Leaf step — nest sub-steps whenever this tactic splits into smaller moves." })
 		end
 
 		-- Inline "+ Add sub-step" trigger & composer at bottom of current level
-		if model.focused then
+		if model.focused and model.focused.disposition ~= "rejected" then
 			if st.composer and st.composer.mode == "nest" and st.composer.targetId == model.focused.id then
 				renderComposer(treeSec, ui)
 			else
@@ -1395,6 +1468,7 @@ local function renderTree(ui: PaneUI)
 				kit.el(addSub, "tx", "span", { text = "Add sub-step" })
 			end
 		end
+		renderStepTabs(body, model.stepTabs)
 	end)
 end
 

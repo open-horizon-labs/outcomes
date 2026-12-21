@@ -460,6 +460,7 @@ class OutcomeCoreTests(unittest.TestCase):
         fake = bin_dir / "tern"
         fake.write_text(
             "#!/bin/sh\n"
+            'if [ "$1" != inspect ]; then printf "%s\\n" "$@" >> "$(dirname "$0")/commands"; [ "$1" = focus ]; exit; fi\n'
             "win=first\n"
             'while [ $# -gt 0 ]; do [ "$1" = --window ] && win="${2:-first}"; shift; done\n'
             'cat "$(dirname "$0")/inspect-$win.json"\n',
@@ -467,6 +468,48 @@ class OutcomeCoreTests(unittest.TestCase):
         )
         fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
         return fake
+
+    def test_worker_activity_and_focus_follow_the_exact_bound_conversation(self) -> None:
+        fake = self._fake_tern()
+        a = self.store.create_outcome("Worker A")["outcome"]["id"]
+        b = self.store.create_outcome("Worker B")["outcome"]["id"]
+        registry = SessionRegistry(self.root / "worker-sessions.json")
+        for pid in (101, 102, 105, 106, 201):
+            registry.record(a, pane_id=str(pid), session_id=self._pane_session_id(pid))
+        registry.record(b, pane_id="104", session_id=self._pane_session_id(999))
+        cli = Path(__file__).resolve().parents[1] / "cli" / "outcomes.py"
+        env = {k: v for k, v in os.environ.items() if k not in ("TERN_PANE", "TERN_WINDOW_KEY")}
+        env.update(OUTCOMES_STORE=str(self.store.root), OUTCOMES_SESSIONS=str(registry.path), TERN_BIN=str(fake))
+
+        def run(*args: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(["python3", str(cli), "--json", *args], env=env,
+                                  capture_output=True, text=True)
+
+        def snapshot() -> Dict[str, Any]:
+            result = run("workers")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout)["workers"]
+
+        self.assertEqual({k: [(t["paneId"], t["working"]) for t in v] for k, v in snapshot().items()},
+                         {a: [("101", False), ("102", True), ("201", False)]})
+        saved = fake.with_name("inspect-first.json")
+        data = json.loads(saved.read_text(encoding="utf-8"))
+        next(p for p in data["panes"] if p["pane"] == 102)["working"] = False
+        saved.write_text(json.dumps(data), encoding="utf-8")
+        self.assertFalse(any(t["working"] for t in snapshot()[a]))
+
+        focused = run("focus-worker", a, "201", self._pane_session_id(201))
+        self.assertEqual(focused.returncode, 0, focused.stderr)
+        self.assertEqual(fake.with_name("commands").read_text(encoding="utf-8").splitlines(),
+                         ["focus", "--window", "2", "201"])
+
+        registry.record(b, pane_id="102", session_id=self._pane_session_id(102), exclusive=True)
+        for oid, pid, sid in ((a, 102, 102), (b, 102, 999), (a, 105, 105), (a, 106, 106)):
+            stale = run("focus-worker", oid, str(pid), self._pane_session_id(sid))
+            self.assertNotEqual(stale.returncode, 0)
+            self.assertIn("closed or changed steps", stale.stderr)
+        self.assertEqual(fake.with_name("commands").read_text(encoding="utf-8").splitlines(),
+                         ["focus", "--window", "2", "201"])
 
     def test_window_agent_tabs_from_tern_inspect(self) -> None:
         fake = self._fake_tern()
@@ -548,10 +591,12 @@ class OutcomeCoreTests(unittest.TestCase):
         mid = self.store.create_outcome("Middle", parent_id=zoomed)["outcome"]["id"]
         deep = self.store.create_outcome("Deep", parent_id=mid)["outcome"]["id"]
         sibling = self.store.create_outcome("Sibling", parent_id=root)["outcome"]["id"]
+        rejected = self.store.create_outcome("Abandoned", parent_id=zoomed, disposition="rejected")["outcome"]["id"]
+        hidden = self.store.create_outcome("Under abandoned", parent_id=rejected)["outcome"]["id"]
         sreg = SessionRegistry(self.root / "sessions.json")
-        for step, pid in ((deep, 301), (zoomed, 302), (sibling, 303)):
+        for step, pid in ((deep, 301), (zoomed, 302), (sibling, 303), (hidden, 304)):
             sreg.record(step, pane_id=str(pid), session_id=self._pane_session_id(pid), cwd="/tmp")
-        # 304 serves no step; 305 is not recorded at all.
+        # 305 is not recorded at all.
 
         cli_path = Path(__file__).resolve().parents[1] / "cli" / "outcomes.py"
         env = {k: v for k, v in os.environ.items() if k not in ("TERN_WINDOW_KEY", "TERN_PANE")}
@@ -563,7 +608,7 @@ class OutcomeCoreTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         groups = json.loads(res.stdout)["repos"]
         got = [(g["repo"], [(s["title"], [t["paneId"] for t in s["tabs"]]) for s in g["steps"]]) for g in groups]
-        # Two repos, two groups; the sub-step two levels down is in, the sibling and unbound tabs are out.
+        # Only the two scoped active workers: sibling, abandoned branch, and unbound tab are out.
         self.assertEqual(got, [("alpha", [("Deep", ["301"])]), ("beta", [("Zoomed", ["302"])])])
 
     def test_session_registry_moves_a_tab_between_steps(self) -> None:
