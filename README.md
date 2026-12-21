@@ -51,6 +51,21 @@ A sub-step cannot be marked *selected* until it says why it is necessary, why th
 
 `omp-extension/skills/outcomes/` teaches an agent to do this itself: find out whether the repository it is in is on the tree, add it if not, bind the session, and write each skill's result to the right place as it works through aim → ship. Asked to, it also brings the tree up to date from the session it is in: in `omp`, type `/outcomes` followed by what you want, for example `/outcomes put this project on the tree` or `/outcomes record what this session did`. It is installed with the plugins: `omp` loads it with the extension, and the install below links it into `~/.agents/skills` for other agents (and into `~/.claude/skills` when Claude Code is set up). Machines you add with `outcomes swarm add` get it the same way.
 
+## Where the tree lives
+
+A project's outcomes live in its own repository, on a branch of their own called `outcomes`. They are committed there as you work and pushed and cloned with the repository, so they are as visible as the repository is: in a public repository, the tree and its notes are public once pushed.
+
+```sh
+outcomes project            # where this repository's outcomes are kept
+outcomes project init       # start keeping them in this repository (fetches them if the remote already has them)
+outcomes project push       # merge in what the remote has, then push
+outcomes project pull       # merge in what the remote has
+```
+
+It is a separate branch, not files beside the code, so a step's state is the same whichever code branch is checked out and code commits stay free of status edits. Its working files are a linked worktree under `~/.outcomes/projects/NAME`; every checkout of the repository finds the same tree. Two machines that both changed the tree are merged step by step on `push` and `pull`, so neither loses what it recorded.
+
+Run in a repository that keeps its own outcomes, the CLI uses that tree. Anywhere else it uses the computer's own tree at `~/.outcomes/store`. `outcomes project init --adopt` moves that tree into the repository you are in, history included, and leaves `~/.outcomes/store` as a link to it, so the pane, the `omp` plugin and `swarm continue` carry on unchanged.
+
 ## Continuing on another machine
 
 Say "keep going on studio" and the step moves there. Any machine your own `ssh` gets into will do; nothing needs setting up on it first.

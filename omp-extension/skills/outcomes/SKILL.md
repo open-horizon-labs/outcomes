@@ -24,6 +24,23 @@ Add `--json` before the subcommand for machine-readable output. In omp with the
 outcomes extension loaded you also have the `outcome_tree` tool (`list`,
 `detail`, `add`, `edit`, `steer`, `stage`, `done`, `archive`); prefer it there.
 
+## Where the tree lives
+
+Each project keeps its outcomes in its own repository, on a branch called
+`outcomes` (never on the code branches). `outcomes project` says where the tree
+for the repository you are in is kept. Run inside such a repository, every
+`outcomes` command uses that project's tree; elsewhere it uses the computer's
+own.
+
+- A repository with work of its own and no tree: `outcomes project init`, then
+  add its top-level step.
+- The user says "push", "commit and push", or asks whether the outcomes are
+  saved: the tree commits itself, so pushing is `outcomes project push` (it
+  merges what the remote has first). Do it together with pushing the code.
+- The branch is as visible as the repository. Before the first push of a tree to
+  a public repository, tell the user its notes will be public and wait for
+  their answer.
+
 ## 1. Is this repository on the tree?
 
 ```sh

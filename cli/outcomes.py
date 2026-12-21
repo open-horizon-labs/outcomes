@@ -43,6 +43,10 @@ from outcomes_core.hydration import (  # noqa: E402
     is_omp_plugin_linked,
 )
 from outcomes_core.install import install  # noqa: E402
+from outcomes_core.project import BRANCH as PROJECT_BRANCH  # noqa: E402
+from outcomes_core.project import ProjectError, adopt_machine_store, project_store  # noqa: E402
+from outcomes_core.project import share as share_project  # noqa: E402
+from outcomes_core.project import start as start_project  # noqa: E402
 from outcomes_core.remote import (  # noqa: E402
     HostContext,
     SshTransport,
@@ -66,8 +70,49 @@ from outcomes_core.tether_client import local_peer_name  # noqa: E402
 from outcomes_core.store import OH_ADVERSARIAL_KINDS, OH_STAGE_ORDER  # noqa: E402
 
 
+def machine_store_dir() -> Path:
+    """This machine's own tree, for work in no project. Kept as written, not resolved:
+    it may be a link to the tree of the project that took it over."""
+    return Path("~/.outcomes/store").expanduser()
+
+
 def default_store_dir() -> Path:
-    return Path(os.environ.get("OUTCOMES_STORE", "~/.outcomes/store")).expanduser().resolve()
+    """Where the tree is: the place OUTCOMES_STORE names, else the outcomes of the
+    project this is run in (its repository keeps them), else this machine's own."""
+    named = os.environ.get("OUTCOMES_STORE")
+    if named:
+        return Path(named).expanduser().resolve()
+    return (project_store(Path.cwd()) or machine_store_dir()).resolve()
+
+
+def _project_cmd(args: argparse.Namespace) -> int:
+    """`outcomes project [status|init|push|pull]`: the outcomes of the repository this is run in."""
+    here = Path.cwd()
+    action = args.project_cmd or "status"
+    store_dir = project_store(here)
+    if action == "init":
+        how, store_dir = (adopt_machine_store(here, machine_store_dir()) if args.adopt else start_project(here))
+        said = {
+            "already": "This repository already keeps its own outcomes",
+            "attached": "This repository's outcomes branch is checked out again",
+            "cloned": "Fetched this repository's outcomes from its remote",
+            "adopted": f"Moved this computer's tree into this repository, history included; {machine_store_dir()} now leads here",
+            "new": "This repository now keeps its own outcomes (none yet)",
+        }[how]
+        print(f"{said}: branch {PROJECT_BRANCH}, files in {store_dir}")
+        return 0
+    if store_dir is None:
+        print(f"This folder's repository keeps no outcomes of its own; commands here use this computer's tree "
+              f"({machine_store_dir().resolve()}). `outcomes project init` starts one in the repository.")
+        return 0 if action == "status" else 1
+    if action == "status":
+        count = len(OutcomeStore(store_dir).list_nodes(include_archived=True))
+        print(f"This repository keeps its own outcomes: {count} step{'' if count == 1 else 's'} on branch "
+              f"{PROJECT_BRANCH}, files in {store_dir}. `outcomes project push` shares them through its remote.")
+        return 0
+    status, detail = share_project(store_dir, push=action == "push")
+    print(f"{action}: {status} - {detail}")
+    return 0
 
 
 def default_registry_path() -> Path:
@@ -760,6 +805,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub = parser.add_subparsers(dest="cmd")
 
     sub.add_parser("install", help="Install Outcomes from this checkout: the omp plugin, the Tern pane and the skill for every agent")
+    p_project = sub.add_parser("project", help="The outcomes of the repository you are in: where they are kept, start keeping them, push and pull them")
+    project_sub = p_project.add_subparsers(dest="project_cmd")
+    project_sub.add_parser("status", help="Say where this repository's outcomes are kept (the default)")
+    p_pinit = project_sub.add_parser("init", help="Keep this repository's outcomes in the repository, on a branch of their own")
+    p_pinit.add_argument("--adopt", action="store_true", help="Move this computer's own tree into this repository, history included")
+    project_sub.add_parser("push", help="Merge in what the repository's remote has of the outcomes, then push them")
+    project_sub.add_parser("pull", help="Merge in what the repository's remote has of the outcomes")
     p_list = sub.add_parser("list", help="List S&T steps")
     p_list.add_argument("--all", action="store_true", help="Include archived steps")
     p_list.add_argument("--fast", action="store_true", help="Skip live Tern/Tether probes")
@@ -1127,6 +1179,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.cmd == "pack":
             print(store.read_pack(args.id), end="")
             return 0
+
+        if args.cmd == "project":
+            try:
+                return _project_cmd(args)
+            except ProjectError as exc:
+                raise OutcomeError(str(exc)) from exc
 
         if args.cmd == "install":
             steps = install(REPO_ROOT, run=run_local, omp_bin=resolve_omp_bin(), tern_bin=resolve_tern_bin())
