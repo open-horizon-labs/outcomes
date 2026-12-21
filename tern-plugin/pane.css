@@ -922,7 +922,8 @@
   font-weight: 600;
 }
 
-.oc-branch-done > .oc-row .oc-row-title {
+.oc-branch-done > .oc-row .oc-row-title,
+.oc-branch-aside > .oc-row .oc-row-title {
   color: var(--t3);
   font-weight: 400;
 }
@@ -932,6 +933,12 @@
   font-size: 11.5px;
   color: var(--t4);
   font-variant-numeric: tabular-nums;
+}
+
+.oc-row-stage {
+  flex: none;
+  padding: 1px 7px;
+  font-weight: 500;
 }
 
 .oc-row-end {

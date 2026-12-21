@@ -663,6 +663,11 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 	if n.isDone then
 		branchClass ..= " oc-branch-done"
 	end
+	-- An option that was turned down or put off: said beside the title, and dimmed.
+	local setAside = if n.isDone then nil elseif n.disposition == "rejected" then "Rejected" elseif n.disposition == "deferred" then "Deferred" else nil
+	if setAside then
+		branchClass ..= " oc-branch-aside"
+	end
 
 	-- Place in flat `scope` so nested keys stay ~12 bytes regardless of depth (0..N).
 	local branch = kit.place(scope, sk(n.id), parent, "div", {
@@ -733,9 +738,16 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 		})
 	end
 
-	-- Row end: the one thing worth knowing about this step. Done rows say nothing
-	-- more than their marker; a branch names decisions below only while collapsed;
-	-- a live agent outranks the stage and becomes the row end itself.
+	-- The stage sits with the title, where the eye already is, so a step moving on is
+	-- seen at a glance. It stays while an agent works on the step.
+	if setAside then
+		kit.el(main, "stage", "span", { class = "oc-pill oc-pill-muted oc-row-stage", text = setAside })
+	elseif not n.isDone and n.status ~= "paused" then
+		kit.el(main, "stage", "span", { class = "oc-pill oc-pill-muted oc-row-stage", text = n.stageLabel or "Aim" })
+	end
+
+	-- Row end: what needs the user. Done rows say nothing more than their marker; a
+	-- branch names decisions below only while collapsed; a live agent is the row end.
 	local noteClass, noteText = nil, nil
 	local agentIsEnd = false
 	if needsDecision then
@@ -749,8 +761,6 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 		-- marker and dimmed title already say it
 	elseif n.status == "paused" then
 		noteClass, noteText = "oc-row-end oc-row-note", "Paused"
-	else
-		noteClass, noteText = "oc-row-end oc-row-note", n.stageLabel or "Aim"
 	end
 	if noteClass then
 		kit.el(row, "note", "span", {
