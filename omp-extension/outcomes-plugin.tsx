@@ -24,6 +24,7 @@ import * as path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { computed, signal } from "@oh-my-pi/pi-tui";
+import { invokedStage, stageNote, stageOfSkillPath, type Stage } from "./stage-notes";
 
 interface SessionState {
 	hasExisting?: boolean;
@@ -816,6 +817,37 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		};
 	});
 
+	// The stage skills are stock and know nothing of the tree. When one is run, or the agent
+	// reads one by itself, that turn gets a note saying what the stage owes the step.
+	let notedStage = "";
+
+	function noteFor(stage: Stage, cwd: string): string {
+		const oid = resolveOutcomeForCwd(cwd);
+		const title = oid ? loadSnapshot(false)?.nodes.find(n => n.id === oid)?.title || "" : "";
+		return stageNote(stage, oid, title);
+	}
+
+	pi.on("before_agent_start", async (event: unknown, ctx) => {
+		const prompt =
+			event && typeof event === "object" && "prompt" in event && typeof event.prompt === "string" ? event.prompt : "";
+		const stage = invokedStage(prompt);
+		notedStage = stage;
+		if (!stage) return;
+		return {
+			message: { customType: "outcome-stage-note", content: noteFor(stage, ctx.cwd), display: false },
+		};
+	});
+
+	pi.on("tool_call", async (event: unknown, ctx) => {
+		if (!event || typeof event !== "object" || !("toolName" in event) || event.toolName !== "read") return;
+		const input = "input" in event && event.input && typeof event.input === "object" ? event.input : {};
+		const target = "path" in input && typeof input.path === "string" ? input.path : "";
+		const stage = stageOfSkillPath(target);
+		if (!stage || stage === notedStage) return;
+		notedStage = stage;
+		return { additionalContext: noteFor(stage, ctx.cwd) };
+	});
+
 	pi.on("agent_end", async (event: unknown, ctx) => {
 		const oid = resolveOutcomeForCwd(ctx.cwd);
 		if (!oid) return;
@@ -870,9 +902,9 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		name: "outcome_tree",
 		label: "Outcome S&T Tree",
 		description:
-			"Read or update the live N-level S&T Outcomes tree (list, detail, add/nest sub-step, edit Goal/Approach/Why needed/Why this way/Covers goal?, steer/record decision, advance OH stage, mark done/archive). Tern refreshes automatically.",
+			"Read or update the live N-level S&T Outcomes tree (list, detail, add/nest sub-step, edit Goal/Approach/Why needed/Why this way/Covers goal?, steer/record decision, advance OH stage, mark done/archive, bind this session to a step). Tern refreshes automatically.",
 		parameters: z.object({
-			action: z.enum(["list", "detail", "add", "edit", "steer", "stage", "done", "archive"]),
+			action: z.enum(["list", "detail", "add", "edit", "steer", "stage", "done", "archive", "bind"]),
 			id: z.string().optional().describe("Step id (defaults to active bound step for detail/edit/steer/stage/done/archive, or parent id for add)"),
 			title: z.string().optional().describe("Step title (for add or edit)"),
 			parentId: z.string().optional().describe("Parent step id when adding a nested sub-step"),
@@ -882,6 +914,10 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 			justification: z.string().optional().describe("Why this way (Tactic justification)"),
 			sufficiency: z.string().optional().describe("Covers goal? (Sufficiency across children)"),
 			invalidation: z.string().optional().describe("Stop if (Invalidation signal)"),
+			disposition: z
+				.enum(["provisional", "candidate", "selected", "rejected", "deferred"])
+				.optional()
+				.describe("Where a step stands as an option (for add or edit); selected needs its S&T proof"),
 			stance: z.enum(["steer", "note", "pause", "hypothesize"]).optional().describe("Stance for steer action"),
 			text: z.string().optional().describe("Decision, steer, or note text"),
 			stage: z.enum(["aim", "problem-space", "problem-statement", "problem-weave", "solution-space", "execute", "ship", "next"]).optional(),
@@ -905,6 +941,17 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 				if (params.justification) argv.push("--pa", params.justification);
 				if (params.sufficiency) argv.push("--sufficiency", params.sufficiency);
 				if (params.invalidation) argv.push("--invalidation", params.invalidation);
+				if (params.disposition) argv.push("--disposition", params.disposition);
+			} else if (params.action === "bind") {
+				if (!params.id) return { content: [{ type: "text", text: "Provide the step `id` to bind this session to." }] };
+				const found = runCli(["--json", "detail", params.id]);
+				if (!found.ok) return { content: [{ type: "text", text: `Error: ${found.stderr}` }] };
+				bindSession(params.id, ctx);
+				updateWidget(ctx);
+				return {
+					content: [{ type: "text", text: `This session is now on step ${params.id}.` }],
+					details: { ok: true, action: "bind", targetId: params.id },
+				};
 			} else if (params.action === "edit") {
 				if (!targetId) return { content: [{ type: "text", text: "Missing step `id`." }] };
 				argv = ["--json", "edit", targetId];
@@ -915,6 +962,7 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 				if (params.justification) argv.push("--tactic-justification", params.justification);
 				if (params.sufficiency) argv.push("--sufficiency", params.sufficiency);
 				if (params.invalidation) argv.push("--invalidation", params.invalidation);
+				if (params.disposition) argv.push("--disposition", params.disposition);
 			} else if (params.action === "steer") {
 				if (!targetId || !params.text?.trim()) return { content: [{ type: "text", text: "Need step `id` and `text`." }] };
 				argv = ["--json", "steer", targetId, params.stance || "steer", params.text.trim(), "--source", "omp-agent"];
