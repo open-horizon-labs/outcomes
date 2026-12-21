@@ -96,7 +96,6 @@ Run it again any time; what is already there is left alone. `--dry-run` lists wh
 
 - **`outcomes_core/`** — Python 3.9+, standard library only. The Git-backed outcome store (N-level steps, the *selected* gate, a revision file other tools watch, notes and steers, append-only checkpoints, an archive guard for dirty worktrees, context packs); worktree hydration (`git worktree` plus `mise`, venv and skills; `ovnfs` optional); the session registry; capability-tagged dispatch; the Tether client.
 - **`tern-plugin/`** — Tern plugin (`plugin.toml`, `host.luau` service, `ui.luau` + `pane.css` client UI, `window.luau` commands): the Outcomes block with a **Tree** view (done steps hidden until **Show done** or `h`) and a **Map** view (`m`), the focused step's card with its stage, an agent at every step, and adding sub-steps.
-- **`wm3-tern/`** — a second Tern plugin, for [wm³](https://github.com/open-horizon-labs/wm3): the concept map Tether keeps, with dream associations drawn over it (**Dreams**), a concept's related concepts and earlier work, **Thoughts** search with the original passage behind each one, and **Named things** (people, organisations, devices) with where each comes from. It only reads; Tether keeps both graphs.
 - **`omp-extension/`** — `omp` plugin: `/outcomes` alone and `Alt+O` open the tree overlay, and `/outcomes` followed by a request hands that request to the agent with the skill; a widget above the editor shows the bound step; `/outcome-bind` and `/outcome-split`; the `outcome_tree` tool; context pack injection; session recording and a checkpoint at the end of each turn; the `outcomes` skill.
 - **`cli/outcomes.py`** — the headless CLI, text or `--json`: `list`, `detail`, `add`, `edit`, `steer`, `promote`, `sufficiency`, `stage`, `adversarial`, `checkpoint`, `session-record`, `pack`, `hydrate`, `launch`, `agent-tabs`, `attach`, `archive`, `match-cwd`, `match-pane`, `dispatch-plan`, `swarm` (`peers`, `add`, `continue`, `pair`, `move`), `continue`.
 
@@ -112,12 +111,6 @@ export WMMM_TETHER="http://<tailscale-ip>:8733"
 ```
 
 In Tern, open the pane from the command palette: **Open Outcomes S&T Tree**. The store lives at `~/.outcomes/store` unless `OUTCOMES_STORE` says otherwise.
-
-The wm³ pane needs a current Tether on the same machine (or `WMMM_TETHER` pointing at one) and is linked separately:
-
-```sh
-tern plugin link "$PWD/wm3-tern"         # command palette: Open wm³ Map
-```
 
 ## Verify
 
