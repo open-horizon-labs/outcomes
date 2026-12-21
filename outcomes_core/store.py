@@ -784,11 +784,13 @@ class OutcomeStore:
         text: str,
         stage: str = "",
         source: str = "",
+        taken_by: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Write a request on a step for the agent working on it: `text` is what that agent is told.
 
         One request lives on a step at a time. Asking again for what is still waiting (the
         same kind and stage) changes nothing, so a second click does not skip a stage.
+        `taken_by` writes it already taken (autopilot asks and delivers in one go).
         """
         with self.exclusive():
             current_rev = self._check_cas(None)
@@ -810,7 +812,11 @@ class OutcomeStore:
                 "source": source,
                 "at": now,
             }
+            if taken_by is not None:
+                req["takenAt"] = now
+                req["takenBy"] = taken_by
             node["request"] = req
+            node.pop("autopilotWait", None)
             rev = self._write_node(outcome_id, node, f"outcome: request {kind} {outcome_id}", current_rev)
             return {"created": True, "request": req, "revision": rev}
 
@@ -826,6 +832,33 @@ class OutcomeStore:
             req["takenBy"] = taken_by
             self._write_node(outcome_id, node, f"outcome: take request {outcome_id}", current_rev)
             return dict(req)
+
+    def set_autopilot(self, outcome_id: str, on: bool) -> Dict[str, Any]:
+        with self.exclusive():
+            current_rev = self._check_cas(None)
+            node = self._read_node(outcome_id)
+            if bool(node.get("autopilot")) == bool(on):
+                return {"revision": current_rev, "outcome": node}
+            if on:
+                node["autopilot"] = True
+            else:
+                node.pop("autopilot", None)
+            node.pop("autopilotWait", None)
+            rev = self._write_node(outcome_id, node, f"outcome: autopilot {'on' if on else 'off'} {outcome_id}", current_rev)
+            return {"revision": rev, "outcome": node}
+
+    def set_autopilot_wait(self, outcome_id: str, reason: str) -> None:
+        """Say why autopilot is waiting on the user ("" when it is not). Nothing is written when unchanged."""
+        with self.exclusive():
+            current_rev = self._check_cas(None)
+            node = self._read_node(outcome_id)
+            if (node.get("autopilotWait") or "") == reason:
+                return
+            if reason:
+                node["autopilotWait"] = reason
+            else:
+                node.pop("autopilotWait", None)
+            self._write_node(outcome_id, node, f"outcome: autopilot waiting {outcome_id}", current_rev)
 
     def record_adversarial_check(
         self,
@@ -978,12 +1011,21 @@ class OutcomeStore:
         next_step: str = "",
         surface: str = "pc-tui",
         expected_revision: Optional[int] = None,
+        keep_blocker: bool = False,
     ) -> Dict[str, Any]:
-        """Append-only deterministic boundary checkpoint (<50ms, no LLM call)."""
+        """Append-only deterministic boundary checkpoint (<50ms, no LLM call).
+
+        `keep_blocker`: when no blocker is given, the question the latest checkpoint left
+        open stays open. The omp plugin's own end-of-turn checkpoint says nothing about
+        blockers; without this it would close every one the agent had just raised.
+        """
         with self._lock:
             current_rev = self._check_cas(expected_revision)
             node = self._read_node(outcome_id)
             now = utc_now()
+            if keep_blocker and not (open_blocker or "").strip():
+                before = self.list_checkpoints(outcome_id, limit=1)
+                open_blocker = (before[-1].get("openBlocker") or "") if before else ""
             safe_sid = re.sub(r"[^a-zA-Z0-9_-]+", "-", session_id or "anon")[:32]
             ts_slug = f"{int(time.time() * 1000)}"
             cp = {

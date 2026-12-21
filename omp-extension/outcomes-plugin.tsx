@@ -345,6 +345,8 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 			decision.slice(0, 240),
 			"--surface",
 			"pc-omp-plugin",
+			// This checkpoint knows nothing of blockers: it must not close one the agent raised.
+			"--keep-blocker",
 		];
 		if (ternPane) args.push("--pane-id", ternPane);
 		if (dirty) args.push("--dirty");
@@ -356,7 +358,7 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		}
 	}
 
-	// What the tree asks of this session's agent (Next). Every decision is
+	// What the tree asks of this session's agent (Next, Autopilot). Every decision is
 	// the CLI's (`outcomes due`); this only asks it what is due and sends the text it gets back
 	// to the agent as a user message, in the same conversation.
 	let lastCtx: ExtensionContext | null = null;
@@ -370,13 +372,15 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		}
 	}
 
-	function deliverDue(ctx: ExtensionContext) {
+	/** `turnEnd`: a turn just ended, so autopilot may ask for the next stage as well. */
+	function deliverDue(ctx: ExtensionContext, turnEnd: boolean) {
 		const oid = resolveOutcomeForCwd(ctx.cwd);
 		// A store change that is no request of ours costs a file read, not a process.
-		if (!oid || !requestWaiting(oid)) return;
+		if (!oid || (!turnEnd && !requestWaiting(oid))) return;
 		const sid = String(ctx.sessionManager?.getSessionId?.() || process.pid);
 		const args = ["--json", "due", oid, "--session-id", sid];
 		if (ternPane) args.push("--pane-id", ternPane);
+		if (turnEnd) args.push("--turn-end");
 		const res = runCli(args);
 		if (!res.ok || !res.stdout) return;
 		let due: { due?: boolean; text?: string };
@@ -404,7 +408,7 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		if (!ctx) return;
 		try {
 			if (!ctx.isIdle()) return; // at the end of the turn running now
-			deliverDue(ctx);
+			deliverDue(ctx, false);
 		} catch {
 			// Never take the session down for a request
 		}
@@ -835,7 +839,7 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 			recordLiveSession(oid, ctx);
 		}
 		updateWidget(ctx);
-		deliverDue(ctx);
+		deliverDue(ctx, false);
 		if (!oid && ctx.mode === "tui") {
 			ctx.ui.notify("Unbound session. Press Alt+O or run /outcomes to bind an S&T step.", "info");
 		}
@@ -915,8 +919,9 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 				? event.lastAssistantText
 				: "";
 		const summary = rawText.split("\n")[0] || "";
+		// Asked before the checkpoint below is written, which may move the step's recorded stage.
+		deliverDue(ctx, true);
 		emitCheckpoint(ctx.cwd, sid, summary);
-		deliverDue(ctx);
 		updateWidget(ctx);
 	});
 
@@ -956,7 +961,7 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 				ctx.ui.notify(res.stderr.replace(/^error:\s*/, "") || "Could not ask for the next stage.", "warning");
 				return;
 			}
-			deliverDue(ctx);
+			deliverDue(ctx, false);
 		},
 	});
 

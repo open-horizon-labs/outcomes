@@ -953,6 +953,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_cp.add_argument("--dirty", action="store_true")
     p_cp.add_argument("--decision", default="")
     p_cp.add_argument("--blocker", default="")
+    p_cp.add_argument("--keep-blocker", action="store_true", help="With no --blocker, keep the question the last checkpoint left open")
     p_cp.add_argument("--next", dest="next_step", default="")
     p_cp.add_argument("--surface", default="pc-omp-plugin")
 
@@ -1015,8 +1016,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_next.add_argument("id")
     p_next.add_argument("--here", action="store_true", help="The agent on the step is the one asking (no lookup of who is working)")
     p_next.add_argument("--source", default="cli", help="Who asked, for the record")
+    p_auto = sub.add_parser("autopilot", help="Let a step's agent run each stage after the one before, stopping where you are needed")
+    p_auto.add_argument("id")
+    p_auto.add_argument("state", choices=["on", "off"])
     p_due = sub.add_parser("due", help="What the agent on a step is to be told now (used by the omp plugin); it counts as taken")
     p_due.add_argument("id")
+    p_due.add_argument("--turn-end", action="store_true", help="A turn just ended: autopilot may ask for the next stage")
     p_due.add_argument("--session-id", default="")
     p_due.add_argument("--pane-id", default="")
 
@@ -1211,6 +1216,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 dirty=args.dirty,
                 last_decision=args.decision,
                 open_blocker=args.blocker,
+                keep_blocker=args.keep_blocker,
                 next_step=args.next_step,
                 surface=args.surface,
             )
@@ -1307,13 +1313,25 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.cmd == "next":
             return _ask_cmd(store, args)
 
+        if args.cmd == "autopilot":
+            res = store.set_autopilot(args.id, args.state == "on")
+            title = res["outcome"]["title"]
+            said = (
+                f"Autopilot is on for \u201c{title}\u201d. After each stage the agent records, it runs the next one, "
+                "and stops where you are needed. It never ships by itself."
+                if args.state == "on"
+                else f"Autopilot is off for \u201c{title}\u201d."
+            )
+            print(json.dumps({"autopilot": args.state == "on", "message": said}) if args.json else said)
+            return 0
+
         if args.cmd == "due":
             store.get_node(args.id)
             owner = SessionRegistry(default_sessions_path()).pane_owners().get(args.pane_id.strip()) if args.pane_id else None
             if owner and owner != args.id:
                 res = {"due": False}
             else:
-                res = flow.due(store, args.id, taken_by=args.session_id)
+                res = flow.due(store, args.id, turn_end=args.turn_end, taken_by=args.session_id)
             if args.json:
                 print(json.dumps(res))
             elif res["due"]:

@@ -284,6 +284,17 @@
   color: var(--t2);
 }
 
+.oc-request-warn {
+  color: var(--warn);
+}
+
+.oc-auto-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 /* Waiting below jump strip */
 .oc-wait-bar {
   display: flex;

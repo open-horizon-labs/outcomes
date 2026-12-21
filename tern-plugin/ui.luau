@@ -888,6 +888,24 @@ local function renderFocusCard(parent: any, n: any, stages: { any }, ui: PaneUI)
 		kit.el(card, "request", "div", { class = "oc-request", text = n.requestNote })
 	end
 
+	-- Autopilot: the agent runs each stage after the one before, and the reason it stopped
+	if not n.isDone then
+		local autoRow = kit.el(card, "autopilot-row", "div", { class = "oc-auto-row" })
+		local autoBtn = kit.el(autoRow, "autopilot", "button", {
+			class = n.autopilot and "oc-btn oc-btn-subtle oc-btn-sm oc-btn-active" or "oc-btn oc-btn-subtle oc-btn-sm",
+			["aria-label"] = "Autopilot runs each stage after the one before, and stops where you are needed",
+			on = {
+				click = function(u)
+					u.send("svc", "toggle_autopilot", n.id)
+				end,
+			},
+		})
+		kit.el(autoBtn, "t", "span", { text = n.autopilot and "Autopilot on" or "Autopilot off" })
+		if n.autopilot and n.autopilotWait and n.autopilotWait ~= "" then
+			kit.el(autoRow, "why", "span", { class = "oc-request oc-request-warn", text = "Waiting for you. " .. n.autopilotWait })
+		end
+	end
+
 	-- Restrained 3-control primary action bar
 	local actions = kit.el(card, "actions", "div", { class = "oc-actions" })
 	local isBusy = model and model.busyId == n.id

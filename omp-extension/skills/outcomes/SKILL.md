@@ -152,6 +152,10 @@ outcomes checkpoint STEP_ID --session-id "SESSION_ID" \
   --next "What you will do once it is answered"
 ```
 
+With autopilot on, a recorded question also stops the run. When the user has answered, say
+so in a checkpoint with no `--blocker`; that clears it and autopilot carries on after the
+next stage is recorded.
+
 ## Which step the user means
 
 The user talks to you about steps without ids: "this one", "the open one",

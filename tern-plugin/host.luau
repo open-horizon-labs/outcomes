@@ -76,6 +76,8 @@ type OutcomeNode = {
 	adversarialChecks: { AdversarialCheck }?,
 	notes: { any }?,
 	request: StepRequest?,
+	autopilot: boolean?,
+	autopilotWait: string?,
 	updatedAt: string?,
 }
 
@@ -462,6 +464,8 @@ local function serializeNode(state: State, n: OutcomeNode, includeChildren: bool
 		tetherPeer = n.tetherPeer or n.peer or "",
 		runningOn = runningOn(n),
 		requestNote = requestNote(n),
+		autopilot = n.autopilot == true,
+		autopilotWait = n.autopilotWait or "",
 		hasLivePane = sess.hasLivePane == true,
 		hasLiveDescendant = hasLiveDescendant(state, n.id),
 		hasExistingSession = sess.hasExisting == true,
@@ -1090,6 +1094,28 @@ local function undoLastRetire(state: State, cx: BlockCx)
 	)
 end
 
+local function toggleAutopilot(state: State, node: OutcomeNode, cx: BlockCx)
+	if state.busyId == node.id then
+		return
+	end
+	state.busyId = node.id
+	cx:render()
+	local turningOn = node.autopilot ~= true
+	tern.process.run(
+		{ "python3", state.cliPath, "--store", state.storePath, "autopilot", node.id, turningOn and "on" or "off" },
+		nil,
+		function(res)
+			state.busyId = nil
+			if res.status ~= 0 then
+				cx:toast("error", "Autopilot not changed", friendlyError(res.stderr, node.title))
+			else
+				cx:toast("info", turningOn and "Autopilot on" or "Autopilot off", node.title)
+			end
+			refresh(state, cx, state.zoomId)
+		end
+	)
+end
+
 local function addStep(state: State, parentId: string?, title: string, cx: BlockCx)
 	local trimmed = string.gsub(title, "^%s*(.-)%s*$", "%1")
 	if trimmed == "" then
@@ -1374,6 +1400,11 @@ tern.block.define("tree", {
 			local n = id and state.byId[id] or nil
 			if n and text then
 				recordDecision(state, n, text, cx)
+			end
+		elseif action == "toggle_autopilot" then
+			local n = state.byId[val]
+			if n then
+				toggleAutopilot(state, n, cx)
 			end
 		elseif action == "toggle_pause" then
 			local n = state.byId[val]
