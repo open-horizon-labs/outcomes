@@ -407,6 +407,40 @@ def window_agent_tabs(
     ]
 
 
+def repo_name_for_dir(cwd: str) -> str:
+    """The last path component of the repo a directory is in (a worktree counts as its main repo).
+
+    A directory outside any repo is named by its own last component; "" for no directory."""
+    if not cwd:
+        return ""
+    try:
+        res = subprocess.run(
+            ["git", "-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+    except (OSError, subprocess.SubprocessError):
+        res = None
+    if res is not None and res.returncode == 0 and res.stdout.strip():
+        common = Path(res.stdout.strip())
+        root = common.parent if common.name == ".git" else common
+        return root.name.removesuffix(".git") or root.name
+    return Path(cwd).name
+
+
+def group_tabs_by_repo(tabs: List[Dict[str, Any]], repo_of: Any = repo_name_for_dir) -> List[Dict[str, Any]]:
+    """Agent tabs (each with `cwd` and `outcomeTitle`) grouped by repo, then by the step they serve."""
+    repos: Dict[str, Dict[str, List[Dict[str, Any]]]] = {}
+    for t in tabs:
+        repo = repo_of(t.get("cwd") or "")
+        repos.setdefault(repo, {}).setdefault(t["outcomeTitle"], []).append(t)
+    return [
+        {"repo": repo, "steps": [{"title": title, "tabs": ts} for title, ts in steps.items()]}
+        for repo, steps in sorted(repos.items(), key=lambda kv: kv[0].lower())
+    ]
+
+
 def inspect_tern_panes(tern_bin: Optional[str] = None, timeout: float = 1.5) -> Dict[str, Dict[str, Any]]:
     """Query `tern inspect --json` across all connected windows and return pane_id -> metadata."""
     tbin = tern_bin or resolve_tern_bin()

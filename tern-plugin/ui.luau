@@ -982,6 +982,35 @@ local function renderFocusCard(parent: any, n: any, stages: { any }, ui: PaneUI)
 	end
 end
 
+-- The agent tabs open on the zoomed step or the steps under it, by repo. A click brings
+-- the tab forward. Nothing at all when there are none.
+local function renderStepTabs(parent: any, repos: any)
+	if type(repos) ~= "table" or #repos == 0 then
+		return
+	end
+	local sec = kit.el(parent, "step-tabs", "section", { class = "oc-tabs" })
+	kit.el(sec, "h", "h3", { class = "oc-tabs-head", text = "Open agent tabs" })
+	for ri, g in ipairs(repos) do
+		kit.el(sec, "repo-" .. tostring(ri), "div", { class = "oc-tabs-repo", text = g.repo ~= "" and g.repo or "No repo" })
+		for si, s in ipairs(g.steps) do
+			for ti, t in ipairs(s.tabs) do
+				local name = (t.title and t.title ~= "") and t.title or ("Tab " .. tostring(t.tab or ""))
+				local row = kit.el(sec, string.format("t-%d-%d-%d", ri, si, ti), "div", {
+					class = "oc-tabs-row",
+					on = {
+						click = function(u)
+							u.send("svc", "focus_tab", tostring(t.paneId))
+						end,
+					},
+				})
+				kit.el(row, "n", "span", { class = "oc-tabs-name", text = name })
+				kit.el(row, "s", "span", { class = "oc-tabs-step", text = s.title })
+			end
+		end
+	end
+end
+
+local function renderTree(ui: PaneUI)
 local function renderTree(ui: PaneUI)
 	view.render(ui, "", nil, function(root)
 		local shell = kit.el(root, "shell", "div", {
@@ -1245,6 +1274,7 @@ local function renderTree(ui: PaneUI)
 		-- ------------------------------------------------------------ Outline Mode
 		if model.focused then
 			renderFocusCard(body, model.focused, model.stages or {}, ui)
+			renderStepTabs(body, model.stepTabs)
 		end
 
 		local branches = model.branches or {}

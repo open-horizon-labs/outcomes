@@ -40,6 +40,7 @@ from outcomes_core.hydration import (  # noqa: E402
     default_host_id,
     default_workspace_dir,
     dirty_worktrees_for_outcome,
+    group_tabs_by_repo,
     is_omp_plugin_linked,
 )
 from outcomes_core.install import install  # noqa: E402
@@ -507,6 +508,22 @@ def _launch_omp(
 
     sess_reg.record(outcome_id, session_id=info.get("sessionId"), cwd=info["cwd"])
     return subprocess.call(info["cmd"], cwd=info["cwd"], env={**os.environ, **info["env"]})
+
+
+def _step_tabs(store: OutcomeStore, outcome_id: str, window_key: Optional[str]) -> Dict[str, Any]:
+    """The agent tabs open in a window that serve a step or any step beneath it, by repo then step."""
+    node = store.get_node(outcome_id)
+    titles = {node["id"]: str(node.get("title") or node["id"])}
+    for d in store.descendants_of(outcome_id):
+        titles[d["id"]] = str(d.get("title") or d["id"])
+    owners = SessionRegistry(default_sessions_path()).pane_owners()
+    win = os.environ.get("TERN_WINDOW_KEY", "") if window_key is None else window_key
+    tabs = []
+    for t in window_agent_tabs(inspect_tern_panes(), win, owners):
+        if t["outcomeId"] in titles:
+            t["outcomeTitle"] = titles[t["outcomeId"]]
+            tabs.append(t)
+    return {"outcomeId": outcome_id, "title": titles[outcome_id], "repos": group_tabs_by_repo(tabs)}
 
 
 def _step_title(store: OutcomeStore, outcome_id: Optional[str]) -> str:
@@ -984,6 +1001,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         help='Tern window key to look in (the window that asked; "" is the first window)',
     )
 
+    p_stabs = sub.add_parser("step-tabs", help="List the open agent tabs serving a step or the steps under it, by repo")
+    p_stabs.add_argument("id")
+    p_stabs.add_argument("--window", dest="window_key", default=None, help='Tern window key to look in ("" is the first window)')
+
     p_attach = sub.add_parser("attach", help="Hand an agent tab that is already open to a step")
     p_attach.add_argument("id")
     p_attach.add_argument("--pane-id", required=True, help="Tern pane the agent runs in (see `agent-tabs`)")
@@ -1314,6 +1335,19 @@ def main(argv: Optional[List[str]] = None) -> int:
                 expected_revision=args.expected_revision,
             )
             print(json.dumps(res, indent=2) if args.json else f"{args.status} {args.id} (rev {res['revision']})")
+            return 0
+
+        if args.cmd == "step-tabs":
+            payload = _step_tabs(store, args.id, args.window_key)
+            if args.json:
+                print(json.dumps(payload, indent=2))
+            else:
+                for g in payload["repos"]:
+                    print(g["repo"] or "(no repo)")
+                    for st in g["steps"]:
+                        print(f"  {st['title']}")
+                        for t in st["tabs"]:
+                            print(f"    {t['title'] or 'tab ' + str(t['tab'])}  [{t['paneId']}]")
             return 0
 
         if args.cmd == "agent-tabs":

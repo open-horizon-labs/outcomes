@@ -531,6 +531,55 @@
   user-select: text;
 }
 
+.oc-tabs {
+  margin: 8px 0 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.oc-tabs-head {
+  margin: 0 0 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--t3);
+}
+
+.oc-tabs-repo {
+  margin-top: 4px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--t3);
+}
+
+.oc-tabs-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.oc-tabs-row:hover {
+  background: var(--fill-2);
+}
+
+.oc-tabs-name {
+  color: var(--t1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.oc-tabs-step {
+  color: var(--t3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .oc-details-empty {
   margin: 0;
   font-size: 12.5px;

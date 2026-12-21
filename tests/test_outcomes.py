@@ -515,6 +515,57 @@ class OutcomeCoreTests(unittest.TestCase):
         self.assertEqual(step_showing(panes, nodes, "1")["steps"], [])
         self.assertEqual(step_showing({"1": panes["1"]}, nodes, "1")["where"], "none")
 
+    def test_step_tabs_lists_agents_under_a_step_grouped_by_repo(self) -> None:
+        repos = {}
+        for name in ("alpha", "beta"):
+            repos[name] = self.root / name
+            repos[name].mkdir()
+            subprocess.run(["git", "init", "-q", str(repos[name])], check=True)
+
+        def pane(pid: int, cwd: Path) -> Dict[str, Any]:
+            return {
+                "pane": pid, "title": f"AGENT {pid}", "cwd": str(cwd), "exited": None, "working": False,
+                "quiet_ms": pid, "omp_session_file": f"/tmp/omp/2026-12-20T08-00-00Z_{self._pane_session_id(pid)}.jsonl",
+            }
+
+        payload = {
+            "sessions": [{"name": "Default", "shown": True, "tabs": [
+                {"number": n, "name": None, "shown": n == 1, "blocks": [{"id": 300 + n, "focused": True}]} for n in range(1, 6)
+            ]}],
+            "panes": [pane(301, repos["alpha"]), pane(302, repos["beta"]), pane(303, repos["alpha"]),
+                      pane(304, repos["alpha"]), pane(305, repos["alpha"])],
+            "clients": [{"window": "", "kind": "window"}],
+        }
+        bin_dir = self.root / "fake-tern-steps"
+        bin_dir.mkdir()
+        (bin_dir / "payload.json").write_text(json.dumps(payload), encoding="utf-8")
+        fake = bin_dir / "tern"
+        fake.write_text('#!/bin/sh\ncat "$(dirname "$0")/payload.json"\n', encoding="utf-8")
+        fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+
+        root = self.store.create_outcome("Root")["outcome"]["id"]
+        zoomed = self.store.create_outcome("Zoomed", parent_id=root)["outcome"]["id"]
+        mid = self.store.create_outcome("Middle", parent_id=zoomed)["outcome"]["id"]
+        deep = self.store.create_outcome("Deep", parent_id=mid)["outcome"]["id"]
+        sibling = self.store.create_outcome("Sibling", parent_id=root)["outcome"]["id"]
+        sreg = SessionRegistry(self.root / "sessions.json")
+        for step, pid in ((deep, 301), (zoomed, 302), (sibling, 303)):
+            sreg.record(step, pane_id=str(pid), session_id=self._pane_session_id(pid), cwd="/tmp")
+        # 304 serves no step; 305 is not recorded at all.
+
+        cli_path = Path(__file__).resolve().parents[1] / "cli" / "outcomes.py"
+        env = {k: v for k, v in os.environ.items() if k not in ("TERN_WINDOW_KEY", "TERN_PANE")}
+        env.update(OUTCOMES_STORE=str(self.store.root), OUTCOMES_SESSIONS=str(self.root / "sessions.json"),
+                   OUTCOMES_REGISTRY=str(self.root / "worktrees.json"), OMP_SESSIONS_DIR=str(self.root / "omp-sessions"),
+                   TERN_BIN=str(fake))
+        res = subprocess.run(["python3", str(cli_path), "--json", "step-tabs", zoomed, "--window", ""],
+                             capture_output=True, text=True, env=env)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        groups = json.loads(res.stdout)["repos"]
+        got = [(g["repo"], [(s["title"], [t["paneId"] for t in s["tabs"]]) for s in g["steps"]]) for g in groups]
+        # Two repos, two groups; the sub-step two levels down is in, the sibling and unbound tabs are out.
+        self.assertEqual(got, [("alpha", [("Deep", ["301"])]), ("beta", [("Zoomed", ["302"])])])
+
     def test_session_registry_moves_a_tab_between_steps(self) -> None:
         sid = self._pane_session_id(501)
         sess_dir = self.root / "omp-sessions" / "-tmp-a"

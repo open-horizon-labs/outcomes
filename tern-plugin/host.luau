@@ -89,6 +89,10 @@ type State = {
 	-- which machines it can continue on (see `offerAgentTabs`).
 	agentChoice: { seq: number, id: string, kind: string, tabs: { any }, machines: { any } }?,
 	choiceSeq: number,
+	-- The Tern window that last sent an event, and the open agent tabs serving the zoomed
+	-- step or the steps under it (`step-tabs`), grouped by repo, for the step `id`.
+	windowKey: string?,
+	stepTabs: { id: string, repos: { any } }?,
 	lastRetired: { id: string, title: string }?,
 	watcher: TimerHandle?,
 	unmounted: boolean,
@@ -508,6 +512,7 @@ local function buildModel(state: State): any
 		tetherOnline = state.tetherOnline,
 		busyId = state.busyId or "",
 		agentChoice = state.agentChoice,
+		stepTabs = if state.stepTabs and focused and state.stepTabs.id == focused.id then state.stepTabs.repos else tern.json.array(),
 		viewMode = state.viewMode,
 		showDone = state.showDone,
 		doneInScope = doneInScope,
@@ -522,6 +527,37 @@ local function buildModel(state: State): any
 		stages = stages,
 		lastRetired = state.lastRetired,
 	}
+end
+
+-- The open agent tabs for the zoomed step; a failed or empty answer shows nothing.
+local function fetchStepTabs(state: State, cx: BlockCx)
+	local id = state.zoomId
+	if not id then
+		state.stepTabs = nil
+		return
+	end
+	local argv = { "python3", state.cliPath, "--store", state.storePath, "--json", "step-tabs", id }
+	if state.windowKey then
+		table.insert(argv, "--window")
+		table.insert(argv, state.windowKey)
+	end
+	tern.process.run(argv, nil, function(res)
+		if state.unmounted or state.zoomId ~= id then
+			return
+		end
+		local repos = tern.json.array()
+		if res.status == 0 then
+			local ok, decoded = pcall(tern.json.decode, res.stdout)
+			if ok and type(decoded) == "table" and type(decoded.repos) == "table" then
+				repos = decoded.repos
+			end
+		end
+		local before = state.stepTabs
+		state.stepTabs = { id = id, repos = repos }
+		if before == nil or before.id ~= id or #before.repos > 0 or #repos > 0 then
+			cx:render()
+		end
+	end)
 end
 
 -- Forward declaration
@@ -557,6 +593,7 @@ refresh = function(state: State, cx: BlockCx, preferredZoomId: string?)
 			reconcileZoom(state, preferredZoomId)
 			cx:status("idle", { msg = string.format("%d steps", #state.nodes) })
 			cx:render()
+			fetchStepTabs(state, cx)
 		end
 	)
 end
@@ -1149,8 +1186,24 @@ tern.block.define("tree", {
 		local action = ev.ev or ev.act or ""
 		local val = type(ev.value) == "string" and ev.value or ""
 		local windowKey: string? = if type(ev.window) == "string" then ev.window else nil
+		if windowKey then
+			state.windowKey = windowKey
+		end
 
-		if action == "zoom" then
+		if action == "focus_tab" then
+			if val ~= "" then
+				local argv = { "tern", "focus", val }
+				if state.windowKey then
+					table.insert(argv, "--window")
+					table.insert(argv, state.windowKey)
+				end
+				tern.process.run(argv, nil, function(res)
+					if res.status ~= 0 then
+						cx:toast("error", "Could not open that tab", friendlyError(res.stderr, "The tab may have closed."))
+					end
+				end)
+			end
+		elseif action == "zoom" then
 			if val == "" then
 				state.zoomId = nil
 			elseif state.byId[val] then
@@ -1158,6 +1211,7 @@ tern.block.define("tree", {
 				state.expanded[val] = true
 			end
 			cx:render()
+			fetchStepTabs(state, cx)
 		elseif action == "zoom_parent" then
 			local focused = state.zoomId and state.byId[state.zoomId] or nil
 			if focused and focused.parentId and state.byId[focused.parentId] then
@@ -1166,6 +1220,7 @@ tern.block.define("tree", {
 				state.zoomId = nil
 			end
 			cx:render()
+			fetchStepTabs(state, cx)
 		elseif action == "toggle_expand" then
 			if state.byId[val] then
 				state.expanded[val] = not (state.expanded[val] == true)
