@@ -29,8 +29,8 @@ _DISPOSITION_WORDS = {
     "provisional": "not decided yet",
     "candidate": "a candidate",
     "selected": "chosen",
-    "rejected": "rejected",
-    "deferred": "deferred",
+    "rejected": "not chosen",
+    "deferred": "for later",
 }
 _MODE_WORDS = {
     "all_required": "all of these are needed",

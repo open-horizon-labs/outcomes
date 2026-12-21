@@ -63,13 +63,16 @@ class RecordTests(unittest.TestCase):
         self.assertIn("Verdict: holds.", challenges)
         self.assertIn("The cache may be wiped.", challenges)
 
-    def test_a_rejected_sub_step_is_listed_as_rejected_with_its_reason(self) -> None:
+    def test_set_aside_sub_steps_show_the_decision_in_plain_language(self) -> None:
         kid = self.store.create_outcome("Edit the tree back", parent_id=self.step)["outcome"]["id"]
         self.store.edit_step(kid, disposition="rejected")
         self.store.capture_or_steer(kid, "steer", "Out of scope for this step", source="tern")
+        later = self.store.create_outcome("Revisit the cache", parent_id=self.step)["outcome"]["id"]
+        self.store.edit_step(later, disposition="deferred")
         md = self.doc().split("## Sub-steps", 1)[1]
-        self.assertIn("**Edit the tree back**: rejected", md)
+        self.assertIn("**Edit the tree back**: not chosen", md)
         self.assertIn("Why: Out of scope for this step", md)
+        self.assertIn("**Revisit the cache**: for later", md)
 
     def test_oh_files_from_session_and_worktree_folders_come_in_full_newest_first(self) -> None:
         work = self.root / "work"

@@ -489,6 +489,18 @@
   color: var(--t1);
 }
 
+.oc-btn-auto-on {
+  background: color-mix(in srgb, var(--ok) 15%, transparent);
+  border-color: color-mix(in srgb, var(--ok) 32%, transparent);
+  color: var(--ok);
+}
+
+.oc-btn-auto-on:hover {
+  background: color-mix(in srgb, var(--ok) 23%, transparent);
+  border-color: color-mix(in srgb, var(--ok) 46%, transparent);
+  color: var(--ok);
+}
+
 .oc-btn-ghost {
   background: transparent;
   color: var(--t2);

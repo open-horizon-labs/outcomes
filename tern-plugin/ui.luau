@@ -664,7 +664,7 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 		branchClass ..= " oc-branch-done"
 	end
 	-- An option that was turned down or put off: said beside the title, and dimmed.
-	local setAside = if n.isDone then nil elseif n.disposition == "rejected" then "Rejected" elseif n.disposition == "deferred" then "Deferred" else nil
+	local setAside = if n.isDone then nil elseif n.disposition == "rejected" then "Not chosen" elseif n.disposition == "deferred" then "For later" else nil
 	if setAside then
 		branchClass ..= " oc-branch-aside"
 	end
@@ -742,8 +742,19 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 	-- seen at a glance. It stays while an agent works on the step.
 	if setAside then
 		kit.el(main, "stage", "span", { class = "oc-pill oc-pill-muted oc-row-stage", text = setAside })
-	elseif not n.isDone and n.status ~= "paused" then
-		kit.el(main, "stage", "span", { class = "oc-pill oc-pill-muted oc-row-stage", text = n.stageLabel or "Aim" })
+	elseif not n.isDone then
+		if n.status ~= "paused" then
+			kit.el(main, "stage", "span", { class = "oc-pill oc-pill-muted oc-row-stage", text = n.stageLabel or "Aim" })
+		end
+		if n.autopilot then
+			local paused = n.status == "paused"
+			local waiting = n.autopilotWait and n.autopilotWait ~= ""
+			kit.el(main, "autopilot", "span", {
+				class = "oc-pill oc-row-stage " .. (if paused then "oc-pill-muted" elseif waiting then "oc-pill-warn" else "oc-pill-ok"),
+				text = if paused then "Autopilot paused" elseif waiting then "Autopilot waiting" else "Autopilot on",
+				title = if waiting then n.autopilotWait else nil,
+			})
+		end
 	end
 
 	-- Row end: what needs the user. Done rows say nothing more than their marker; a
@@ -904,18 +915,19 @@ local function renderFocusCard(parent: any, n: any, stages: { any }, ui: PaneUI)
 	-- Autopilot: the agent runs each stage after the one before, and the reason it stopped
 	if not n.isDone then
 		local autoRow = kit.el(card, "autopilot-row", "div", { class = "oc-auto-row" })
+		local autoLabel = if n.autopilot then "Autopilot on" else "Autopilot off"
 		local autoBtn = kit.el(autoRow, "autopilot", "button", {
-			class = n.autopilot and "oc-btn oc-btn-subtle oc-btn-sm oc-btn-active" or "oc-btn oc-btn-subtle oc-btn-sm",
-			["aria-label"] = "Autopilot runs each stage after the one before, and stops where you are needed",
+			class = "oc-btn oc-btn-subtle oc-btn-sm" .. (if n.autopilot then " oc-btn-auto-on" else ""),
+			["aria-label"] = autoLabel .. (if n.autopilot then ". Turn Autopilot off" else ". Turn Autopilot on"),
 			on = {
 				click = function(u)
 					u.send("svc", "toggle_autopilot", n.id)
 				end,
 			},
 		})
-		kit.el(autoBtn, "t", "span", { text = n.autopilot and "Autopilot on" or "Autopilot off" })
+		kit.el(autoBtn, "t", "span", { text = autoLabel })
 		if n.autopilot and n.autopilotWait and n.autopilotWait ~= "" then
-			kit.el(autoRow, "why", "span", { class = "oc-request oc-request-warn", text = "Waiting for you. " .. n.autopilotWait })
+			kit.el(autoRow, "why", "span", { class = "oc-request oc-request-warn", text = n.autopilotWait })
 		end
 	end
 
