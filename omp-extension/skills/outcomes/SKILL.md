@@ -78,8 +78,9 @@ id used everywhere below.
 
 Then bind the session so checkpoints and the stage follow it:
 
-- omp: ask the user to run `/outcome-bind STEP_ID` (the status line then shows
-  `outcome:STEP_ID`).
+- omp with the outcomes extension: bind it yourself with the `outcome_tree` tool
+  (`action: bind`, `id: STEP_ID`); the status line then shows `outcome:STEP_ID`.
+  The user can do the same with `/outcome-bind STEP_ID`.
 - In Tern, the user can instead pick this agent's tab from the step's agent menu in
   the Outcomes pane ("Use …"); the session follows at its next message.
 - Opening the step's agent from the Outcomes pane in Tern binds it for you and
@@ -100,7 +101,9 @@ say so.
 ## 4. Run the workflow and write each answer where it lives
 
 Run the Open Horizons skill for the stage you are in, then record its result on
-the step. Set the stage as you enter it: `outcomes stage STEP_ID STAGE`
+the step. In omp with the outcomes extension, running a stage skill adds a note
+to that turn saying what the stage owes the step; the table below is the same
+thing in full. Set the stage as you enter it: `outcomes stage STEP_ID STAGE`
 (`next` advances one). In a bound omp session the stage also follows the
 newest `.oh/*.md` session file, read at the end of each turn.
 
