@@ -158,6 +158,20 @@ class ProviderTests(unittest.TestCase):
         for part in ("sign vm in to Stencil", STENCIL, "--answer stencil="):
             self.assertIn(part, said)
 
+    def test_a_spare_browser_connection_does_not_hold_the_result_back(self):
+        port = int(self.redirect.rsplit(":", 1)[1].split("/")[0])
+        spare = socket.socket()
+        self.addCleanup(spare.close)
+
+        def announce(ask: Ask) -> None:
+            spare.connect(("127.0.0.1", port))  # opened, as browsers do, and never used
+            self.browser_here("code=c0de&state=st4te")(ask)
+
+        began = time.monotonic()
+        outcome, _ = self.sign_in(announce=announce)
+        self.assertEqual(outcome, "done")
+        self.assertLess(time.monotonic() - began, 3.0)
+
     def test_from_another_device_the_address_given_back_signs_the_machine_in(self):
         given = f"{self.redirect}?code=c0de&state=st4te"
         outcome, _ = self.sign_in(pasted=lambda: given if self.asks else None)

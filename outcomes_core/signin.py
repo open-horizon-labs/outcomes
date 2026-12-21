@@ -167,6 +167,11 @@ class _Catcher:
         catcher = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
+            # A browser opens spare connections and sends nothing on them. Each gets
+            # its own thread and is dropped after a few idle seconds, so it can
+            # neither delay the real request nor keep `close` from returning.
+            timeout = 5
+
             def do_GET(self) -> None:  # noqa: N802 (http.server's name)
                 got_path, _, query = self.path.partition("?")
                 if got_path != path or not query:
@@ -183,10 +188,11 @@ class _Catcher:
             def log_message(self, *args: object) -> None:
                 pass
 
-        self._servers = [http.server.HTTPServer(("127.0.0.1", port), Handler)]
+        server = type("Server", (http.server.ThreadingHTTPServer,), {"daemon_threads": True})
+        self._servers = [server(("127.0.0.1", port), Handler)]
         if host == "localhost":
             try:
-                v6 = type("V6", (http.server.HTTPServer,), {"address_family": socket.AF_INET6})
+                v6 = type("V6", (server,), {"address_family": socket.AF_INET6})
                 self._servers.append(v6(("::1", port), Handler))
             except OSError:
                 pass
