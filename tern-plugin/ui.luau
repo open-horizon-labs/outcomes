@@ -1011,7 +1011,6 @@ local function renderStepTabs(parent: any, repos: any)
 end
 
 local function renderTree(ui: PaneUI)
-local function renderTree(ui: PaneUI)
 	view.render(ui, "", nil, function(root)
 		local shell = kit.el(root, "shell", "div", {
 			class = "oc-shell",

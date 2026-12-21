@@ -92,7 +92,10 @@ type State = {
 	-- The Tern window that last sent an event, and the open agent tabs serving the zoomed
 	-- step or the steps under it (`step-tabs`), grouped by repo, for the step `id`.
 	windowKey: string?,
-	stepTabs: { id: string, repos: { any } }?,
+	stepTabs: { id: string, repos: { any }, raw: string }?,
+	-- Tabs open and close without the store changing, so the watcher asks again every few ticks.
+	tabsTick: number?,
+	tabsBusy: boolean?,
 	lastRetired: { id: string, title: string }?,
 	watcher: TimerHandle?,
 	unmounted: boolean,
@@ -541,20 +544,24 @@ local function fetchStepTabs(state: State, cx: BlockCx)
 		table.insert(argv, "--window")
 		table.insert(argv, state.windowKey)
 	end
+	state.tabsBusy = true
 	tern.process.run(argv, nil, function(res)
+		state.tabsBusy = false
 		if state.unmounted or state.zoomId ~= id then
 			return
 		end
 		local repos = tern.json.array()
+		local raw = ""
 		if res.status == 0 then
 			local ok, decoded = pcall(tern.json.decode, res.stdout)
 			if ok and type(decoded) == "table" and type(decoded.repos) == "table" then
 				repos = decoded.repos
+				raw = res.stdout
 			end
 		end
 		local before = state.stepTabs
-		state.stepTabs = { id = id, repos = repos }
-		if before == nil or before.id ~= id or #before.repos > 0 or #repos > 0 then
+		state.stepTabs = { id = id, repos = repos, raw = raw }
+		if before == nil or before.id ~= id or before.raw ~= raw then
 			cx:render()
 		end
 	end)
@@ -1118,6 +1125,10 @@ local function scheduleWatcher(state: State, cx: BlockCx)
 		local diskRev = readStoreRevision(state.storePath)
 		if diskRev and diskRev ~= state.revision and not state.loading then
 			refresh(state, cx, state.zoomId)
+		end
+		state.tabsTick = ((state.tabsTick or 0) + 1) % 6
+		if state.tabsTick == 0 and state.zoomId and not state.tabsBusy and not state.loading then
+			fetchStepTabs(state, cx)
 		end
 		scheduleWatcher(state, cx)
 	end)
