@@ -3,6 +3,7 @@
 import socket
 import sys
 import tempfile
+import time
 import unittest
 import urllib.request
 from pathlib import Path
@@ -162,6 +163,19 @@ class ProviderTests(unittest.TestCase):
         outcome, _ = self.sign_in(pasted=lambda: given if self.asks else None)
         self.assertEqual(outcome, "done")
         self.assertEqual(self.login.answers, [given])
+
+    def test_a_tab_left_from_an_earlier_attempt_does_not_end_this_one(self):
+        def announce(ask: Ask) -> None:
+            self.asks.append(ask)
+            for query in ("code=old&state=earlier", "code=c0de&state=st4te"):
+                with urllib.request.urlopen(f"{self.redirect}?{query}", timeout=5) as page:
+                    page.read()
+                time.sleep(0.5)
+
+        stale = f"{self.redirect}?code=old&state=earlier"
+        outcome, _ = self.sign_in(announce=announce, pasted=lambda: stale)
+        self.assertEqual(outcome, "done")
+        self.assertEqual(self.login.answers, [f"{self.redirect}?code=c0de&state=st4te"])
 
     def test_refusal_at_the_provider_is_not_handed_to_the_machine(self):
         outcome, line = self.sign_in(announce=self.browser_here("error=access_denied&state=st4te"))

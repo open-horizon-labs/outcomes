@@ -44,6 +44,11 @@ AUTH_PAGES = {
     "openai-codex": "https://auth.openai.com/oauth/authorize",
     "stencil": "https://auth.stencil.so/oauth/authorize",
 }
+# `omp login` gives up on its own 300 seconds after it made its link (measured), and
+# an approval is only good for the attempt that made the link. So a provider ask is
+# worth exactly this long; GitHub's code lasts 15 minutes.
+PROVIDER_WAIT = 290.0
+GITHUB_WAIT = 840.0
 # What each sign-in is called in the lines a person reads.
 NAMES = {"anthropic": "Claude", "openai-codex": "ChatGPT", "stencil": "Stencil", GITHUB: "GitHub"}
 _LINK_MARKER = "Open this URL in your browser:"
@@ -79,7 +84,7 @@ class Ask:
         name = NAMES.get(self.id, self.id)
         if self.code:
             return f"let {self.host} use {name}: open {self.open} and enter the code {self.code}"
-        text = f"sign {self.host} in to {name}: open {self.open} and approve"
+        text = f"sign {self.host} in to {name}: open {self.open} and approve within 5 minutes"
         if self.paste:
             text += (f". If you end on {self.paste}, give it back with: "
                      f"outcomes swarm sign-in {self.host} --answer {self.id}=WHAT_YOU_GOT")
@@ -141,6 +146,14 @@ def answer_matches(url: str, answer: str) -> bool:
         and got.get("state") == asked["state"]
         and "error" not in got
     )
+
+
+def same_attempt(url: str, answer: str) -> bool:
+    """True when `answer` carries this sign-in's own `state`. A browser tab left over
+    from an earlier attempt reloads its old address as soon as something listens
+    there again; that is not an answer to this one."""
+    asked = parse_qs(urlsplit(url).query).get("state")
+    return bool(asked) and parse_qs(answer.partition("?")[2]).get("state") == asked
 
 
 class _Catcher:
@@ -248,7 +261,7 @@ def sign_in_provider(
     announce: Callable[[Ask], None],
     pasted: Callable[[], Optional[str]] = lambda: None,
     start: Callable[[Transport, str], SshLogin] = SshLogin,
-    wait: float = 600.0,
+    wait: float = PROVIDER_WAIT,
 ) -> Tuple[str, str]:
     """Sign `host` in to one provider with `omp login` there. `announce` gets the ask
     once there is a link; `pasted` returns what the person gave back, if anything.
@@ -281,8 +294,14 @@ def sign_in_provider(
         answer = None
         while answer is None and time.monotonic() < deadline and login.running():
             answer = (catcher.address if catcher else None) or pasted()
+            if answer is not None and target is not None and not same_attempt(url, answer.strip()):
+                if catcher is not None:
+                    catcher.address = None
+                answer = None
             if answer is None:
                 time.sleep(0.3)
+        if answer is None and not login.running():
+            return "failed", f"{name}: the sign-in on {host} stopped before anyone approved ({_last_line(login.output())})"
         if answer is None:
             return "unanswered", f"{name}: nobody approved within {int(wait)}s"
         answer = answer.strip()
@@ -353,7 +372,7 @@ def github_sign_in(
     announce: Callable[[Ask], None],
     runner: Runner = run_local,
     start: Callable[[Transport], SshLogin] = gh_login,
-    wait: float = 840.0,
+    wait: float = GITHUB_WAIT,
 ) -> Tuple[str, str]:
     """Sign `host` in to GitHub with `gh` there (installed first if missing), then
     point git there at it. Returns `done`, `unanswered` or `failed` and a line."""
@@ -441,7 +460,7 @@ def run_sign_ins(
     runner: Runner = run_local,
     start_omp: Callable[[Transport, str], SshLogin] = SshLogin,
     start_gh: Callable[[Transport], SshLogin] = gh_login,
-    wait: float = 600.0,
+    wait: Optional[float] = None,
     stagger: float = 1.0,
 ) -> Dict[str, Tuple[str, str]]:
     """Sign the host in to every target at once, so a person gets all the asks
@@ -451,10 +470,11 @@ def run_sign_ins(
     def one(target: str) -> None:
         try:
             if target == GITHUB:
-                result = github_sign_in(transport, ctx.host, announce=announce, runner=runner, start=start_gh, wait=wait)
+                result = github_sign_in(transport, ctx.host, announce=announce, runner=runner, start=start_gh,
+                                        wait=wait or GITHUB_WAIT)
             else:
                 result = sign_in_provider(transport, ctx.host, target, announce=announce,
-                                          pasted=lambda: pasted(target), start=start_omp, wait=wait)
+                                          pasted=lambda: pasted(target), start=start_omp, wait=wait or PROVIDER_WAIT)
         except Exception as exc:  # one sign-in must not take the others down
             result = ("failed", f"{NAMES.get(target, target)}: {exc}")
         results[target] = result

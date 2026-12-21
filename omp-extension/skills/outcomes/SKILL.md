@@ -148,12 +148,31 @@ When it prints a `tern remote attach` command instead of opening the agent,
 give the user that command to run in Tern.
 
 An `ask:` line means the other machine needs the user, and you are the one who
-asks them. Nothing opened on their screen. In your reply, right away, say which
-machine it is for and give each link as a clickable link, with the code when
-there is one: "To sign MACHINE in to ChatGPT, open this link and approve", "To
-let MACHINE use GitHub, open github.com/login/device and enter AB12-CD34". Any
-browser on any device works. The machine signs in by itself with logins of its
-own; nothing is copied. The rest of the move does not wait for this.
+asks them. Nothing opened on their screen. Right away, say which machine it is
+for and what each approval does, and give them every address and code.
+
+Write each address out in full, exactly as the `ask:` line has it, on a line of
+its own. Never put it behind words such as "this link" or "open here", and never
+shorten it: where the user reads you, link text may show without its address,
+and then they have nothing to open. This holds in your reply and in any question
+or form tool you use to ask; in a form, put the address in its own preformatted
+block. Put a code next to the address it is entered at.
+
+    To sign MACHINE in to ChatGPT, open this address and approve:
+    https://auth.openai.com/oauth/authorize?client_id=...   (the whole address)
+
+    To let MACHINE use GitHub, open https://github.com/login/device
+    and enter the code AB12-CD34
+
+Any browser on any device works. The machine signs in by itself with logins of
+its own; nothing is copied. The rest of the move does not wait for this.
+
+A provider address is good for 5 minutes from the moment the command printed it,
+and an approval only counts for the address it was made at. So ask at once, say
+"within 5 minutes", and do nothing else first. If more than 5 minutes passed, or
+the user comes back to it later, run `outcomes swarm sign-in MACHINE` again and
+give them the new address; never send them back to an old one. A GitHub code is
+good for 15 minutes.
 
 When the user says they approved, run `outcomes swarm sign-in MACHINE` and pass
 on its line. If they give you an address or a code back (a provider's last page
