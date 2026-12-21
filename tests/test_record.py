@@ -89,8 +89,9 @@ class RecordTests(unittest.TestCase):
         folders = [e["cwd"] for e in sessions.for_outcome(self.step)] + worktrees.outcome_paths(self.step, "h")
 
         md = self.doc(record.session_note_files(folders))
-        self.assertIn("# Aim\nline one\nline two\n", md)
-        self.assertIn("# Review\nall of it\n", md)
+        # Whole text, with the file's own headings nested under its entry.
+        self.assertIn("\n#### Aim\nline one\nline two\n", md)
+        self.assertIn("\n#### Review\nall of it\n", md)
         self.assertLess(md.index("### review.md"), md.index("### aim.md"))
         self.assertIn(f"Folder: {work / '.oh'}.", md)
         self.assertNotIn("No `.oh` notes were found", md)

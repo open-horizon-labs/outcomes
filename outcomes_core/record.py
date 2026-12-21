@@ -101,16 +101,38 @@ def _note_line(note: Dict[str, Any]) -> str:
 
 
 def _reason(child: Dict[str, Any], parent: Dict[str, Any]) -> str:
-    """The latest decision a note gives for a sub-step: one on the sub-step, else one on its parent that names it."""
-    for note in reversed(child.get("notes") or []):
-        if note.get("stance") == "steer" and _clean(note.get("text")):
+    """Why a sub-step was chosen or set aside: a decision on it, else what it says for itself
+    (a set-aside option's latest note, a chosen one's "why this way"), else a decision on its
+    parent that names it."""
+    notes = [n for n in child.get("notes") or [] if _clean(n.get("text"))]
+    for note in reversed(notes):
+        if note.get("stance") == "steer":
             return _clean(note["text"])
+    if child.get("disposition") in ("rejected", "deferred") and notes:
+        return _clean(notes[-1]["text"])
+    if child.get("disposition") == "selected" and _clean(child.get("parallelAssumption")):
+        return _clean(child["parallelAssumption"])
     names = [n for n in (child["id"], _clean(child.get("title"))) if n]
     for note in reversed(parent.get("notes") or []):
         text = _clean(note.get("text"))
         if note.get("stance") == "steer" and any(name in text for name in names):
             return text
     return ""
+
+
+def _nested(text: str) -> str:
+    """A session file's text with its headings three levels down (never past six), so they
+    sit under the file's own heading. Lines inside code fences are left alone."""
+    out: List[str] = []
+    fenced = False
+    for line in text.splitlines():
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+        hashes = len(line) - len(line.lstrip("#"))
+        if not fenced and 0 < hashes <= 6 and line[hashes : hashes + 1] == " ":
+            line = "#" * min(hashes + 3, 6) + line[hashes:]
+        out.append(line)
+    return "\n".join(out)
 
 
 def session_note_files(folders: Iterable[Any]) -> List[Dict[str, Any]]:
@@ -180,15 +202,20 @@ def render_record(store: OutcomeStore, step_id: str, note_files: Sequence[Dict[s
     section("Why this way", node.get("parallelAssumption"))
     section("What would prove it wrong", node.get("invalidationSignal"))
 
+    # Chosen sub-steps first, set-aside ones last; a reader never sees an id where a title exists.
+    rank = {"selected": 0, "deferred": 2, "rejected": 3}
+    kids = sorted(store.children(step_id, include_archived=True), key=lambda k: rank.get(k.get("disposition"), 1))
+    titles = {k["id"]: _clean(k.get("title")) or k["id"] for k in kids}
+
     cover: List[str] = []
     if _clean(node.get("sufficiency")):
         cover.append(_clean(node["sufficiency"]))
         cover.append("")
     for g in store.get_sufficiency_groups(step_id):
         mode = _MODE_WORDS.get(g.get("mode"), _clean(g.get("mode")))
-        kids = ", ".join(g.get("childIds") or [])
+        named = "; ".join(titles.get(c, c) for c in g.get("childIds") or [])
         claim = f" — {_clean(g.get('coverageClaim'))}" if _clean(g.get("coverageClaim")) else ""
-        cover.append(f"- {mode.capitalize()}: {kids}{claim}")
+        cover.append(f"- {mode.capitalize()}: {named}{claim}")
     if cover:
         out.extend(["## How the sub-steps cover it", ""] + cover + [""])
 
@@ -226,16 +253,16 @@ def render_record(store: OutcomeStore, step_id: str, note_files: Sequence[Dict[s
                 out.append(f"  Next: {_indent(cp['nextStep'])}")
         out.append("")
 
-    kids = store.children(step_id, include_archived=True)
     if kids:
         out.extend(["## Sub-steps", ""])
         for k in kids:
             disp = _clean(k.get("disposition"))
-            line = (
-                f"- **{_clean(k.get('title')) or k['id']}**: {_DISPOSITION_WORDS.get(disp, disp)}, "
-                f"{_STATUS_WORDS.get(_clean(k.get('status')), _clean(k.get('status')))}, "
-                f"{_words(_clean(k.get('ohStage')) or OH_STAGE_ORDER[0])} stage"
-            )
+            line = f"- **{titles[k['id']]}**: {_DISPOSITION_WORDS.get(disp, disp)}"
+            if disp not in ("rejected", "deferred"):  # a set-aside option has no state or stage worth reading
+                line += (
+                    f", {_STATUS_WORDS.get(_clean(k.get('status')), _clean(k.get('status')))}, "
+                    f"{_words(_clean(k.get('ohStage')) or OH_STAGE_ORDER[0])} stage"
+                )
             out.append(line)
             why = _reason(k, node) if disp in ("selected", "rejected", "deferred") else ""
             if why:
@@ -252,7 +279,7 @@ def render_record(store: OutcomeStore, step_id: str, note_files: Sequence[Dict[s
             "",
             f"Folder: {f['folder']}. Last changed: {_when_ts(f['mtime'])}.",
             "",
-            f["text"].rstrip(),
+            _nested(f["text"].rstrip()),
             "",
             "---",
             "",
