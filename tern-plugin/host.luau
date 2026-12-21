@@ -56,6 +56,7 @@ type OutcomeNode = {
 	depth: number?,
 	order: number?,
 	status: string?,
+	disposition: string?,
 	strategy: string?,
 	tactic: string?,
 	necessity: string?,
@@ -453,6 +454,7 @@ local function serializeNode(state: State, n: OutcomeNode, includeChildren: bool
 		parentId = n.parentId or "",
 		depth = depth,
 		status = n.status or "active",
+		disposition = n.disposition or "",
 		isDone = isDone(n),
 		needsAttention = needsAttention(n),
 		strategy = n.strategy or "",
@@ -698,7 +700,9 @@ end
 -- Ask the step's agent to run something in its own conversation: the next stage, or a
 -- wrap-up. The CLI decides (no agent working on the step: nothing is written and it says so);
 -- the agent's plugin picks the request up from the store.
-local function askAgentToRun(state: State, node: OutcomeNode, kind: "next" | "wrap-up", cx: BlockCx)
+-- `onNoAgent` runs instead of the warning when the CLI finds no agent on the step. The
+-- CLI looks for the agent itself: what the pane last drew can be older than the tab.
+local function askAgentToRun(state: State, node: OutcomeNode, kind: "next" | "wrap-up", cx: BlockCx, onNoAgent: (() -> ())?)
 	if state.busyId == node.id then
 		return
 	end
@@ -709,6 +713,10 @@ local function askAgentToRun(state: State, node: OutcomeNode, kind: "next" | "wr
 		nil,
 		function(res)
 			state.busyId = nil
+			if res.status ~= 0 and onNoAgent and string.find(res.stderr or "", "No agent is working", 1, true) then
+				onNoAgent()
+				return
+			end
 			if res.status ~= 0 then
 				cx:toast("warning", kind == "next" and "Next not asked" or "Wrap-up not asked", friendlyError(res.stderr, node.title))
 			else
@@ -1278,7 +1286,6 @@ local function closeWrappedTabs(state: State, cx: BlockCx)
 end
 
 local function readStoreRevision(storePath: string): number?
-local function readStoreRevision(storePath: string): number?
 	local ok, content = pcall(tern.fs.read, storePath .. "/.revision")
 	if not ok or type(content) ~= "string" then
 		return nil
@@ -1478,14 +1485,16 @@ tern.block.define("tree", {
 			end
 		elseif action == "advance_stage" then
 			local n = state.byId[val]
-			if n and n.session and n.session.hasLivePane then
-				-- An agent is on the step: Next asks it to run the next stage's skill.
-				askAgentToRun(state, n, "next", cx)
-			elseif n then
-				local idx = stageIndex(nodeStage(n))
-				if idx < #OH_STAGES then
-					setStage(state, n, OH_STAGES[idx + 1].id, cx)
-				end
+			if n then
+				-- With an agent on the step, Next asks it to run the next stage's skill;
+				-- with none, it moves the stage label.
+				local node: OutcomeNode = n
+				askAgentToRun(state, node, "next", cx, function()
+					local idx = stageIndex(nodeStage(node))
+					if idx < #OH_STAGES then
+						setStage(state, node, OH_STAGES[idx + 1].id, cx)
+					end
+				end)
 			end
 		elseif action == "add_root" then
 			addStep(state, nil, val, cx)
