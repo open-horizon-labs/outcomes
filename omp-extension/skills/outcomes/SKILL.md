@@ -111,7 +111,9 @@ Run the Open Horizons skill for the stage you are in, then record its result on
 the step. In omp with the outcomes extension, running a stage skill adds a note
 to that turn saying what the stage owes the step; the table below is the same
 thing in full. Set the stage as you enter it: `outcomes stage STEP_ID STAGE`
-(`next` advances one). In a bound omp session the stage also follows the
+(`next` advances one). Entering `execute` from an agent's Tern tab binds that
+agent to the step, so the tree shows who is building it. Set `execute` last on
+the step you are actually working on. In a bound omp session the stage also follows the
 newest `.oh/*.md` session file, read at the end of each turn.
 
 | Skill | Stage | Record on the step |

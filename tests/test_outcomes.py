@@ -533,6 +533,25 @@ class OutcomeCoreTests(unittest.TestCase):
             ["deferred", "selected", "selected", "candidate"],
         )
 
+    def test_an_agent_that_starts_building_a_step_is_bound_to_it(self) -> None:
+        fake = self._fake_tern()
+        step = self.store.create_outcome("Build me")["outcome"]["id"]
+        registry = SessionRegistry(self.root / "bound.json")
+        cli = Path(__file__).resolve().parents[1] / "cli" / "outcomes.py"
+
+        def stage(name: str, pane: str) -> None:
+            env = dict(os.environ, OUTCOMES_STORE=str(self.store.root), OUTCOMES_SESSIONS=str(registry.path),
+                       TERN_BIN=str(fake), TERN_PANE=pane)
+            done = subprocess.run(["python3", str(cli), "stage", step, name], env=env,
+                                  capture_output=True, text=True)
+            self.assertEqual(done.returncode, 0, done.stderr)
+
+        stage("aim", "101")
+        stage("execute", "105")  # a shell, not an agent
+        self.assertEqual(registry.pane_owners(), {})
+        stage("execute", "101")
+        self.assertEqual(registry.pane_owners(), {"101": step})
+
     def test_window_agent_tabs_from_tern_inspect(self) -> None:
         fake = self._fake_tern()
         with mock.patch.dict(os.environ, {"TERN_WINDOW_KEY": ""}):

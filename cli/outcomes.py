@@ -1438,7 +1438,21 @@ def main(argv: Optional[List[str]] = None) -> int:
                 args.stage,
                 expected_revision=args.expected_revision,
             )
-            print(json.dumps(res, indent=2) if args.json else f"{args.id} -> stage:{res['ohStage']} (rev {res['revision']})")
+            # An agent that starts building a step is working on it: bind its tab, so the
+            # tree marks the step and the session's checkpoints go there.
+            agent_pane = os.environ.get("TERN_PANE", "").strip()
+            bound = None
+            if res["ohStage"] == "execute" and agent_pane:
+                try:
+                    bound = _attach_agent_tab(store, args.id, agent_pane)
+                except OutcomeError:
+                    pass  # a shell, or Tern cannot be read: the stage is set all the same
+            if args.json:
+                print(json.dumps(res, indent=2))
+            else:
+                print(f"{args.id} -> stage:{res['ohStage']} (rev {res['revision']})")
+                if bound:
+                    print(f"This agent now works on {bound['title']}")
             return 0
 
         if args.cmd in ("next", "wrap-up"):
