@@ -225,3 +225,209 @@ tern.command({
 		end)
 	end,
 })
+
+-- Carly window-plugin integration: expose read/write access to the Outcomes S&T
+-- tree through `plugins.outcomes.*` and advertise open panes in Carly's context.
+if tern.carly then
+	local function runOutcomesJson(args: { string }, call: any, timeoutMs: number?, allowJsonNonZero: boolean?)
+		local cli, store = resolvePaths()
+		local argv = { "python3", "-B", cli, "--store", store, "--json" }
+		for _, a in args do
+			table.insert(argv, a)
+		end
+		local budget = timeoutMs or 12000
+		tern.process.run(argv, { timeout_ms = budget }, function(res)
+			if res.status ~= 0 then
+				if allowJsonNonZero and res.stdout and res.stdout ~= "" then
+					local ok, decoded = pcall(tern.json.decode, res.stdout)
+					if ok then
+						call:reply(decoded)
+						return
+					end
+				end
+				local msg = if res.stderr and res.stderr ~= "" then res.stderr else res.stdout
+				call:fail(if msg and msg ~= "" then msg else ("outcomes exited with status " .. tostring(res.status)))
+				return
+			end
+			local ok, decoded = pcall(tern.json.decode, res.stdout)
+			if ok then
+				call:reply(decoded)
+			else
+				call:reply({ raw = res.stdout })
+			end
+		end)
+		return call:wait(budget + 1000)
+	end
+
+	tern.carly.context(function(cx)
+		local treePanes = {}
+		for _, host in cx.hosts:list() do
+			if host.kind == "local" then
+				for _, id in host.panes do
+					local p = cx.session:pane(id)
+					if p and p.block == "outcomes.tree" then
+						table.insert(treePanes, tostring(id))
+					end
+				end
+			end
+		end
+		if #treePanes > 0 then
+			return "Outcomes S&T pane open (pane " .. table.concat(treePanes, ", ") .. "). Use plugins.outcomes to list, inspect, steer, advance, or close steps."
+		end
+		return "Outcomes plugin loaded. Use plugins.outcomes to list, inspect, add, steer, or open the Outcomes S&T tree."
+	end)
+
+	tern.carly.export("list", {
+		sig = "(include_all?: boolean) -> table",
+		doc = "Return the Outcomes S&T tree snapshot (pass true to include done/archived steps).",
+	}, function(include_all, _cx, call)
+		local args = { "list", "--fast" }
+		if include_all == true then
+			table.insert(args, "--all")
+		end
+		return runOutcomesJson(args, call, 12000)
+	end)
+
+	tern.carly.export("detail", {
+		sig = "(id: string) -> table",
+		doc = "Return full S&T detail, ancestors, children, sufficiency groups, and context pack for a step id.",
+	}, function(id, _cx, call)
+		if type(id) ~= "string" or id == "" then
+			error("detail requires a non-empty step id")
+		end
+		return runOutcomesJson({ "detail", id }, call, 12000)
+	end)
+
+	tern.carly.export("showing", {
+		sig = "() -> table",
+		doc = "Return the step currently shown in the Outcomes pane in this window.",
+	}, function(_cx, call)
+		return runOutcomesJson({ "showing" }, call, 8000, true)
+	end)
+
+	tern.carly.export("add", {
+		sig = "(title: string, opts?: {parent?: string, strategy?: string, tactic?: string, disposition?: string, necessity?: string, justification?: string, sufficiency?: string, invalidation?: string}) -> table",
+		doc = "Add a top-level or nested Outcomes S&T step.",
+	}, function(title, opts, _cx, call)
+		if type(title) ~= "string" or title == "" then
+			error("add requires a non-empty title")
+		end
+		local args = { "add", title }
+		if type(opts) == "table" then
+			if type(opts.parent) == "string" and opts.parent ~= "" then
+				table.insert(args, "--parent")
+				table.insert(args, opts.parent)
+			end
+			if type(opts.strategy) == "string" and opts.strategy ~= "" then
+				table.insert(args, "--strategy")
+				table.insert(args, opts.strategy)
+			end
+			if type(opts.tactic) == "string" and opts.tactic ~= "" then
+				table.insert(args, "--tactic")
+				table.insert(args, opts.tactic)
+			end
+			if type(opts.disposition) == "string" and opts.disposition ~= "" then
+				table.insert(args, "--disposition")
+				table.insert(args, opts.disposition)
+			end
+			if type(opts.necessity) == "string" and opts.necessity ~= "" then
+				table.insert(args, "--necessity")
+				table.insert(args, opts.necessity)
+			end
+			if type(opts.justification) == "string" and opts.justification ~= "" then
+				table.insert(args, "--pa")
+				table.insert(args, opts.justification)
+			end
+			if type(opts.sufficiency) == "string" and opts.sufficiency ~= "" then
+				table.insert(args, "--sufficiency")
+				table.insert(args, opts.sufficiency)
+			end
+			if type(opts.invalidation) == "string" and opts.invalidation ~= "" then
+				table.insert(args, "--invalidation")
+				table.insert(args, opts.invalidation)
+			end
+		end
+		return runOutcomesJson(args, call, 12000)
+	end)
+
+	tern.carly.export("edit", {
+		sig = "(id: string, opts: {title?: string, strategy?: string, tactic?: string, disposition?: string, status?: string, necessity?: string, justification?: string, sufficiency?: string, invalidation?: string}) -> table",
+		doc = "Edit S&T fields, disposition, or status on an existing step.",
+	}, function(id, opts, _cx, call)
+		if type(id) ~= "string" or id == "" then
+			error("edit requires a non-empty step id")
+		end
+		if type(opts) ~= "table" then
+			error("edit requires an opts table")
+		end
+		local args = { "edit", id }
+		local map = {
+			{ "title", "--title" },
+			{ "strategy", "--strategy" },
+			{ "tactic", "--tactic" },
+			{ "disposition", "--disposition" },
+			{ "status", "--status" },
+			{ "necessity", "--necessity" },
+			{ "justification", "--tactic-justification" },
+			{ "sufficiency", "--sufficiency" },
+			{ "invalidation", "--invalidation" },
+		}
+		for _, pair in map do
+			local val = opts[pair[1]]
+			if type(val) == "string" and val ~= "" then
+				table.insert(args, pair[2])
+				table.insert(args, val)
+			end
+		end
+		return runOutcomesJson(args, call, 12000)
+	end)
+
+	tern.carly.export("steer", {
+		sig = "(id: string, text: string, stance?: string, answer?: boolean) -> table",
+		doc = "Record a decision, note, pause, or hypothesis on a step (stance defaults to 'steer'; set answer=true to answer a pending decision).",
+	}, function(id, text, stance, answer, _cx, call)
+		if type(id) ~= "string" or id == "" then
+			error("steer requires a non-empty step id")
+		end
+		if type(text) ~= "string" or text == "" then
+			error("steer requires non-empty text")
+		end
+		local kind = if type(stance) == "string" and stance ~= "" then stance else "steer"
+		local args = { "steer", id, kind, text, "--source", "carly" }
+		if answer == true then
+			table.insert(args, "--answer")
+		end
+		return runOutcomesJson(args, call, 12000)
+	end)
+
+	tern.carly.export("stage", {
+		sig = "(id: string, stage: string) -> table",
+		doc = "Set or advance a step's Open Horizons stage (aim, problem-space, problem-statement, problem-weave, solution-space, execute, ship, or next).",
+	}, function(id, stage, _cx, call)
+		if type(id) ~= "string" or id == "" then
+			error("stage requires a non-empty step id")
+		end
+		if type(stage) ~= "string" or stage == "" then
+			error("stage requires a non-empty stage name")
+		end
+		return runOutcomesJson({ "stage", id, stage }, call, 12000)
+	end)
+
+	tern.carly.export("done", {
+		sig = "(id: string) -> table",
+		doc = "Mark an Outcomes step done.",
+	}, function(id, _cx, call)
+		if type(id) ~= "string" or id == "" then
+			error("done requires a non-empty step id")
+		end
+		return runOutcomesJson({ "archive", id, "--status", "done" }, call, 12000)
+	end)
+
+	tern.carly.export("open", {
+		sig = "() -> {opened: boolean}",
+		doc = "Open the Outcomes S&T Tree pane beside the active pane.",
+	}, function(cx, _call)
+		cx:new_block("outcomes.tree", nil, "beside")
+		return { opened = true }
+	end)
+end

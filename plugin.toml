@@ -1,7 +1,7 @@
 schema = 1
 id = "outcomes"
 name = "Outcomes"
-version = "0.6.0"
+version = "0.6.1"
 description = "Spatial Strategy & Tactic tree and agent workspace for Tern."
 service = "tern-plugin/host.luau"
 window = "tern-plugin/window.luau"
@@ -15,3 +15,7 @@ id = "tree"
 title = "Outcomes"
 icon = "target"
 ui = "main"
+
+[[lenses]]
+id = "list"
+match = ["outcomes", "outcomes list", "outcomes list *"]

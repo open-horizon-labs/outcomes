@@ -26,6 +26,7 @@ import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { computed, signal } from "@oh-my-pi/pi-tui";
 import { invokedStage, stageNote, stageOfSkillPath, type Stage } from "./stage-notes";
 import { observeHelperActivity } from "./helper-activity";
+import { renderOutcomeCall, renderOutcomeResult, type OutcomeToolDetails } from "./tool-render";
 
 interface SessionState {
 	hasExisting?: boolean;
@@ -1071,16 +1072,32 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 			text: z.string().optional().describe("Decision, steer, or note text"),
 			stage: z.enum(["aim", "problem-space", "problem-statement", "problem-weave", "solution-space", "execute", "ship", "next"]).optional(),
 		}),
+		renderCall(args) {
+			return renderOutcomeCall(args);
+		},
+		renderResult(result, options) {
+			return renderOutcomeResult(result as { content?: Array<{ type: string; text?: string }>; details?: OutcomeToolDetails }, options);
+		},
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			const targetId = params.id || resolveOutcomeForCwd(ctx.cwd) || "";
 			let argv: string[] = [];
 			if (params.action === "list") {
 				argv = ["list"];
 			} else if (params.action === "detail") {
-				if (!targetId) return { content: [{ type: "text", text: "Provide an outcome id or bind this session first." }] };
+				if (!targetId) {
+					return {
+						content: [{ type: "text", text: "Provide an outcome id or bind this session first." }],
+						details: { ok: false, action: "detail", error: "Provide an outcome id or bind this session first." },
+					};
+				}
 				argv = ["--json", "detail", targetId];
 			} else if (params.action === "add") {
-				if (!params.title?.trim()) return { content: [{ type: "text", text: "Missing required `title`." }] };
+				if (!params.title?.trim()) {
+					return {
+						content: [{ type: "text", text: "Missing required `title`." }],
+						details: { ok: false, action: "add", error: "Missing required `title`." },
+					};
+				}
 				argv = ["--json", "add", params.title.trim()];
 				const pid = params.parentId || params.id;
 				if (pid) argv.push("--parent", pid);
@@ -1092,17 +1109,41 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 				if (params.invalidation) argv.push("--invalidation", params.invalidation);
 				if (params.disposition) argv.push("--disposition", params.disposition);
 			} else if (params.action === "bind") {
-				if (!params.id) return { content: [{ type: "text", text: "Provide the step `id` to bind this session to." }] };
+				if (!params.id) {
+					return {
+						content: [{ type: "text", text: "Provide the step `id` to bind this session to." }],
+						details: { ok: false, action: "bind", error: "Provide the step `id` to bind this session to." },
+					};
+				}
 				const found = runCli(["--json", "detail", params.id]);
-				if (!found.ok) return { content: [{ type: "text", text: `Error: ${found.stderr}` }] };
+				if (!found.ok) {
+					return {
+						content: [{ type: "text", text: `Error: ${found.stderr}` }],
+						details: { ok: false, action: "bind", targetId: params.id, error: found.stderr },
+					};
+				}
+				let boundOutcome: OutcomeNode | null = null;
+				try {
+					const raw: unknown = JSON.parse(found.stdout);
+					if (raw && typeof raw === "object" && "outcome" in raw && raw.outcome && typeof raw.outcome === "object") {
+						boundOutcome = raw.outcome as OutcomeNode;
+					}
+				} catch {
+					boundOutcome = null;
+				}
 				bindSession(params.id, ctx);
 				updateWidget(ctx);
 				return {
 					content: [{ type: "text", text: `This session is now on step ${params.id}.` }],
-					details: { ok: true, action: "bind", targetId: params.id },
+					details: { ok: true, action: "bind", targetId: params.id, outcome: boundOutcome },
 				};
 			} else if (params.action === "edit") {
-				if (!targetId) return { content: [{ type: "text", text: "Missing step `id`." }] };
+				if (!targetId) {
+					return {
+						content: [{ type: "text", text: "Missing step `id`." }],
+						details: { ok: false, action: "edit", error: "Missing step `id`." },
+					};
+				}
 				argv = ["--json", "edit", targetId];
 				if (params.title) argv.push("--title", params.title);
 				if (params.strategy) argv.push("--strategy", params.strategy);
@@ -1113,20 +1154,76 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 				if (params.invalidation) argv.push("--invalidation", params.invalidation);
 				if (params.disposition) argv.push("--disposition", params.disposition);
 			} else if (params.action === "steer") {
-				if (!targetId || !params.text?.trim()) return { content: [{ type: "text", text: "Need step `id` and `text`." }] };
+				if (!targetId || !params.text?.trim()) {
+					return {
+						content: [{ type: "text", text: "Need step `id` and `text`." }],
+						details: { ok: false, action: "steer", targetId, error: "Need step `id` and `text`." },
+					};
+				}
 				argv = ["--json", "steer", targetId, params.stance || "steer", params.text.trim(), "--source", "omp-agent"];
 			} else if (params.action === "stage") {
-				if (!targetId || !params.stage) return { content: [{ type: "text", text: "Need step `id` and `stage`." }] };
+				if (!targetId || !params.stage) {
+					return {
+						content: [{ type: "text", text: "Need step `id` and `stage`." }],
+						details: { ok: false, action: "stage", targetId, error: "Need step `id` and `stage`." },
+					};
+				}
 				argv = ["--json", "stage", targetId, params.stage];
 			} else if (params.action === "done" || params.action === "archive") {
-				if (!targetId) return { content: [{ type: "text", text: "Missing step `id`." }] };
+				if (!targetId) {
+					return {
+						content: [{ type: "text", text: "Missing step `id`." }],
+						details: { ok: false, action: params.action, error: "Missing step `id`." },
+					};
+				}
 				argv = ["--json", "archive", targetId, "--status", params.action === "done" ? "done" : "archived"];
 			}
 			const res = runCli(argv);
 			updateWidget(ctx);
+
+			const details: OutcomeToolDetails = {
+				ok: res.ok,
+				action: params.action,
+				targetId,
+				stance: params.stance,
+				text: params.text,
+				stage: params.stage,
+				error: res.ok ? undefined : res.stderr,
+			};
+			if (res.ok) {
+				if (params.action === "list") {
+					const snap = loadSnapshot(false, true);
+					if (snap) details.nodes = snap.nodes;
+				} else {
+					try {
+						const raw: unknown = JSON.parse(res.stdout);
+						if (raw && typeof raw === "object") {
+							if ("outcome" in raw && raw.outcome && typeof raw.outcome === "object") {
+								details.outcome = raw.outcome as OutcomeNode;
+							}
+							if ("ancestors" in raw && Array.isArray(raw.ancestors)) {
+								details.ancestors = raw.ancestors as OutcomeNode[];
+							}
+							if ("children" in raw && Array.isArray(raw.children)) {
+								details.children = raw.children as OutcomeNode[];
+							}
+							if ("ohStage" in raw && typeof raw.ohStage === "string") {
+								details.stage = raw.ohStage;
+							}
+						}
+					} catch {
+						// Plain text output; renderer falls back cleanly.
+					}
+					if (!details.outcome && targetId) {
+						const snap = loadSnapshot(true, true);
+						details.outcome = snap?.nodes.find(n => n.id === targetId) ?? null;
+					}
+				}
+			}
+
 			return {
 				content: [{ type: "text", text: res.ok ? res.stdout : `Error: ${res.stderr}` }],
-				details: { ok: res.ok, action: params.action, targetId },
+				details,
 			};
 		},
 	});

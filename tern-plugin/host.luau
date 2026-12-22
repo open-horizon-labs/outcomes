@@ -1924,3 +1924,240 @@ tern.block.define("tree", {
 		end
 	end,
 })
+
+-- Shell command lens for `outcomes` / `outcomes list`: renders the plain-text
+-- tree output into an interactive table with filter pills and one-click ID copy.
+do
+	local ui = tern.ui
+	local MAX_LENS_ROWS = 500
+	local STAGE_NAMES: { [string]: string } = {
+		["aim"] = "Aim",
+		["problem-space"] = "Problem",
+		["problem-statement"] = "Problem",
+		["problem-weave"] = "Problem",
+		["solution-space"] = "Solution",
+		["execute"] = "Build",
+		["ship"] = "Ship",
+	}
+
+	type LensRow = {
+		depth: number,
+		status: string,
+		title: string,
+		id: string,
+		disposition: string,
+		stage: string,
+		live: boolean,
+		saved: boolean,
+		gaps: number,
+	}
+
+	type LensState = {
+		rows: { LensRow },
+		other: { string },
+		filter: string,
+	}
+
+	local function lensBadge(label: string, active: boolean, act: string)
+		local node = ui.badge(label, if active then "accent" else "muted")
+		local p: { [string]: any } = node.p or {}
+		p.actions = { click = act }
+		node.p = p
+		return node
+	end
+
+	local function isDecisionRow(r: LensRow): boolean
+		return string.find(r.status, "BLOCKED", 1, true) ~= nil
+			or string.find(r.status, "DECISION", 1, true) ~= nil
+	end
+
+	local function rowVisual(r: LensRow): (string, string, string, string)
+		if r.status == "DONE" then
+			return "✓", "success", "Done", "success"
+		elseif string.find(r.status, "BLOCKED", 1, true) then
+			return "!", "error", "Blocked", "error"
+		elseif string.find(r.status, "DECISION", 1, true) then
+			return "!", "warning", "Decision", "warning"
+		elseif r.live then
+			return "●", "success", "Live", "success"
+		elseif r.disposition == "candidate" then
+			return "◇", "warning", "Proposed", "warning"
+		elseif r.status == "PAUSED" then
+			return "❚❚", "muted", "Paused", "muted"
+		elseif r.status == "ARCHIVED" then
+			return "□", "muted", "Archived", "muted"
+		end
+		return "○", "accent", "Active", "muted"
+	end
+
+	local function parseOutcomeLine(text: string): LensRow?
+		local depthStr, status, rest = string.match(text, "^%s*L(%d+) %[([^%]]+)%] (.+)$")
+		if not depthStr or not status or not rest then
+			return nil
+		end
+		local sep = " · "
+		local firstSep = string.find(rest, sep, 1, true)
+		if not firstSep then
+			return nil
+		end
+		local head = string.sub(rest, 1, firstSep - 1)
+		local afterFirst = string.sub(rest, firstSep + #sep)
+		local secondSep = string.find(afterFirst, sep, 1, true)
+		if not secondSep then
+			return nil
+		end
+		local disposition = string.sub(afterFirst, 1, secondSep - 1)
+		local tail = string.sub(afterFirst, secondSep + #sep)
+		local title, id = string.match(head, "^(.+) %(([^()%s]+)%)$")
+		if not title or not id then
+			return nil
+		end
+		local stage = string.match(tail, "^(%S+)") or "aim"
+		local gapsStr = string.match(tail, "%[gaps:(%d+)%]")
+		return {
+			depth = tonumber(depthStr) or 0,
+			status = status,
+			title = title,
+			id = id,
+			disposition = disposition,
+			stage = stage,
+			live = string.find(tail, "[live]", 1, true) ~= nil,
+			saved = string.find(tail, "[saved]", 1, true) ~= nil,
+			gaps = if gapsStr then (tonumber(gapsStr) or 0) else 0,
+		}
+	end
+
+	tern.lens.define("list", {
+		open = function(_run, _cx): LensState
+			return { rows = {}, other = {}, filter = "all" }
+		end,
+
+		line = function(state: LensState, l)
+			local text = l.text or ""
+			if text == "" or string.match(text, "^Outcomes %(%d+%)$") then
+				return
+			end
+			local row = parseOutcomeLine(text)
+			if row then
+				table.insert(state.rows, row)
+			else
+				table.insert(state.other, text)
+			end
+		end,
+
+		finish = function(_state: LensState, _status) end,
+
+		view = function(state: LensState)
+			if #state.rows == 0 then
+				return nil
+			end
+			local activeCount = 0
+			local doneCount = 0
+			local decisionCount = 0
+			for _, r in state.rows do
+				if r.status == "DONE" then
+					doneCount += 1
+				elseif r.status ~= "ARCHIVED" then
+					activeCount += 1
+				end
+				if isDecisionRow(r) then
+					decisionCount += 1
+				end
+			end
+
+			local visible: { LensRow } = {}
+			for _, r in state.rows do
+				if state.filter == "active" then
+					if r.status ~= "DONE" and r.status ~= "ARCHIVED" then
+						table.insert(visible, r)
+					end
+				elseif state.filter == "decisions" then
+					if isDecisionRow(r) then
+						table.insert(visible, r)
+					end
+				else
+					table.insert(visible, r)
+				end
+			end
+
+			local cells: { { any } } = {}
+			local limit = math.min(#visible, MAX_LENS_ROWS)
+			for i = 1, limit do
+				local r = visible[i]
+				local glyph, glyphTone, stateLabel, stateTone = rowVisual(r)
+				local stepSpans: { any } = {}
+				if r.depth > 0 then
+					local hasNextSibling = false
+					for j = i + 1, #visible do
+						if visible[j].depth < r.depth then
+							break
+						elseif visible[j].depth == r.depth then
+							hasNextSibling = true
+							break
+						end
+					end
+					local pad = string.rep("\u{00A0}\u{00A0}", r.depth - 1)
+					local branch = if hasNextSibling then "├─ " else "└─ "
+					table.insert(stepSpans, ui.span(pad .. branch, "muted"))
+				end
+				table.insert(stepSpans, ui.span(glyph .. " ", glyphTone))
+				table.insert(stepSpans, ui.span(r.title, if r.status == "DONE" then "muted" elseif r.depth == 0 then "strong" else nil))
+				local stageText = STAGE_NAMES[r.stage] or r.stage
+				cells[i] = {
+					stepSpans,
+					{ ui.span(stageText, if r.status == "DONE" then "muted" else "accent") },
+					{ badge = { text = stateLabel, tone = stateTone } },
+					{ button = { text = r.id, act = "copy=" .. r.id } },
+				}
+			end
+
+			local head: { any } = {
+				ui.text({
+					ui.span(tostring(#state.rows), "strong num"),
+					ui.span(" steps", "muted"),
+					ui.span(string.format(" · %d active · %d done", activeCount, doneCount), "muted"),
+				}),
+				lensBadge("All", state.filter == "all", "filter=all"),
+				lensBadge("Active (" .. tostring(activeCount) .. ")", state.filter == "active", "filter=active"),
+			}
+			if decisionCount > 0 then
+				table.insert(head, lensBadge("Decisions (" .. tostring(decisionCount) .. ")", state.filter == "decisions", "filter=decisions"))
+			end
+
+			local body: { any } = { ui.row(head) }
+			if #visible == 0 then
+				table.insert(body, ui.text({ ui.span("No steps match this filter.", "muted") }))
+			else
+				table.insert(body, ui.table({
+					{ id = "step", head = "Step", grow = 1, truncate = "end" },
+					{ id = "stage", head = "Stage", priority = 0 },
+					{ id = "state", head = "State", priority = -1 },
+					{ id = "id", head = "ID", priority = -2, truncate = "end", mono = true },
+				}, cells))
+			end
+			if #visible > MAX_LENS_ROWS then
+				table.insert(body, ui.overflow(#visible - MAX_LENS_ROWS))
+			end
+			for _, msg in state.other do
+				table.insert(body, ui.text({ ui.span(msg, "warning") }))
+			end
+			return ui.col(body)
+		end,
+
+		event = function(state: LensState, ev, cx)
+			if ev.ev ~= "action" then
+				return
+			end
+			if ev.act == "filter" then
+				if ev.value == "active" or ev.value == "decisions" then
+					state.filter = ev.value
+				else
+					state.filter = "all"
+				end
+			elseif ev.act == "copy" and type(ev.value) == "string" and ev.value ~= "" then
+				cx:copy(ev.value)
+				cx:toast("info", "Copied step id", ev.value)
+			end
+		end,
+	})
+end
