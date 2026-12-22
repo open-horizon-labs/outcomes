@@ -14,8 +14,8 @@ jobs:
       GIT_COMMITTER_NAME: Outcomes CI
       GIT_COMMITTER_EMAIL: ci@open-horizon-labs.local
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Validate Tern plugin manifest
