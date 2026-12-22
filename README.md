@@ -1,174 +1,120 @@
 # Outcomes
 
-Find work by goal instead of hunting through terminal tabs. Outcomes shows which agents are working, what they need from you and why you chose an approach. Open a step to resume its session in Tern or `omp`.
+Track coding-agent work by goal in a Git-backed Strategy & Tactics tree. Inside [Tern](https://build.stencil.so/tern) (free) with [`omp`](https://github.com/can1357/oh-my-pi), one pane shows which agents are running, what they need from you, and why you chose each approach. You can also wire the same tree into your own environment or pair it with our custom wm³ and Tether stack.
 
-![Tern’s Outcomes tree for sharing search filters. One change is proposed, one is in Build and two smaller steps sit underneath it.](docs/tern-outcomes.png)
+![Tern’s Outcomes pane showing the tree for sharing search filters: one proposed step, one step in Build, and two sub-steps underneath.](docs/tern-outcomes.png)
 
-[Set up](#set-up) · [Create a step](#create-your-first-step) · [Work with an agent](#work-with-an-agent) · [Share a tree](#share-a-tree-with-your-team) · [Contribute](#contribute)
+[Get started](#get-started) · [Create a step](#create-your-first-step) · [Work with agents](#work-with-agents) · [Share with your team](#share-with-your-team) · [Custom integrations](#custom-integrations) · [Contribute](#contribute)
 
-## Set up
+## Get started
 
-The CLI needs **Python 3.9+** and **Git** with your name and email configured. No extra Python packages or background service. For project trees, Git must support `git worktree add --orphan`.
+Requires [Tern](https://build.stencil.so/tern) (free), [`omp`](https://github.com/can1357/oh-my-pi), Python 3.9+, and Git.
 
-| If you want to… | Also install |
-| --- | --- |
-| Browse the tree beside your terminal | Tern |
-| Give a step to a coding agent | `omp`, signed in to a model provider |
-| Run the workflow from the pane | Both, plus the [Open Horizons skills](https://github.com/open-horizon-labs/skills) |
-
-Clone Outcomes once. Keep the checkout: the plugins link to it.
+Clone Outcomes and link the Tern pane, `omp` plugin, and skill:
 
 ```sh
 git clone https://github.com/open-horizon-labs/outcomes.git "$HOME/src/outcomes"
 outcomes() { python3 "$HOME/src/outcomes/cli/outcomes.py" "$@"; }
-outcomes --help
+outcomes install
 ```
 
-The function makes `outcomes` available in this shell. Add that line to `~/.bashrc` or `~/.zshrc` to keep it.
-
-**CLI only?** Skip to [your first step](#create-your-first-step). Otherwise, choose one:
-
-| Your setup | Run |
-| --- | --- |
-| `omp`, with or without Tern | `outcomes install` links the `omp` plugin, the `outcomes` skill and the Tern pane if available. |
-| Tern without `omp` | `tern plugin link "$HOME/src/outcomes/tern-plugin"` |
-
-Start a fresh `omp` session. If Tern is already open, run `tern plugin reload outcomes`.
+Add the `outcomes()` line to `~/.bashrc` or `~/.zshrc` to keep it in future shells. Then open Tern’s command palette and run **Open Outcomes S&T Tree** (or press **Alt+O** / run `/outcomes` inside `omp`).
 
 <details>
-<summary>Install the workflow skills for omp</summary>
+<summary>Optional: install the Open Horizons workflow skills (Aim → Ship)</summary>
 
-The `outcomes` skill manages the tree. The separate Open Horizons skills do the work behind **Aim**, **Problem**, **Solution**, **Build** and **Ship**. If you don’t already have them:
+The `outcomes` skill manages the tree. Add the [Open Horizons skills](https://github.com/open-horizon-labs/skills) to run **Aim**, **Problem**, **Solution**, **Build**, **Ship**, **Dissent**, **Review**, and **Salvage** from the pane:
 
 ```sh
 git clone https://github.com/open-horizon-labs/skills.git "$HOME/src/oh-skills"
 mkdir -p "$HOME/.agents/skills"
 for skill in aim problem-space problem-statement problem-weave solution-space execute ship dissent review salvage; do
   dest="$HOME/.agents/skills/$skill"
-  if [ ! -e "$dest" ] && [ ! -L "$dest" ]; then
-    ln -s "$HOME/src/oh-skills/$skill" "$dest"
-  fi
+  [ -e "$dest" ] || [ -L "$dest" ] || ln -s "$HOME/src/oh-skills/$skill" "$dest"
 done
 ```
-
-Start a new `omp` session after linking the skills.
 
 </details>
 
 ## Create your first step
 
-In a checkout of **your own project** with at least one commit, run `outcomes project`. For this walkthrough, pick a repo that uses “this computer’s tree” so the CLI, Tern and `omp` all show the same steps.
+Open a Git repo in Tern and start `omp`. Ask it to add a goal to the tree:
 
-```sh
-cd "$(git rev-parse --show-toplevel)"
-outcomes add "Keep search filters when sharing a link" \
-  --strategy "Anyone opening a shared catalog link sees the same products as the sender." \
-  --tactic "Store the filters in the URL." \
-  --repo "$(basename "$PWD")::primary:$PWD"
-outcomes list --fast
+```text
+/outcomes Add a goal to keep search filters when sharing a link, storing the filters in the URL.
 ```
 
-`add` prints a step ID. The **strategy** says what changes for the user. The **tactic** is your current approach. `--repo` points the agent at your local checkout; the empty field after the name means no remote URL is needed.
+Every step pairs a **strategy** (what changes for the user) with a **tactic** (your current approach). From the Tern pane, click **+ New** for a top-level goal or **Add sub-step** to break work down, then switch to **Map** to zoom through branches.
 
-In Tern’s command palette, choose **Open Outcomes S&T Tree**. Select your step, then **Add sub-step**. Try *Restore filters from the URL* and *Keep the Back button working*. Switch to **Map** and click a step to zoom in.
+![Map view connecting the shared-link goal to three child steps, then splitting URL restoration into reading filters and ignoring invalid prices.](docs/tern-map.png)
 
-![Map view connects the shared-link goal to three approaches, then splits URL restoration into reading filters and handling invalid prices.](docs/tern-map.png)
-
-In `omp`, **Alt+O** or `/outcomes` opens the tree. You can also ask the agent to update it directly:
+To sketch ideas without starting them, ask the agent to propose a step:
 
 ```text
 /outcomes Propose a Copy link button under the shared-link goal. Don’t build it yet.
 ```
 
-**Proposed** steps don’t count toward progress. Choose **Accept**, **For later** or **No**. You can still find rejected options under **Show closed**.
+**Proposed** steps stay out of your progress count until you pick **Accept**, **For later**, or **No**.
 
-## Work with an agent
+## Work with agents
 
-| In Tern | What happens |
-| --- | --- |
-| **Open agent** | Starts a session with the step’s context and a worktree for its linked repo. |
-| **Use …** in the agent menu | Assigns an existing tab. The agent acknowledges the goal and waits. |
-| **Solution** / **Build** / **Next** | Compare approaches, implement one, or run the next skill. |
-| **Play** / **Pause** | Autopilot waits five seconds between stages. It stops for questions and before **Ship**. Pause cancels the next stage, not the current turn. |
-| Click an agent’s name | Jump to its local tab. Green means working. Collapsed branches still show workers. Remote sessions are read-only. |
-| **Dissent**, **Review** or **Salvage** | Check the work at any stage. |
-| **Details → Open notes** | Read decisions, checkpoints and available `.oh` session notes. |
+- **Launch or attach:** Click **Open agent** to start an `omp` tab in its own worktree with the step’s context pack, or pick an existing tab from **Use …** in the agent menu. Click any agent’s name in the tree to jump to its tab.
+- **Run the workflow:** Click **Solution**, **Build**, or **Next** to advance stages, or **Play** for autopilot (pauses whenever the agent needs you, and always stops before **Ship**). Run **Dissent**, **Review**, or **Salvage** at any stage.
+- **Close it out:** Click **Wrap up** to have the agent record what it learned, commit and push its changes, sync the project tree, and mark the step done.
 
-A question on a nested step shows up at the top of the tree. In this example, the agent needs a rule for a malformed link.
+Questions from nested steps surface at the top of the tree:
 
-![The Restore filters step asks whether to swap an inverted price range or ignore both prices. The header shows one decision pending.](docs/tern-decision.png)
+![The Restore filters step asks whether to swap an inverted price range or ignore both prices, while the header flags one pending decision.](docs/tern-decision.png)
 
-Click **Decide**, type your answer and press **Save** or Enter. The question clears and the answer stays in the step’s history. From a terminal, use the ID from `outcomes list --fast` and check the context pack the next agent will read:
+Click **Decide**, enter your answer, and save. The decision clears the blocker and goes straight into the context pack for future agents.
 
-```sh
-outcomes steer STEP_ID steer "Ignore both prices and keep the other filters." --answer
-outcomes pack STEP_ID
-```
+## Share with your team
 
-**Wrap up** asks the agent to record what it learned, **commit and push**, share the project tree and mark the step done. Tern closes the tab when the agent stops and the worktree is clean. For 15 minutes, **Undo** can reopen the step. It doesn’t undo a push.
-
-<details>
-<summary>Already working in omp, or scripting from a terminal?</summary>
-
-- `/outcome-bind STEP_ID` attaches the current `omp` session. `/outcomes record what this session did` asks the agent to update the tree.
-- `outcomes add "Restore filters from the URL" --parent STEP_ID` creates a child.
-- `outcomes next STEP_ID --stage solution-space` asks the assigned agent to run a skill. `outcomes stage STEP_ID solution-space` only records progress.
-- `outcomes --json list --fast` returns the tree without probing live agents. `outcomes --json detail STEP_ID` returns one step.
-- `outcomes archive STEP_ID --status done` closes a delivered step. `outcomes edit STEP_ID --status active` reopens it.
-
-</details>
-
-## Share a tree with your team
-
-By default, Tern and `omp` use `~/.outcomes/store`. The CLI also uses it unless the current repository has its own tree. To start a **separate** project tree or fetch one after cloning, run these commands in the project:
+By default, your tree lives locally in `~/.outcomes/store`. To share a tree inside a repository instead:
 
 ```sh
 outcomes project init
 outcomes project pull
-# After making changes to the project tree:
 outcomes project push
 ```
 
-`init` prints the tree’s directory. Set `OUTCOMES_STORE` to that path in the environment that starts Tern and `omp` if you want them to show that tree too. This override also takes precedence over CLI auto-detection. If a step seems missing, check `outcomes project` and `echo "$OUTCOMES_STORE"`.
+Project trees live at `refs/outcomes/tree`, separate from code branches and tags. Anyone who can read the repository can read the notes you push. Set `OUTCOMES_STORE` to the path `init` prints if you want Tern and `omp` to open that project tree by default.
 
-**Everyone who can read the repository can read the notes you push.** Outcomes stores them at `refs/outcomes/tree`, separate from branches and tags. Ordinary `git clone` and `git push` don’t transfer it. `outcomes project push` merges remote changes first.
+To hand an active step to another machine over SSH, pick **Continue on …** in the step menu or run `outcomes continue STEP_ID --on studio`. Outcomes syncs the tree, uncommitted work, and conversation, then opens the agent on the remote host.
 
-<details>
-<summary>Move an existing tree or upgrade from the old outcomes branch</summary>
+## Custom integrations
 
-- To move your **entire** machine tree and its history into a repository instead of starting a separate tree, use `outcomes project init --adopt`. It leaves `~/.outcomes/store` pointing to the moved tree.
-- Upgrading? `project init`, `pull` and `push` migrate the old data checkout in place. Update every machine before retiring the old `outcomes` branch. Verify its tip is an ancestor of the published tree first. Never merge it into `main`.
+Use Outcomes directly in Tern and `omp`, wire it into your own environment, or run it on our custom wm³ and Tether stack.
 
-</details>
+### Your own environment
 
-## Continue on another machine
+The store is plain Git and every action is available through a headless JSON CLI (`outcomes --json list --fast`, `detail`, `pack`, `steer`, `next`; run `outcomes --help` for the full set) plus `/outcome-bind` and the `outcome_tree` tool inside `omp`. You can drive the tree from your own editor, scripts, or agent harness without being tied to our UI.
 
-Choose **Continue on …** in the step menu, or use an SSH host you trust. The destination needs Git and Python 3. Preview the transfer first:
+### Example custom stack: wm³ and Tether
 
-```sh
-outcomes continue STEP_ID --on studio --dry-run
-outcomes continue STEP_ID --on studio
-```
+Pairing Outcomes with our custom wm³ and Tether stack adds cross-machine memory, swarm orchestration, and a dedicated memory pane inside Tern:
 
-This sets up Tern, `omp` and Outcomes, syncs the tree, transfers the conversation and opens the agent on the destination. **Uncommitted and untracked files travel too; ignored files stay behind.** Conflicting changes stop the transfer. Follow any sign-in prompts.
+- **Prior decisions in context packs:** Tether and wm³ extract concepts, thoughts, and relationships across past sessions and machines. Linking a concept (`outcomes edit STEP_ID --concept KEY` via `wm-here`) pulls earlier decisions into the next agent’s context pack.
+- **Swarm HTTP API:** Build custom clients, follow chats, and dispatch `omp`, Codex, or Pi turns across machines, or move idle neutral-workspace `omp` sessions between hosts.
+- **wm³ pane in Tern (requires Tether):** An example of the custom Tern integrations built on this stack, sitting beside Outcomes with **Map**, **Thoughts**, and **Named things** views.
 
-## Optional: Tether and wm³
+![wm³ Map view in Tern showing concept cards, solid relationship links, dashed Dreams associations, and the Price range validation detail card with related concepts, dream associations, earlier work, and Start a session.](docs/tern-wm3-map.png)
 
-Everything above works without Tether. Add it when you want to:
+**Map** plots extracted concepts and links, overlays associative **Dreams** curves, and lets you open a fresh `omp` tab preloaded with wm³’s brief via **Start a session**.
 
-- **Find an earlier decision.** Tether and wm³ extract concepts and relationships from past sessions. Search across machines and follow a result back to the original exchange. With `wm-here` installed, `outcomes edit STEP_ID --concept KEY` brings that history into the next agent’s context.
-- **Build your own client.** Use Tether’s HTTP API to follow chats and send work across a swarm of machines. Run `omp` or Codex chats, use Pi for individual turns, or access Claude models through `omp`.
-- **Teleport a session.** Move an eligible idle `omp` chat between machines without copying logs by hand. Tether transfers the saved session between turns. Only chats in the neutral workspace can move. For project work, use **Continue on …** instead.
+![wm³ Thoughts view in Tern searching for “price”, listing summarized thoughts alongside full-text matches from past sessions.](docs/tern-wm3-thoughts.png)
 
-Tether is currently closed source. Contact **Drazen or Muness** for licensing.
+**Thoughts** searches summarized notes and full-text matches across all sessions; open any hit to read the original exchange and start a session directly from that passage.
+
+Tether and wm³ are closed source. Contact **Drazen or Muness** for licensing or custom integrations.
 
 ## Contribute
 
-| Working on | Start here |
+| Area | Path |
 | --- | --- |
-| Commands and JSON output | [CLI](cli/outcomes.py) |
-| Storage, Git sync and worktrees | [Core](outcomes_core/) |
-| Tree, map and agent controls | [Tern plugin](tern-plugin/) |
-| Session binding and the `outcome_tree` tool | [omp extension](omp-extension/) and [agent skill](omp-extension/skills/outcomes/SKILL.md) |
+| CLI and JSON interface | [cli/outcomes.py](cli/outcomes.py) |
+| Store, Git sync, and worktrees | [outcomes_core/](outcomes_core/) |
+| Tern pane | [tern-plugin/](tern-plugin/) |
+| `omp` extension and skill | [omp-extension/](omp-extension/) · [SKILL.md](omp-extension/skills/outcomes/SKILL.md) |
 
-From the Outcomes checkout, run `python3 -m unittest discover -s tests -v`. For the reasoning behind the tree, see [Strategy & Tactics trees](https://muness.com/posts/on-s-and-t-trees/).
+Run `python3 -m unittest discover -s tests -v` from the checkout. For the thinking behind the tree, see [Strategy & Tactics trees](https://muness.com/posts/on-s-and-t-trees/).
