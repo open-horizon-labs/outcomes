@@ -52,6 +52,14 @@ Questions from nested steps surface at the top of the tree:
 
 Click **Decide**, enter your answer, and save. The decision clears the blocker and goes straight into the context pack for future agents.
 
+Inside `omp`, `outcome_tree` calls render inline as trees and step cards:
+
+![Inline outcome_tree rendering in omp chat showing the tree for sharing search filters and the Restore filters step card with Goal, Approach, and sub-steps.](docs/omp-chat-outcomes.png)
+
+In any Tern shell pane, running `outcomes` or `outcomes list` renders through a native command lens with **All** and **Active** filters and one-click ID copy:
+
+![Tern shell command lens rendering outcomes list as an interactive table with tree branches, Solution, Build, and Aim stages, Proposed and Done badges, and clickable step ID buttons.](docs/tern-lens-list.png)
+
 ## Share with your team
 
 By default, your tree lives locally in `~/.outcomes/store`. To share a tree inside a repository instead:
@@ -72,7 +80,7 @@ Use Outcomes directly in Tern and `omp`, wire it into your own environment, or r
 
 ### Your own environment
 
-The store is plain Git and every action is available through a headless JSON CLI (`outcomes --json list --fast`, `detail`, `pack`, `steer`, `next`; run `outcomes --help` for the full set) plus `/outcome-bind` and the `outcome_tree` tool inside `omp`. You can drive the tree from your own editor, scripts, or agent harness without being tied to our UI.
+The store is plain Git and every action is available through a headless JSON CLI (`outcomes --json list --fast`, `detail`, `pack`, `steer`, `next`; run `outcomes --help` for the full set), `/outcome-bind` and the `outcome_tree` tool inside `omp`, and `plugins.outcomes.*` for [Carly](https://build.stencil.so/tern) inside Tern. You can drive the tree from your own editor, scripts, or agent harness without being tied to our UI.
 
 ### Example custom stack: wm³ and Tether
 
