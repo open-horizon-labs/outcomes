@@ -48,6 +48,8 @@ local SVG_CHEV_R = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" s
 local SVG_CHEV_D = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>'
 local SVG_ARROW_L = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3.5L5.5 8 10 12.5"/></svg>'
 local SVG_ARROW_R = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5L10.5 8 6 12.5"/></svg>'
+local SVG_PLAY = '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M4 2.5v11L13 8z"/></svg>'
+local SVG_PAUSE = '<svg viewBox="0 0 16 16" fill="currentColor"><path d="M3.5 3h3v10h-3zM9.5 3h3v10h-3z"/></svg>'
 local SVG_PLUS = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M8 3.25v9.5M3.25 8h9.5"/></svg>'
 local SVG_CHECK = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-6.5"/></svg>'
 local SVG_CHECK_SM = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 6.3l2.3 2.3 4.7-5"/></svg>'
@@ -706,7 +708,82 @@ local function renderComposer(parent: any, ui: PaneUI)
 	})
 end
 
--- Forward declaration for recursive N-level branch rendering
+local function canRunWorkflow(n: any): boolean
+	return not n.isClosed and not isProposed(n) and n.disposition ~= "deferred"
+end
+
+local function renderWorkflow(parent: any, n: any, inline: boolean)
+	local stages = model.stages or {}
+	local curIdx = n.stageIndex or 1
+	local canRun = canRunWorkflow(n)
+	local waiting = (n.requestNote or "") ~= ""
+	local busy = model.busyId == n.id
+	local pipeRow = kit.el(parent, "pipe-row", "div", { class = "oc-pipe-row" })
+	local track = kit.el(pipeRow, "track", "div", { class = "oc-pipeline" })
+	if canRun and (#n.workers > 0 or n.autopilot) then
+		local playing = n.autopilot == true
+		local label = if playing then "Pause" else "Play"
+		local hint = if playing then "Pause Autopilot" else "Start Autopilot. Stops before Ship."
+		kit.el(track, "play", "button", {
+			class = "oc-btn oc-btn-icon " .. (if playing then "oc-btn-auto-on oc-pause" else "oc-btn-primary oc-play"),
+			svg = if playing then SVG_PAUSE else SVG_PLAY,
+			disabled = busy or (not playing and waiting),
+			title = hint,
+			["aria-label"] = label .. " Autopilot: " .. n.title,
+			on = {
+				click = function(u)
+					u.send("svc", if playing then "pause_autopilot" else "play", n.id)
+				end,
+			},
+		})
+	end
+	for i, s in ipairs(stages) do
+		local cls = "oc-stage"
+		if i < curIdx then
+			cls ..= " oc-stage-past"
+		elseif i == curIdx then
+			cls ..= " oc-stage-now"
+		end
+		local stepBtn = kit.el(track, "st-" .. s.id, "button", {
+			class = cls,
+			disabled = not canRun or busy or (waiting and not n.countdown),
+			title = "Run " .. s.label .. " once",
+			["aria-label"] = "Run " .. s.label .. " once: " .. n.title,
+			on = {
+				click = function(u)
+					u.send("svc", "run_stage", n.id .. ":" .. s.id)
+				end,
+			},
+		})
+		if i < curIdx then
+			kit.el(stepBtn, "ck", "span", { class = "oc-stage-ck", svg = SVG_CHECK_SM })
+		elseif i == curIdx then
+			kit.el(stepBtn, "dt", "span", { class = "oc-stage-dot" })
+		end
+		kit.el(stepBtn, "lb", "span", { text = s.label })
+	end
+	if not inline and curIdx < #stages and canRun then
+		local nextBtn = kit.el(pipeRow, "next", "button", {
+			class = "oc-btn oc-btn-ghost oc-btn-sm oc-next-btn",
+			disabled = busy or waiting,
+			on = {
+				click = function(u)
+					u.send("svc", "advance_stage", n.id)
+				end,
+			},
+		})
+		kit.el(nextBtn, "t", "span", { text = "Next" })
+		kit.el(nextBtn, "i", "span", { class = "oc-btn-ic", svg = SVG_ARROW_R })
+	end
+	if n.autopilot and (n.autopilotWait or "") ~= "" then
+		kit.el(parent, "why", "div", { class = "oc-request oc-request-warn", text = n.autopilotWait })
+	elseif n.countdown and canRun then
+		kit.el(pipeRow, "countdown", "span", { class = "oc-countdown", text = n.requestNote })
+	elseif waiting and canRun then
+		kit.el(parent, "request", "div", { class = "oc-request", text = n.requestNote })
+	end
+end
+
 local renderBranch: (scope: any, parent: any, n: any, depth: number, isLast: boolean, ui: PaneUI) -> ()
 
 -- Rows bleed back to the tree's left edge through `.oc-dN`; pane.css defines N up to this.
@@ -720,6 +797,7 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 	local needsDecision = n.needsAttention and not n.isClosed
 	local hasWorker = not n.isClosed and #n.workers > 0
 	local hasWorkersBelow = not n.isClosed and #n.workersBelow > 0
+	local showWorkflow = hasWorker and canRunWorkflow(n)
 
 	-- One state per node. The marker's colour carries it; its shape carries
 	-- structure (a chevron means the step has sub-steps).
@@ -826,14 +904,13 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 		})
 	end
 
-	-- The stage sits with the title, where the eye already is, so a step moving on is
-	-- seen at a glance. It stays while an agent works on the step.
+	-- The inline workflow already highlights the current stage.
 	if isProposed(n) then
 		kit.el(main, "stage", "span", { class = "oc-pill oc-pill-warn oc-row-stage", text = "Proposed" })
 	elseif setAside then
 		kit.el(main, "stage", "span", { class = "oc-pill oc-pill-muted oc-row-stage", text = setAside })
 	elseif not n.isDone then
-		if n.status ~= "paused" then
+		if not showWorkflow and n.status ~= "paused" then
 			kit.el(main, "stage", "span", { class = "oc-pill oc-pill-muted oc-row-stage", text = n.stageLabel or "Aim" })
 		end
 		if n.autopilot then
@@ -905,6 +982,14 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 		})
 	end
 
+	-- Rolled-up pills on collapsed branches belong to other steps.
+	if showWorkflow then
+		local workflow = kit.el(branch, "workflow", "div", {
+			class = "oc-workflow" .. (if isExpanded then " oc-workflow-parent" else ""),
+		})
+		renderWorkflow(workflow, n, true)
+	end
+
 	if isExpanded then
 		local kidsWrap = kit.el(branch, "k", "div", { class = "oc-children" })
 		for idx, child in ipairs(kids) do
@@ -913,7 +998,7 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 	end
 end
 
-local function renderFocusCard(parent: any, n: any, stages: { any }, ui: PaneUI)
+local function renderFocusCard(parent: any, n: any, ui: PaneUI)
 	local card = kit.el(parent, "focus-card", "section", { class = "oc-card" })
 
 	-- Card Head: Title + optional non-default status pill
@@ -971,52 +1056,10 @@ local function renderFocusCard(parent: any, n: any, stages: { any }, ui: PaneUI)
 		kit.el(waitBar, "go", "span", { class = "oc-wait-go", svg = SVG_ARROW_R })
 	end
 
-	-- Any stage, including the current one, can be requested again after pickup.
-	local curIdx = n.stageIndex or 1
-	local canRun = not n.isClosed and not isProposed(n)
-	local waiting = (n.requestNote or "") ~= ""
-	local pipeRow = kit.el(card, "pipe-row", "div", { class = "oc-pipe-row" })
-	local track = kit.el(pipeRow, "track", "div", { class = "oc-pipeline" })
-	for i, s in ipairs(stages) do
-		local cls = "oc-stage"
-		if i < curIdx then
-			cls ..= " oc-stage-past"
-		elseif i == curIdx then
-			cls ..= " oc-stage-now"
-		end
-		local stepBtn = kit.el(track, "st-" .. s.id, "button", {
-			class = cls,
-			disabled = not canRun or waiting,
-			on = {
-				click = function(u)
-					u.send("svc", "run_stage", n.id .. ":" .. s.id)
-				end,
-			},
-		})
-		if i < curIdx then
-			kit.el(stepBtn, "ck", "span", { class = "oc-stage-ck", svg = SVG_CHECK_SM })
-		elseif i == curIdx then
-			kit.el(stepBtn, "dt", "span", { class = "oc-stage-dot" })
-		end
-		kit.el(stepBtn, "lb", "span", { text = s.label })
-	end
-	if curIdx < #stages and canRun then
-		local nextBtn = kit.el(pipeRow, "next", "button", {
-			class = "oc-btn oc-btn-ghost oc-btn-sm oc-next-btn",
-			disabled = waiting,
-			on = {
-				click = function(u)
-					u.send("svc", "advance_stage", n.id)
-				end,
-			},
-		})
-		kit.el(nextBtn, "t", "span", { text = "Next" })
-		kit.el(nextBtn, "i", "span", { class = "oc-btn-ic", svg = SVG_ARROW_R })
-	end
+	renderWorkflow(card, n, false)
 
-	-- Assignment and workflow requests can be pending independently.
 	local assignment = n.assignment
-	if canRun and type(assignment) == "table" then
+	if canRunWorkflow(n) and type(assignment) == "table" then
 		local failed = (assignment.failedAt or "") ~= ""
 		local answered = (assignment.answeredAt or "") ~= ""
 		local unconfirmed = (assignment.unconfirmedAt or "") ~= ""
@@ -1028,28 +1071,6 @@ local function renderFocusCard(parent: any, n: any, stages: { any }, ui: PaneUI)
 				elseif (assignment.takenAt or "") ~= "" then "The agent picked up the assignment. Waiting for its reply."
 				else "Assignment queued. Waiting for the selected agent to pick it up.",
 		})
-	end
-	if waiting and not n.isClosed then
-		kit.el(card, "request", "div", { class = "oc-request", text = n.requestNote })
-	end
-
-	-- Autopilot: the agent runs each stage after the one before, and the reason it stopped
-	if not n.isClosed and not isProposed(n) then
-		local autoRow = kit.el(card, "autopilot-row", "div", { class = "oc-auto-row" })
-		local autoLabel = if n.autopilot then "Autopilot on" else "Autopilot off"
-		local autoBtn = kit.el(autoRow, "autopilot", "button", {
-			class = "oc-btn oc-btn-subtle oc-btn-sm" .. (if n.autopilot then " oc-btn-auto-on" else ""),
-			["aria-label"] = autoLabel .. (if n.autopilot then ". Turn Autopilot off" else ". Turn Autopilot on"),
-			on = {
-				click = function(u)
-					u.send("svc", "toggle_autopilot", n.id)
-				end,
-			},
-		})
-		kit.el(autoBtn, "t", "span", { text = autoLabel })
-		if n.autopilot and n.autopilotWait and n.autopilotWait ~= "" then
-			kit.el(autoRow, "why", "span", { class = "oc-request oc-request-warn", text = n.autopilotWait })
-		end
 	end
 
 	-- Restrained 3-control primary action bar
@@ -1478,7 +1499,7 @@ local function renderTree(ui: PaneUI)
 
 		-- ------------------------------------------------------------ Outline Mode
 		if model.focused then
-			renderFocusCard(body, model.focused, model.stages or {}, ui)
+			renderFocusCard(body, model.focused, ui)
 		end
 
 		local branches = model.branches or {}

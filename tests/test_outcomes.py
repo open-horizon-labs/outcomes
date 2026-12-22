@@ -734,6 +734,8 @@ class OutcomeCoreTests(unittest.TestCase):
             return json.loads(res.stdout) if ok else res.stderr
 
         self.assertIn("No agent", cli("next", step_a, "--stage", "solution-space", ok=False))
+        self.assertIn("No agent", cli("autopilot", step_a, "play", ok=False))
+        self.assertFalse(self.store.get_node(step_a).get("autopilot"))
         self.assertEqual(self.store.get_node(step_a)["ohStage"], "aim")
         # A passive registration does not mean this agent has received an assignment.
         cli("session-record", step_a, "--pane-id", "102", "--session-id", self._pane_session_id(102))
@@ -778,6 +780,14 @@ class OutcomeCoreTests(unittest.TestCase):
         self.assertFalse(cli("due", step_a, *owner)["due"])
         cli("next", step_a, "--stage", "solution-space")
         self.assertEqual(cli("due", step_a, *owner)["stage"], "solution-space")
+
+        play = cli("autopilot", step_a, "play")
+        self.assertEqual(play["stage"], "execute")
+        self.assertEqual(cli("due", step_a, *owner)["requestId"], play["requestId"])
+        cli("next", step_a, "--source", "tern", "--stage", "aim")
+        self.assertFalse(self.store.get_node(step_a).get("autopilot"))
+        self.assertEqual(cli("due", step_a, *owner)["stage"], "aim")
+        self.assertFalse(cli("due", step_a, *owner, "--turn-end")["due"])
 
         # What another step is offered in each window: Step A's agent says whose it is.
         offer = cli("agent-tabs", step_b, "--window", "")

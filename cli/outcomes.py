@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -945,7 +946,8 @@ def _ask_cmd(store: OutcomeStore, args: argparse.Namespace) -> int:
         if node["status"] in ("done", "archived") or node["disposition"] in ("candidate", "deferred", "rejected"):
             raise OutcomeError("Open or accept this step before asking an agent to run a stage.")
         pane, session = (args.pane_id, args.session_id) if args.here else _stage_target(node)
-        res = flow.request_next(store, args.id, source=args.source, stage=args.stage, pane_id=pane, session_id=session)
+        res = flow.request_next(store, args.id, source=args.source, stage=args.stage, pane_id=pane, session_id=session,
+                                autopilot=False if args.source == "tern" and args.stage else None)
         if not res["requested"]:
             raise OutcomeError(res["message"])
         said = (
@@ -997,6 +999,17 @@ def _wrap_up_close(store: OutcomeStore, node: Dict[str, Any], as_json: bool) -> 
         out.update(closed=True, final=True)
     print(json.dumps(out) if as_json else (f"Closed the agent's tab for \u201c{node['title']}\u201d." if out["closed"] else out["reason"]))
     return 0
+
+
+def _wake_workers_at(store: OutcomeStore, deadline: float) -> None:
+    """Wake idle revision watchers without holding the agent's synchronous CLI call.
+    Only the store can release work; a late wake after Pause cannot dispatch it."""
+    subprocess.Popen(
+        [sys.executable, "-c",
+         "import os,sys,time; time.sleep(max(0,float(sys.argv[1])-time.time())); os.utime(sys.argv[2])",
+         str(deadline), str(store.root / ".revision")],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+    )
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -1183,7 +1196,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_wrap.add_argument("--close", action="store_true", help="Close the step's agent tab once it is done with nothing uncommitted (the pane asks this)")
     p_auto = sub.add_parser("autopilot", help="Let a step's agent run each stage after the one before, stopping where you are needed")
     p_auto.add_argument("id")
-    p_auto.add_argument("state", choices=["on", "off"])
+    p_auto.add_argument("state", choices=["on", "off", "play"], help="play starts the workflow now; on arms it for the next request")
     p_due = sub.add_parser("due", help="What the agent on a step is to be told now (used by the omp plugin); it counts as taken")
     p_due.add_argument("id")
     p_due.add_argument("--turn-end", action="store_true", help="A turn just ended: autopilot may ask for the next stage")
@@ -1282,6 +1295,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             snap = store.snapshot(include_archived=include_all)
             _enrich_snapshot(store, snap, fast=fast)
             if args.json:
+                snap["now"] = time.time()
                 print(json.dumps(snap, indent=2))
             else:
                 print("\n".join(_format_tree_lines(snap)))
@@ -1530,6 +1544,13 @@ def main(argv: Optional[List[str]] = None) -> int:
             return _ask_cmd(store, args)
 
         if args.cmd == "autopilot":
+            if args.state == "play":
+                with store.exclusive():
+                    pane, session = _stage_target(store.get_node(args.id))
+                    run = flow.play(store, args.id, pane_id=pane, session_id=session)
+                said = f"Autopilot on. Queued {flow.stage_words(run['stage'])}."
+                print(json.dumps({**run, "autopilot": True, "message": said}) if args.json else said)
+                return 0
             res = store.set_autopilot(args.id, args.state == "on")
             title = res["outcome"]["title"]
             said = (
@@ -1556,6 +1577,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             else:
                 res = flow.due(store, args.id, turn_end=args.turn_end, taken_by=args.session_id,
                                pane_id=args.pane_id, accept_assignment=args.accept_assignment)
+                if "wakeAt" in res:
+                    _wake_workers_at(store, res["wakeAt"])
             if args.json:
                 print(json.dumps(res))
             elif res["due"]:

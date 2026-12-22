@@ -288,13 +288,6 @@
   color: var(--warn);
 }
 
-.oc-auto-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
 /* Waiting below jump strip */
 .oc-wait-bar {
   display: flex;
@@ -353,12 +346,59 @@
 .oc-pipeline {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
+  min-width: 0;
+  box-sizing: border-box;
   gap: 2px;
   max-width: 100%;
   padding: 3px;
   border-radius: 9px;
   background: var(--bg-1);
   border: 1px solid var(--l1);
+}
+
+.oc-pipeline .oc-btn {
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  margin-right: 3px;
+  border-radius: 6px;
+}
+
+.oc-workflow .oc-pipe-row {
+  justify-content: flex-start;
+  row-gap: 4px;
+}
+
+.oc-countdown {
+  font-size: 12px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  color: var(--ok);
+  white-space: nowrap;
+}
+
+.oc-workflow {
+  position: relative;
+  padding: 0 4px 6px calc(var(--oc-pad) + var(--oc-mk) + 8px);
+}
+
+.oc-workflow .oc-request {
+  margin-top: 4px;
+}
+
+/* Extend the parent rail through the extra row, even when the controls wrap. */
+.oc-workflow-parent::before {
+  content: "";
+  position: absolute;
+  left: var(--oc-rail-x);
+  top: calc(9px - var(--oc-row-h) / 2);
+  bottom: 0;
+  border-left: 1px solid var(--oc-rail);
+}
+
+.oc-workflow-parent + .oc-children::before {
+  content: none;
 }
 
 .oc-stage {
@@ -495,7 +535,7 @@
 }
 
 .oc-btn-auto-on {
-  background: color-mix(in srgb, var(--ok) 15%, transparent);
+  background: color-mix(in srgb, var(--ok) 15%, var(--bg-2));
   border-color: color-mix(in srgb, var(--ok) 32%, transparent);
   color: var(--ok);
 }

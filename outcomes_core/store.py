@@ -149,6 +149,20 @@ def _remove_assignment_request(node: Dict[str, Any]) -> None:
             node["request"] = previous
 
 
+def _wake_for_assignment(node: Dict[str, Any]) -> None:
+    """Idle workers watch for untaken requests, including after a queued run is cancelled."""
+    assignment = pending_assignment(node)
+    prior = node.get("request")
+    if not assignment or assignment.get("takenAt") or (prior and not prior.get("takenAt")):
+        return
+    node["request"] = {
+        "kind": "ack", "id": assignment["id"], "at": assignment["at"],
+        "targetPane": assignment["paneId"], "targetSession": assignment["sessionId"],
+    }
+    if prior:
+        node["request"]["previous"] = prior
+
+
 def request_matches(req: Dict[str, Any], pane_id: str, session_id: str) -> bool:
     """An omitted caller identity never matches a specified target."""
     return (not req.get("targetPane") or req["targetPane"] == pane_id) and (
@@ -831,18 +845,8 @@ class OutcomeStore:
                 raise ValidationError("Choose an open, accepted step first.")
             assignment = {"id": uuid.uuid4().hex, "paneId": pane_id, "sessionId": session_id, "at": utc_now()}
             node["assignment"] = assignment
-            # Idle clients watch for an untaken request. An assignment must wake
-            # them even when no stage is queued. A real stage can occupy this slot
-            # at any time: the separate assignment still gets delivered first.
             _remove_assignment_request(node)
-            prior = node.get("request")
-            if not prior or prior.get("takenAt"):
-                node["request"] = {
-                    "kind": "ack", "id": assignment["id"], "at": assignment["at"],
-                    "targetPane": pane_id, "targetSession": session_id,
-                }
-                if prior:
-                    node["request"]["previous"] = prior
+            _wake_for_assignment(node)
             self._write_node(outcome_id, node, f"outcome: assign agent {outcome_id}", self.revision())
             return assignment
 
@@ -893,6 +897,9 @@ class OutcomeStore:
                 changed = True
             req = node.get("request")
             if req and not req.get("takenAt") and req.get("targetPane") == pane_id:
+                if req.get("source") == "autopilot":
+                    node.pop("autopilot", None)
+                    node.pop("autopilotWait", None)
                 del node["request"]
                 changed = True
             if changed:
@@ -909,13 +916,14 @@ class OutcomeStore:
         source: str = "",
         pane_id: str = "",
         session_id: str = "",
-        taken_by: Optional[str] = None,
+        not_before: Optional[float] = None,
+        autopilot: Optional[bool] = None,
     ) -> Dict[str, Any]:
         """Write a request on a step for the agent working on it: `text` is what that agent is told.
 
         One request lives on a step at a time. Asking again for what is still waiting (the
         same kind, stage and target) changes nothing. Different work must wait.
-        `taken_by` writes it already taken (autopilot asks and delivers in one go).
+        A delayed advance retains the prior receipt until pickup so Pause can undo it.
         """
         with self.exclusive():
             current_rev = self._check_cas(None)
@@ -929,6 +937,9 @@ class OutcomeStore:
                 if pane_id == assignment["paneId"] and not session_id:
                     session_id = assignment["sessionId"] or assignment.get("takenBy", "")
             waiting = node.get("request")
+            if autopilot is False and waiting and waiting.get("notBefore") and not waiting.get("takenAt"):
+                # Choosing a particular skill replaces an automatic countdown.
+                waiting = None
             if waiting and waiting.get("kind") != "ack" and not waiting.get("takenAt"):
                 if (
                     waiting["kind"] == kind and (waiting.get("stage") or "") == stage
@@ -950,9 +961,15 @@ class OutcomeStore:
                 req["targetPane"] = pane_id
             if session_id:
                 req["targetSession"] = session_id
-            if taken_by is not None:
-                req["takenAt"] = now
-                req["takenBy"] = taken_by
+            if not_before is not None:
+                req["notBefore"] = not_before
+                req["previous"] = waiting
+            # Publish the mode and the request together: an idle watcher can
+            # claim the first stage immediately after this write.
+            if autopilot is True:
+                node["autopilot"] = True
+            elif autopilot is False:
+                node.pop("autopilot", None)
             node["request"] = req
             node.pop("autopilotWait", None)
             rev = self._write_node(outcome_id, node, f"outcome: request {kind} {outcome_id}", current_rev)
@@ -969,6 +986,11 @@ class OutcomeStore:
                 or pending_assignment(node) or not request_matches(req, pane_id, taken_by)
             ):
                 return None
+            if req.get("notBefore", 0) > time.time():
+                return None
+            req.pop("previous", None)
+            req.pop("notBefore", None)
+            node.pop("autopilotWait", None)
             req["takenAt"] = utc_now()
             req["takenBy"] = taken_by
             self._write_node(outcome_id, node, f"outcome: take request {outcome_id}", current_rev)
@@ -995,6 +1017,12 @@ class OutcomeStore:
                 node["autopilot"] = True
             else:
                 node.pop("autopilot", None)
+                req = node.get("request") or {}
+                if req.get("source") == "autopilot" and not req.get("takenAt"):
+                    del node["request"]
+                    if req.get("previous"):
+                        node["request"] = req["previous"]
+                    _wake_for_assignment(node)
             node.pop("autopilotWait", None)
             rev = self._write_node(outcome_id, node, f"outcome: autopilot {'on' if on else 'off'} {outcome_id}", current_rev)
             return {"revision": rev, "outcome": node}

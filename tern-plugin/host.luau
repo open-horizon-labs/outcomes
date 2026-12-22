@@ -47,6 +47,8 @@ type StepRequest = {
 	stage: string?,
 	takenAt: string?,
 	finishedAt: string?,
+	notBefore: number?,
+	countdown: number?,
 }
 
 type OutcomeNode = {
@@ -123,6 +125,7 @@ type State = {
 	wrapTicks: number,
 	wrapNoted: { [string]: string },
 	watcher: TimerHandle?,
+	countdownTimer: TimerHandle?,
 	unmounted: boolean,
 }
 
@@ -453,6 +456,13 @@ local function requestNote(n: OutcomeNode): string
 		return ""
 	end
 	if req.kind == "next" then
+		if req.countdown then
+			local name = stageLabel(req.stage)
+			if name == "Problem" then
+				name = "Problem " .. string.sub(stageWords(req.stage or "problem-space"), 9)
+			end
+			return name .. " in " .. tostring(req.countdown) .. "s"
+		end
 		return "Queued: " .. stageWords(req.stage or "next") .. ". Waiting for the agent to pick it up."
 	elseif req.kind == "wrap-up" then
 		return "Asked the agent to wrap up. Waiting for it to pick that up."
@@ -538,6 +548,7 @@ local function serializeNode(state: State, n: OutcomeNode, includeChildren: bool
 		tetherPeer = n.tetherPeer or n.peer or "",
 		runningOn = runningOn(n),
 		requestNote = requestNote(n),
+		countdown = n.request and n.request.countdown,
 		assignment = n.assignment,
 		autopilot = n.autopilot == true,
 		autopilotWait = n.autopilotWait or "",
@@ -706,6 +717,45 @@ local function fetchWorkers(state: State, cx: BlockCx)
 	end)
 end
 
+-- Translate the CLI's wall-clock deadlines to Tern's monotonic clock at load.
+-- One timer redraws only when a displayed second changes, never by polling the CLI.
+local function startCountdown(state: State, cx: BlockCx, now: number)
+	if state.countdownTimer then
+		state.countdownTimer:cancel()
+		state.countdownTimer = nil
+	end
+	local offset = tern.now() - now * 1000
+	local pending = {}
+	for _, node in state.nodes do
+		local req = node.request
+		if req and req.notBefore and not req.takenAt then
+			table.insert(pending, req)
+		end
+	end
+	local function tick()
+		local elapsed = tern.now() - offset
+		local nextTick = 1001
+		for _, req in pending do
+			local remaining = req.notBefore * 1000 - elapsed
+			local seconds = math.ceil(remaining / 1000)
+			req.countdown = if seconds > 0 then seconds else nil
+			if seconds > 0 then
+				nextTick = math.min(nextTick, remaining - (seconds - 1) * 1000)
+			end
+		end
+		if nextTick <= 1000 then
+			state.countdownTimer = tern.timer(math.ceil(nextTick), function()
+				state.countdownTimer = nil
+				if not state.unmounted then
+					tick()
+					cx:render()
+				end
+			end)
+		end
+	end
+	tick()
+end
+
 -- Forward declaration
 local refresh: (state: State, cx: BlockCx, preferredZoomId: string?) -> ()
 
@@ -733,6 +783,7 @@ refresh = function(state: State, cx: BlockCx, preferredZoomId: string?)
 			state.loaded = true
 			state.revision = tonumber(decoded.revision) or 0
 			state.nodes = type(decoded.nodes) == "table" and decoded.nodes or {}
+			startCountdown(state, cx, decoded.now or 0)
 			state.here = type(decoded.here) == "string" and decoded.here or ""
 			state.tetherOnline = decoded.tetherOnline == true
 			rebuildIndex(state)
@@ -791,6 +842,7 @@ local function launchSession(state: State, node: OutcomeNode, mode: "open" | "ne
 			end
 		end
 		cx:toast("info", verb, node.title)
+		fetchWorkers(state, cx)
 		refresh(state, cx, state.zoomId)
 	end)
 end
@@ -800,7 +852,7 @@ local function askAgentToRun(state: State, node: OutcomeNode, kind: "next" | "wr
 	if state.busyId == node.id or isClosed(node) or node.disposition == "candidate" then
 		return
 	end
-	if kind == "next" and requestNote(node) ~= "" then
+	if kind == "next" and requestNote(node) ~= "" and not (stage and node.request and node.request.countdown) then
 		return
 	end
 	state.busyId = node.id
@@ -1048,6 +1100,7 @@ local function attachAgentTab(state: State, node: OutcomeNode, paneId: string, c
 			end
 			local text = if from ~= "" then string.format("Moved %s from %s", agent, from) else "Now using " .. agent
 			cx:toast("info", text, node.title)
+			fetchWorkers(state, cx)
 			refresh(state, cx, state.zoomId)
 		end
 	)
@@ -1255,22 +1308,21 @@ local function undoLastRetire(state: State, cx: BlockCx)
 	)
 end
 
-local function toggleAutopilot(state: State, node: OutcomeNode, cx: BlockCx)
+local function setAutopilot(state: State, node: OutcomeNode, mode: string, cx: BlockCx)
 	if state.busyId == node.id then
 		return
 	end
 	state.busyId = node.id
 	cx:render()
-	local turningOn = node.autopilot ~= true
 	tern.process.run(
-		{ "python3", state.cliPath, "--store", state.storePath, "autopilot", node.id, turningOn and "on" or "off" },
+		{ "python3", state.cliPath, "--store", state.storePath, "autopilot", node.id, mode },
 		nil,
 		function(res)
 			state.busyId = nil
 			if res.status ~= 0 then
 				cx:toast("error", "Autopilot not changed", friendlyError(res.stderr, node.title))
 			else
-				cx:toast("info", turningOn and "Autopilot on" or "Autopilot off", node.title)
+				cx:toast("info", if mode == "play" then res.stdout else "Autopilot off", node.title)
 			end
 			refresh(state, cx, state.zoomId)
 		end
@@ -1497,6 +1549,10 @@ tern.block.define("tree", {
 
 	unmount = function(state: State)
 		state.unmounted = true
+		if state.countdownTimer then
+			state.countdownTimer:cancel()
+			state.countdownTimer = nil
+		end
 		if state.watcher then
 			state.watcher:cancel()
 			state.watcher = nil
@@ -1642,10 +1698,10 @@ tern.block.define("tree", {
 			if n and text then
 				recordDecision(state, n, text, cx)
 			end
-		elseif action == "toggle_autopilot" then
+		elseif action == "play" or action == "pause_autopilot" then
 			local n = state.byId[val]
 			if n then
-				toggleAutopilot(state, n, cx)
+				setAutopilot(state, n, if action == "play" then "play" else "off", cx)
 			end
 		elseif action == "wrap_up" then
 			local n = state.byId[val]

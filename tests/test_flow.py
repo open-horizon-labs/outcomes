@@ -230,6 +230,55 @@ class FlowTests(unittest.TestCase):
 
     # -- Autopilot ----------------------------------------------------------------
 
+    def test_play_during_assignment_starts_aim_then_continues_on_the_same_worker(self) -> None:
+        self.store.request_assignment(self.step, pane_id="p", session_id="s")
+        play = flow.play(self.store, self.step, pane_id="p", session_id="s")
+        self.assertEqual(play["stage"], "aim")
+        self.assertTrue(self.node()["autopilot"])
+        ack = self.claim()
+        self.assertEqual(ack["kind"], "ack")
+        self.assertTrue(self.finish(ack["requestId"]))
+        self.assertFalse(self.claim("q", "other")["due"])
+        self.assertEqual(self.claim()["requestId"], play["requestId"])
+        self.assertFalse(self.claim("q", "other", turn_end=True)["due"])
+        scheduled = self.claim(turn_end=True)
+        self.assertFalse(scheduled["due"])
+        self.assertEqual(scheduled["stage"], "problem-space")
+        with patch("time.time", return_value=scheduled["wakeAt"]):
+            self.assertFalse(self.claim("q", "other")["due"])
+            self.assertEqual(self.claim()["stage"], "problem-space")
+        self.store.set_oh_stage(self.step, "problem-space")
+        self.store.set_autopilot(self.step, False)
+        self.assertFalse(self.claim(turn_end=True)["due"])
+        self.assertEqual(flow.play(self.store, self.step, pane_id="p", session_id="s")["stage"], "problem-statement")
+
+    def test_pause_before_pickup_leaves_only_the_assignment(self) -> None:
+        self.store.request_assignment(self.step, pane_id="p", session_id="s")
+        flow.play(self.store, self.step, pane_id="p", session_id="s")
+        self.store.set_autopilot(self.step, False)
+        self.assertEqual(self.node()["request"]["kind"], "ack")
+        ack = self.claim()
+        self.assertTrue(self.finish(ack["requestId"]))
+        self.assertFalse(self.claim(turn_end=True)["due"])
+
+    def test_play_respects_stops_at_click_and_pickup(self) -> None:
+        self.store.set_oh_stage(self.step, "ship")
+        with self.assertRaisesRegex(ValidationError, "Ship"):
+            flow.play(self.store, self.step, pane_id="p", session_id="s")
+        self.store.set_oh_stage(self.step, "execute")
+        self.checkpoint("Which host?")
+        with self.assertRaisesRegex(ValidationError, "Which host"):
+            flow.play(self.store, self.step, pane_id="p", session_id="s")
+        self.assertFalse(self.node().get("autopilot"))
+        self.checkpoint()
+        flow.play(self.store, self.step, pane_id="p", session_id="s")
+        self.checkpoint("Who owns this?")
+        self.assertFalse(self.claim()["due"])
+        self.assertIn("Who owns", self.node()["autopilotWait"])
+        self.checkpoint()
+        self.assertEqual(self.claim()["stage"], "execute")
+        self.assertEqual(self.claim(turn_end=True)["waiting"], flow.READY_TO_SHIP)
+
     def start_autopilot(self, stage_from: str) -> None:
         """Autopilot on, the step at `stage_from`, and the user's Next taken by the agent."""
         self.store.set_oh_stage(self.step, stage_from)
@@ -252,20 +301,44 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(self.node()["request"]["stage"], "problem-space")  # nothing newer was asked
         self.assertEqual(self.node()["ohStage"], "aim")
 
-    def test_b_a_turn_that_recorded_the_stage_with_no_blocker_advances(self) -> None:
+    def test_automatic_advance_waits_five_seconds_and_can_only_be_taken_once(self) -> None:
         self.start_autopilot("aim")
         self.store.set_oh_stage(self.step, "problem-space")
-        self.checkpoint()
-        res = flow.due(self.store, self.step, turn_end=True, taken_by="agent")
-        self.assertTrue(res["due"])
-        self.assertEqual(res["stage"], "problem-statement")
-        self.assertEqual(res["text"], "Run the problem-statement skill for this step (read skill://problem-statement first).")
-        # It went out with the same call: nothing is left waiting, and nothing is "waiting on the user".
-        self.assertIsNone(flow.pending_request(self.node()))
-        self.assertNotIn("autopilotWait", self.node())
-        # The next turn that records its stage carries on again, without any input.
-        self.store.set_oh_stage(self.step, "problem-statement")
-        self.assertEqual(flow.due(self.store, self.step, turn_end=True, taken_by="agent")["stage"], "problem-weave")
+        with patch("time.time", return_value=100):
+            res = flow.due(self.store, self.step, turn_end=True, taken_by="agent")
+        self.assertEqual(res, {"due": False, "stage": "problem-statement", "wakeAt": 105})
+        with patch("time.time", return_value=104.999):
+            self.assertFalse(flow.due(self.store, self.step, turn_end=True, taken_by="agent")["due"])
+            self.assertIsNone(self.store.take_request(self.step, "agent"))
+        with patch("time.time", return_value=105):
+            self.assertFalse(flow.due(self.store, self.step, taken_by="other")["due"])
+            delivery = flow.due(self.store, self.step, taken_by="agent")
+            self.assertEqual(delivery["text"], "Run the problem-statement skill for this step (read skill://problem-statement first).")
+            self.assertFalse(flow.due(self.store, self.step, taken_by="agent")["due"])
+            self.store.set_oh_stage(self.step, "problem-statement")
+            second = flow.due(self.store, self.step, turn_end=True, taken_by="agent")
+            self.assertEqual(second, {"due": False, "stage": "problem-weave", "wakeAt": 110})
+
+    def test_pause_during_countdown_cancels_wake_and_preserves_resume_point(self) -> None:
+        self.start_autopilot("aim")
+        self.store.set_oh_stage(self.step, "problem-space")
+        scheduled = flow.due(self.store, self.step, turn_end=True, taken_by="agent")
+        self.store.set_autopilot(self.step, False)
+        with patch("time.time", return_value=scheduled["wakeAt"]):
+            self.assertFalse(flow.due(self.store, self.step, taken_by="agent")["due"])
+        self.assertEqual(flow.play(self.store, self.step, pane_id="p", session_id="agent")["stage"], "problem-statement")
+
+    def test_a_new_blocker_stops_pickup_and_manual_choice_replaces_countdown(self) -> None:
+        self.start_autopilot("aim")
+        self.store.set_oh_stage(self.step, "problem-space")
+        scheduled = flow.due(self.store, self.step, turn_end=True, taken_by="agent")
+        self.checkpoint("Review the route?")
+        with patch("time.time", return_value=scheduled["wakeAt"]):
+            self.assertIn("Review the route?", flow.due(self.store, self.step, taken_by="agent")["waiting"])
+        flow.request_next(self.store, self.step, stage="solution-space", source="tern", autopilot=False)
+        self.assertEqual(flow.due(self.store, self.step, taken_by="agent")["stage"], "solution-space")
+        self.assertFalse(self.node().get("autopilot"))
+        self.assertFalse(flow.due(self.store, self.step, turn_end=True, taken_by="agent")["due"])
 
     def test_c_an_open_blocker_stops_it(self) -> None:
         self.start_autopilot("aim")
@@ -279,7 +352,11 @@ class FlowTests(unittest.TestCase):
         self.assertFalse(flow.due(self.store, self.step, turn_end=True, taken_by="agent")["due"])
         # An answered question is cleared by a checkpoint that does not carry it.
         self.checkpoint()
-        self.assertTrue(flow.due(self.store, self.step, turn_end=True, taken_by="agent")["due"])
+        scheduled = flow.due(self.store, self.step, turn_end=True, taken_by="agent")
+        self.assertFalse(scheduled["due"])
+        self.assertEqual(scheduled["stage"], "problem-statement")
+        with patch("time.time", return_value=scheduled["wakeAt"]):
+            self.assertTrue(flow.due(self.store, self.step, taken_by="agent")["due"])
 
     def test_d_when_the_next_stage_is_ship_it_stops_and_never_sends_ship(self) -> None:
         self.start_autopilot("solution-space")  # asked for execute

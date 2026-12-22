@@ -9,6 +9,7 @@ without an agent: the extension only forwards text.
 from __future__ import annotations
 
 import json
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from .hydration import find_omp_session_file
@@ -16,6 +17,7 @@ from .store import OH_STAGE_ORDER, OutcomeStore, ValidationError, can_receive_wo
 
 NEXT = "next"
 WRAP_UP = "wrap-up"
+AUTOPILOT_DELAY = 5
 
 # Why autopilot waits when the next stage is ship.
 READY_TO_SHIP = "Ready to ship. Autopilot never ships by itself: press Next when you want to."
@@ -66,6 +68,17 @@ def open_blocker(store: OutcomeStore, outcome_id: str) -> str:
     return str(latest[-1].get("openBlocker") or "").strip() if latest else ""
 
 
+def _autopilot_stop(node: Dict[str, Any], blocker: str) -> str:
+    status = node.get("status")
+    if status == "paused":
+        return "The step is paused."
+    if status in ("blocked", "needs_judgment"):
+        return "The step needs your decision."
+    if blocker:
+        return f"Waiting for you: {blocker}"
+    return ""
+
+
 def autopilot_decision(node: Dict[str, Any], blocker: str = "") -> Dict[str, str]:
     """What autopilot does at the end of a turn on this step.
 
@@ -82,16 +95,13 @@ def autopilot_decision(node: Dict[str, Any], blocker: str = "") -> Dict[str, str
     status = node.get("status") or "active"
     if status in ("done", "archived"):
         return {"action": "none"}
-    if status == "paused":
-        return {"action": "stop", "reason": "The step is paused."}
-    if status in ("blocked", "needs_judgment"):
-        return {"action": "stop", "reason": "The step needs your decision."}
+    reason = _autopilot_stop(node, blocker)
+    if reason:
+        return {"action": "stop", "reason": reason}
     req = node.get("request")
     if not req or req.get("kind") != NEXT or not req.get("takenAt") or not req.get("stage"):
         return {"action": "none"}
     requested = req["stage"]
-    if blocker:
-        return {"action": "stop", "reason": f"Waiting for you: {blocker}"}
     if current_stage(node) != requested:
         return {
             "action": "stop",
@@ -105,8 +115,33 @@ def autopilot_decision(node: Dict[str, Any], blocker: str = "") -> Dict[str, str
     return {"action": "advance", "stage": nxt}
 
 
+def play(store: OutcomeStore, outcome_id: str, *, pane_id: str, session_id: str) -> Dict[str, Any]:
+    """Start at the recorded stage, or continue after a stage this worker already took."""
+    with store.exclusive():
+        node = store.get_node(outcome_id)
+        if not can_receive_work(node) or node.get("disposition") == "deferred":
+            raise ValidationError("Open or accept this step before starting Autopilot.")
+        reason = _autopilot_stop(node, open_blocker(store, outcome_id))
+        if reason:
+            raise ValidationError(reason)
+        if pending_request(node):
+            raise ValidationError("The agent already has a queued request.")
+        stage = current_stage(node)
+        prior = node.get("request") or {}
+        if prior.get("kind") == "ack":
+            prior = prior.get("previous") or {}
+        if (prior.get("kind") == NEXT and prior.get("takenAt") and prior.get("stage") == stage
+                and prior.get("takenBy") == session_id and request_matches(prior, pane_id, session_id)):
+            stage = next_stage_after(stage)
+        if not stage or stage == "ship":
+            raise ValidationError("Autopilot stops before Ship. Choose Ship explicitly.")
+        return request_next(store, outcome_id, source="autopilot", stage=stage,
+                            pane_id=pane_id, session_id=session_id, autopilot=True)
+
+
 def request_next(
     store: OutcomeStore, outcome_id: str, *, source: str, stage: str = "", pane_id: str = "", session_id: str = "",
+    autopilot: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Request an exact skill (even the current one), or the following stage when omitted."""
     if stage and stage not in OH_STAGE_ORDER:
@@ -118,7 +153,7 @@ def request_next(
         stage = following
     res = store.request_run(
         outcome_id, kind=NEXT, stage=stage, text=stage_request_text(stage), source=source,
-        pane_id=pane_id, session_id=session_id,
+        pane_id=pane_id, session_id=session_id, autopilot=autopilot,
     )
     return {"requested": True, "stage": stage, "created": res["created"], "requestId": res["request"]["id"]}
 
@@ -230,7 +265,17 @@ def due(
                     + ("" if accept_assignment else f"\nAssignment reference: {assignment['id']}")
                 ),
             }
-        if pending_request(node):
+        pending = pending_request(node)
+        if pending:
+            if pending.get("source") == "autopilot":
+                if not request_matches(pending, pane_id, taken_by):
+                    return {"due": False}
+                reason = _autopilot_stop(node, open_blocker(store, outcome_id))
+                if pending.get("notBefore") and next_stage_after(current_stage(node)) != pending["stage"]:
+                    reason = "The stage changed. Pause Autopilot or choose a stage."
+                if reason:
+                    store.set_autopilot_wait(outcome_id, reason)
+                    return {"due": False, "waiting": reason}
             taken = store.take_request(outcome_id, taken_by, pane_id=pane_id)
             return _delivery(taken) if taken else {"due": False}
         req = node.get("request") or {}
@@ -239,12 +284,13 @@ def due(
         decision = autopilot_decision(node, open_blocker(store, outcome_id))
         if decision["action"] == "advance":
             stage = decision["stage"]
-            res = store.request_run(
+            deadline = time.time() + AUTOPILOT_DELAY
+            store.request_run(
                 outcome_id, kind=NEXT, stage=stage, text=stage_request_text(stage),
-                source="autopilot", taken_by=taken_by,
-                pane_id=req.get("targetPane", ""), session_id=req.get("targetSession", ""),
+                source="autopilot", not_before=deadline,
+                pane_id=pane_id, session_id=taken_by,
             )
-            return _delivery(res["request"])
+            return {"due": False, "stage": stage, "wakeAt": deadline}
         waiting = decision.get("reason", "") if decision["action"] == "stop" else ""
         store.set_autopilot_wait(outcome_id, waiting)
         return {"due": False, "waiting": waiting}
