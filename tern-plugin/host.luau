@@ -316,7 +316,7 @@ local function countDescendants(state: State, rootId: string): (number, number, 
 			local st, sd, sc = countDescendants(state, c.id)
 			closedCount += sc
 			-- A proposal is not work yet: it and its sub-steps stay out of progress.
-			if c.disposition ~= "candidate" then
+			if c.disposition ~= "candidate" or isDone(c) then
 				total += 1 + st
 				doneCount += sd + (if isDone(c) then 1 else 0)
 			end
