@@ -1526,13 +1526,15 @@ local function recordDecision(state: State, node: OutcomeNode, decision: string,
 			"--store",
 			state.storePath,
 			"steer",
-			node.id,
-			"steer",
-			trimmed,
+			"--answer",
 			"--source",
 			"tern",
 			"--expected-revision",
 			tostring(state.revision),
+			"--",
+			node.id,
+			"steer",
+			trimmed,
 		},
 		nil,
 		function(res)
@@ -1832,7 +1834,7 @@ tern.block.define("tree", {
 			if n and (kind == "dissent" or kind == "review" or kind == "salvage") then
 				runWorkflowCheck(state, n, kind :: "dissent" | "review" | "salvage", cx, windowKey, pane, sid)
 			end
-		elseif action == "decide" then
+		elseif action == "promote" then
 			local id, disposition = string.match(val, "^([^:]+):(%a+)$")
 			local n = id and state.byId[id] or nil
 			if n and disposition then
@@ -1856,7 +1858,7 @@ tern.block.define("tree", {
 			if parentId and title then
 				addStep(state, parentId, title, cx)
 			end
-		elseif action == "decide" then
+		elseif action == "record_decision" then
 			local id, text = string.match(val, "^([^:]+):(.+)$")
 			local n = id and state.byId[id] or nil
 			if n and text then

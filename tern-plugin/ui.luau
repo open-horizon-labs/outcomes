@@ -463,7 +463,7 @@ local function submitComposer(ui: PaneUI)
 	elseif c.mode == "nest" then
 		ui.send("svc", "nest", c.targetId .. ":" .. text)
 	elseif c.mode == "decide" then
-		ui.send("svc", "decide", c.targetId .. ":" .. text)
+		ui.send("svc", "record_decision", c.targetId .. ":" .. text)
 	end
 	st.composer = nil
 end
@@ -1023,7 +1023,7 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 				["aria-label"] = d.label .. ": " .. n.title,
 				on = {
 					click = function(u)
-						u.send("svc", "decide", n.id .. ":" .. d.disposition)
+						u.send("svc", "promote", n.id .. ":" .. d.disposition)
 					end,
 				},
 			})
@@ -1178,7 +1178,7 @@ local function renderFocusCard(parent: any, n: any, ui: PaneUI)
 					text = d.label,
 					on = {
 						click = function(u)
-							u.send("svc", "decide", n.id .. ":" .. d.disposition)
+							u.send("svc", "promote", n.id .. ":" .. d.disposition)
 						end,
 					},
 				})

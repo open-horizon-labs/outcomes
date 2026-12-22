@@ -358,6 +358,25 @@ class FlowTests(unittest.TestCase):
         with patch("time.time", return_value=scheduled["wakeAt"]):
             self.assertTrue(flow.due(self.store, self.step, taken_by="agent")["due"])
 
+    def test_only_an_explicit_answer_resolves_the_current_question(self) -> None:
+        question = "Should we retain the cache?"
+        with patch("time.time", return_value=1700000000):
+            self.checkpoint(question, next_step="Update the cache policy")
+            self.store.capture_or_steer(self.step, "steer", "Keep the tests fast")
+            self.assertEqual(flow.open_blocker(self.store, self.step), question)
+            rev = self.store.revision()
+            self.store.capture_or_steer(self.step, "steer", "Keep it", answer=True, expected_revision=rev)
+        self.assertEqual(self.store.revision(), rev + 1)
+        self.assertEqual(flow.open_blocker(self.store, self.step), "")
+        asked, answered = self.store.list_checkpoints(self.step)
+        self.assertEqual(asked["openBlocker"], question)
+        self.assertEqual(answered["lastDecision"], "Keep it")
+        self.assertEqual(answered["nextStep"], "Update the cache policy")
+        self.checkpoint("How long?")
+        with self.assertRaises(ConflictError):
+            self.store.capture_or_steer(self.step, "steer", "Keep it", answer=True, expected_revision=rev)
+        self.assertEqual(flow.open_blocker(self.store, self.step), "How long?")
+
     def test_d_when_the_next_stage_is_ship_it_stops_and_never_sends_ship(self) -> None:
         self.start_autopilot("solution-space")  # asked for execute
         self.store.set_oh_stage(self.step, "execute")

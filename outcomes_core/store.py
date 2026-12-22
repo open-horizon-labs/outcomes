@@ -1086,12 +1086,15 @@ class OutcomeStore:
         *,
         source: str = "mobile",
         expected_revision: Optional[int] = None,
+        answer: bool = False,
     ) -> Dict[str, Any]:
-        """Dual-speed stance-explicit mobile/PC capture: note|hypothesize|steer|split|pause|interrupt."""
+        """Record an intent. Only an explicit answer resolves a checkpoint question."""
         with self._lock:
             current_rev = self._check_cas(expected_revision)
             if stance not in VALID_STANCES:
                 raise ValidationError(f"Invalid stance '{stance}'. Expected one of: {', '.join(VALID_STANCES)}.")
+            if answer and stance != "steer":
+                raise ValidationError("Only a steer can answer a question.")
             body = (text or "").strip()
             if stance != "pause" and not body:
                 raise ValidationError(f"Stance '{stance}' requires non-empty intent text.")
@@ -1128,12 +1131,23 @@ class OutcomeStore:
                 node["status"] = "paused"
             elif stance in ("steer", "interrupt") and node.get("status") in ("paused", "needs_judgment"):
                 node["status"] = "active"
+            elif answer and node.get("status") == "blocked":
+                node["status"] = "active"
             node["updatedAt"] = now
 
             path = self._node_path(outcome_id)
+            changed = [path]
+            if answer:
+                latest = self.list_checkpoints(outcome_id, limit=1)
+                if latest and latest[0].get("openBlocker"):
+                    # Keep the question in history and carry forward the session's next step.
+                    cp = latest[0]
+                    cp.update(openBlocker="", lastDecision=body, surface=source, recordedAt=now,
+                              ohStage=node.get("ohStage") or "aim")
+                    changed.append(self._append_checkpoint(cp))
             _atomic_write(path, json.dumps(node, indent=2, sort_keys=True) + "\n")
-            pack_path = self._write_pack(outcome_id)
-            rev = self._bump_revision(current_rev, f"outcome: {stance} {outcome_id}", [path, pack_path])
+            changed.append(self._write_pack(outcome_id))
+            rev = self._bump_revision(current_rev, f"outcome: {stance} {outcome_id}", changed)
             return {"revision": rev, "stance": stance, "outcome": node, "entry": note_entry}
 
     def archive_outcome(
@@ -1174,6 +1188,21 @@ class OutcomeStore:
             rev = self._bump_revision(current_rev, f"outcome: {status} {outcome_id}", [path, pack_path])
             return {"revision": rev, "outcome": node}
 
+    @staticmethod
+    def _session_slug(session_id: str) -> str:
+        return re.sub(r"[^a-zA-Z0-9_-]+", "-", session_id or "anon")[:32]
+
+    def _append_checkpoint(self, cp: Dict[str, Any]) -> Path:
+        safe_sid = self._session_slug(cp["sessionId"])
+        stamp = int(time.time() * 1000)
+        # A reply must sort after the question even with a skewed peer clock.
+        if cp.get("id"):
+            stamp = max(stamp, int(cp["id"].split("-", 1)[0]) + 1)
+        cp["id"] = f"{stamp}-{safe_sid}-{uuid.uuid4().hex[:4]}"
+        path = self.root / "checkpoints" / cp["outcomeId"] / f"{cp['id']}.json"
+        _atomic_write(path, json.dumps(cp, indent=2, sort_keys=True) + "\n")
+        return path
+
     def record_checkpoint(
         self,
         outcome_id: str,
@@ -1209,10 +1238,7 @@ class OutcomeStore:
             if keep_blocker and not (open_blocker or "").strip():
                 before = self.list_checkpoints(outcome_id, limit=1)
                 open_blocker = (before[-1].get("openBlocker") or "") if before else ""
-            safe_sid = re.sub(r"[^a-zA-Z0-9_-]+", "-", session_id or "anon")[:32]
-            ts_slug = f"{int(time.time() * 1000)}"
             cp = {
-                "id": f"{ts_slug}-{safe_sid}-{uuid.uuid4().hex[:4]}",
                 "outcomeId": outcome_id,
                 "sessionId": session_id,
                 "hostId": host_id,
@@ -1228,10 +1254,7 @@ class OutcomeStore:
                 "nextStep": (next_step or "").strip(),
                 "recordedAt": now,
             }
-            cp_path = self.root / "checkpoints" / outcome_id / f"{cp['id']}.json"
-            _atomic_write(cp_path, json.dumps(cp, indent=2, sort_keys=True) + "\n")
-
-            changed = [cp_path]
+            changed = [self._append_checkpoint(cp)]
             if oh_stage and oh_stage != node.get("ohStage"):
                 node["ohStage"] = oh_stage
                 node["updatedAt"] = now
@@ -1241,7 +1264,7 @@ class OutcomeStore:
 
             pack_path = self._write_pack(outcome_id)
             changed.append(pack_path)
-            rev = self._bump_revision(current_rev, f"checkpoint: {outcome_id} ({safe_sid})", changed)
+            rev = self._bump_revision(current_rev, f"checkpoint: {outcome_id} ({self._session_slug(session_id)})", changed)
             return {"revision": rev, "checkpoint": cp}
 
     # -- Context Pack rendering (wm3 PROMPT-pack.md compatible header) ----------

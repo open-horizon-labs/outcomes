@@ -1122,6 +1122,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_steer.add_argument("stance", choices=["note", "hypothesize", "steer", "split", "pause", "interrupt"])
     p_steer.add_argument("text", nargs="?", default="")
     p_steer.add_argument("--source", default="pc-plugin")
+    p_steer.add_argument("--answer", action="store_true", help="Also resolve the current question (steer only)")
     p_steer.add_argument("--expected-revision", type=int, default=None)
 
     p_promote = sub.add_parser("promote", help="Update S&T fields or promote disposition")
@@ -1416,6 +1417,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 args.stance,
                 args.text,
                 source=args.source,
+                answer=args.answer,
                 expected_revision=args.expected_revision,
             )
             print(json.dumps(res, indent=2) if args.json else f"Recorded {args.stance} on {args.id} (rev {res['revision']})")
