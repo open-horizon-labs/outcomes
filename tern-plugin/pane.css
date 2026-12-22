@@ -400,6 +400,11 @@
   font-weight: 600;
 }
 
+.oc-stage:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
 .oc-stage-dot {
   width: 6px;
   height: 6px;

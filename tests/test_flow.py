@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from typing import Any, Dict
 
-from outcomes_core import OutcomeStore, WorktreeRegistry, flow
+from outcomes_core import ConflictError, OutcomeStore, ValidationError, WorktreeRegistry, flow
 from outcomes_core.hydration import dirty_worktrees_for_outcome
 
 from tests.test_outcomes import _init_git_repo
@@ -59,6 +59,132 @@ class FlowTests(unittest.TestCase):
         self.store.set_oh_stage(self.step, "ship")
         self.assertFalse(flow.request_next(self.store, self.step, source="test")["requested"])
         self.assertIsNone(flow.pending_request(self.node()))
+
+    def test_exact_stage_runs_without_marking_progress_and_only_for_its_target(self) -> None:
+        self.store.set_oh_stage(self.step, "solution-space")
+        for stage in ("solution-space", "aim", "ship"):
+            with self.subTest(stage=stage):
+                args = dict(source="tern", stage=stage, pane_id="p", session_id="s")
+                res = flow.request_next(self.store, self.step, **args)
+                self.assertTrue(res["created"])
+                self.assertFalse(flow.request_next(self.store, self.step, **args)["created"])
+                self.assertEqual(self.node()["ohStage"], "solution-space")
+                for pane, session in (("", ""), ("", "s"), ("p", ""), ("q", "s"), ("p", "other")):
+                    self.assertFalse(flow.due(self.store, self.step, pane_id=pane, taken_by=session, turn_end=True)["due"])
+                self.assertIsNone(self.store.take_request(self.step, "s"))
+                delivery = flow.due(self.store, self.step, pane_id="p", taken_by="s")
+                self.assertEqual(delivery["kind"], "next")
+                self.assertEqual(delivery["requestId"], res["requestId"])
+                self.assertEqual(delivery["text"], f"Run the {stage} skill for this step (read skill://{stage} first).")
+                self.assertEqual(self.node()["ohStage"], "solution-space")
+
+    def test_invalid_stage_and_competing_pending_requests_do_not_displace_work(self) -> None:
+        with self.assertRaises(ValidationError):
+            flow.request_next(self.store, self.step, source="tern", stage="solution")
+        flow.request_next(self.store, self.step, source="tern", stage="execute", pane_id="p")
+        first = self.node()["request"]
+        for stage, pane in (("ship", "p"), ("execute", "q")):
+            with self.assertRaises(ConflictError):
+                flow.request_next(self.store, self.step, source="tern", stage=stage, pane_id=pane)
+        with self.assertRaises(ConflictError):
+            flow.request_wrap_up(self.store, self.step, source="test")
+        self.assertEqual(self.node()["request"], first)
+
+    def claim(self, pane: str = "p", session: str = "s", **kw: Any) -> Dict[str, Any]:
+        return flow.due(self.store, self.step, pane_id=pane, taken_by=session, accept_assignment=True, **kw)
+
+    def finish(self, assignment_id: str, session: str = "s", success: bool = True) -> bool:
+        return self.store.finish_assignment(self.step, assignment_id=assignment_id, session_id=session, success=success)
+
+    def test_ack_is_a_single_owner_only_reply_before_the_requested_skill(self) -> None:
+        self.store.request_assignment(self.step, pane_id="p", session_id="s")
+        assignment_id = self.node()["assignment"]["id"]
+        self.assertFalse(self.finish(assignment_id))
+        stage = flow.request_next(self.store, self.step, source="tern", stage="solution-space")
+        request = self.node()["request"]
+        self.assertFalse(flow.due(self.store, self.step, pane_id="p", taken_by="s")["due"])
+        self.assertFalse(self.claim("other", "s")["due"])
+        self.assertFalse(self.claim("p", "other")["due"])
+        ack = self.claim()
+        self.assertEqual(ack["kind"], "ack")
+        self.assertEqual(ack["requestId"], assignment_id)
+        self.assertIn("Do not start work", ack["text"])
+        self.assertNotIn("stage", ack)
+        self.assertFalse(self.finish(assignment_id, "other"))
+        self.assertFalse(self.claim(turn_end=True)["due"])
+        self.assertIsNone(self.store.take_request(self.step, "s", pane_id="p"))
+        self.assertEqual(self.node()["request"], request)
+        self.assertTrue(self.finish(assignment_id))
+        self.assertFalse(self.finish(assignment_id, success=False))
+        self.assertTrue(self.node()["assignment"]["answeredAt"])
+        self.assertFalse(self.claim("p", "other")["due"])
+        self.assertEqual(self.claim()["requestId"], stage["requestId"])
+        self.assertFalse(self.claim()["due"])
+
+    def test_new_launch_binds_the_claiming_session_and_failed_ack_releases_next(self) -> None:
+        self.store.request_assignment(self.step, pane_id="p")
+        flow.request_next(self.store, self.step, source="tern", pane_id="p")
+        self.assertFalse(self.claim("p", "")["due"])
+        ack = self.claim()
+        self.assertEqual(self.node()["assignment"]["takenBy"], "s")
+        self.assertTrue(self.finish(ack["requestId"], success=False))
+        self.assertTrue(self.node()["assignment"]["failedAt"])
+        self.assertNotIn("answeredAt", self.node()["assignment"])
+        self.assertFalse(self.finish(ack["requestId"]))
+        self.assertFalse(self.claim("p", "replacement")["due"])
+        self.assertEqual(self.claim()["stage"], "problem-space")
+
+    def test_reassignment_and_move_make_old_completions_harmless(self) -> None:
+        self.store.request_assignment(self.step, pane_id="p", session_id="s")
+        old = self.claim()
+        self.store.request_assignment(self.step, pane_id="p", session_id="s")
+        fresh = self.claim()
+        self.assertFalse(self.finish(old["requestId"]))
+        flow.request_next(self.store, self.step, source="tern", pane_id="q", session_id="other")
+        self.assertFalse(self.store.cancel_assignment(self.step, pane_id="unrelated"))
+        self.assertTrue(self.store.cancel_assignment(self.step, pane_id="p"))
+        self.assertFalse(self.store.cancel_assignment(self.step, pane_id="p"))
+        self.assertFalse(self.finish(fresh["requestId"]))
+        self.assertNotIn("assignment", self.node())
+        self.assertEqual(self.claim("q", "other")["stage"], "problem-space")
+
+    def test_move_cancels_only_untaken_work_for_the_departing_pane(self) -> None:
+        self.store.request_assignment(self.step, pane_id="p")
+        self.assertTrue(self.finish(self.claim()["requestId"]))
+        flow.request_next(self.store, self.step, source="tern", pane_id="p")
+        self.assertTrue(self.store.cancel_assignment(self.step, pane_id="p"))
+        self.assertNotIn("request", self.node())
+        self.assertTrue(self.node()["assignment"]["answeredAt"])
+        flow.request_next(self.store, self.step, source="tern", pane_id="p")
+        self.assertTrue(self.claim()["due"])
+        self.assertFalse(self.store.cancel_assignment(self.step, pane_id="p"))
+        self.assertEqual(self.node()["request"]["takenBy"], "s")
+
+    def test_proposals_and_closed_steps_do_not_dispatch(self) -> None:
+        self.store.request_assignment(self.step, pane_id="p")
+        flow.request_next(self.store, self.step, source="tern")
+        self.store.archive_outcome(self.step, status="done")
+        self.assertFalse(self.claim()["due"])
+        for disposition in ("candidate", "rejected"):
+            step = self.store.create_outcome("Not selected", disposition=disposition)["outcome"]["id"]
+            with self.assertRaises(ValidationError):
+                self.store.request_assignment(step, pane_id="p")
+            with self.assertRaises(ValidationError):
+                flow.request_next(self.store, step, source="tern", stage="aim")
+
+    def test_ack_does_not_advance_or_replace_a_prior_autopilot_request(self) -> None:
+        self.start_autopilot("aim")
+        self.store.set_oh_stage(self.step, "problem-space")
+        previous = self.node()["request"]
+        self.store.request_assignment(self.step, pane_id="p", session_id="s")
+        self.assertFalse(self.claim("other", "agent", turn_end=True)["due"])
+        ack = self.claim(turn_end=True)
+        self.assertEqual(ack["kind"], "ack")
+        self.assertFalse(self.claim(turn_end=True)["due"])
+        self.assertTrue(self.finish(ack["requestId"]))
+        self.assertFalse(self.claim(turn_end=False)["due"])
+        self.assertEqual(self.node()["request"], previous)
+        self.assertEqual(self.node()["ohStage"], "problem-space")
 
     # -- Autopilot ----------------------------------------------------------------
 

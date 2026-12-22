@@ -295,7 +295,7 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		const node = snap?.nodes.find(n => n.id === oid);
 		ctx.ui.setStatus?.("outcomes", `outcome:${oid}`);
 		if (moved) {
-			const hint = requestWaiting(oid) ? "" : " Send a message or use /next to run the next stage.";
+			const hint = acknowledging || requestWaiting(oid) ? "" : " Send a message or use /next to run the next stage.";
 			ctx.ui.notify(`Now on “${node?.title || oid}”.${hint}`, "info");
 		}
 		if (!node) {
@@ -369,11 +369,24 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 	// the CLI's (`outcomes due`); this only asks it what is due and sends the text it gets back
 	// to the agent as a user message, in the same conversation.
 	let lastCtx: ExtensionContext | null = null;
+	let acknowledging: { oid: string; sid: string; id: string } | null = null;
+
+	function finishAcknowledgement(ctx: ExtensionContext, success: boolean) {
+		if (!acknowledging) return;
+		const { oid, sid, id } = acknowledging;
+		acknowledging = null;
+		const args = ["assignment-reply", oid, id, "--session-id", sid];
+		if (!success) args.push("--failed");
+		const res = runCli(args);
+		if (!res.ok) ctx.ui.notify(res.stderr || "Could not record the assignment reply.", "warning");
+	}
 
 	function requestWaiting(outcomeId: string): boolean {
 		try {
 			const node = JSON.parse(fs.readFileSync(path.join(storeDir, "nodes", `${outcomeId}.json`), "utf8"));
-			return Boolean(node.request && !node.request.takenAt);
+			const assignment = node.assignment;
+			return Boolean((assignment?.paneId === ternPane && !assignment.takenAt) ||
+				(node.request && !node.request.takenAt));
 		} catch {
 			return false;
 		}
@@ -381,17 +394,17 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 
 	/** `turnEnd`: a turn just ended, so autopilot may ask for the next stage as well. */
 	function deliverDue(ctx: ExtensionContext, turnEnd: boolean) {
-		if (!ctx.hasUI) return; // what is asked of the tab's agent is not for its helpers
+		if (!ctx.hasUI || acknowledging) return; // helpers and unfinished acknowledgement turns cannot take work
 		const oid = resolveOutcomeForCwd(ctx.cwd);
 		// A store change that is no request of ours costs a file read, not a process.
 		if (!oid || (!turnEnd && !requestWaiting(oid))) return;
 		const sid = String(ctx.sessionManager?.getSessionId?.() || process.pid);
-		const args = ["--json", "due", oid, "--session-id", sid];
+		const args = ["--json", "due", oid, "--session-id", sid, "--accept-assignment"];
 		if (ternPane) args.push("--pane-id", ternPane);
 		if (turnEnd) args.push("--turn-end");
 		const res = runCli(args);
 		if (!res.ok || !res.stdout) return;
-		let due: { due?: boolean; text?: string };
+		let due: { due: boolean; text: string; kind: string; requestId: string };
 		try {
 			due = JSON.parse(res.stdout);
 		} catch {
@@ -404,8 +417,17 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		} catch {
 			// A context from a session that has since gone: send as usual.
 		}
-		if (idle) pi.sendUserMessage(due.text);
-		else pi.sendUserMessage(due.text, { deliverAs: "followUp" });
+		if (due.kind === "ack") {
+			acknowledging = { oid, sid, id: due.requestId };
+			packSentFor = ""; // an explicit assignment gets the current goal, even on resume
+		}
+		try {
+			if (idle) pi.sendUserMessage(due.text);
+			else pi.sendUserMessage(due.text, { deliverAs: "followUp" });
+		} catch (err) {
+			finishAcknowledgement(ctx, false);
+			ctx.ui.notify(`Could not send the Outcomes request: ${err}`, "error");
+		}
 		updateWidget(ctx);
 	}
 
@@ -428,7 +450,8 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 	const watchOptions = { interval: 500, persistent: false };
 	fs.watchFile(revisionPath, watchOptions, onStoreChange);
 	if (ternPane) fs.watchFile(sessionsPath, watchOptions, onStoreChange);
-	pi.on("session_shutdown", () => {
+	pi.on("session_shutdown", (_event, ctx) => {
+		finishAcknowledgement(ctx, false);
 		lastCtx = null;
 		fs.unwatchFile(revisionPath, onStoreChange);
 		if (ternPane) fs.unwatchFile(sessionsPath, onStoreChange);
@@ -866,6 +889,8 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 	});
 
 	pi.on("session_switch", async (_event, ctx) => {
+		finishAcknowledgement(ctx, false);
+		packSentFor = "";
 		lastCtx = ctx;
 		const oid = resolveOutcomeForCwd(ctx.cwd);
 		if (oid) {
@@ -939,15 +964,28 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		const oid = resolveOutcomeForCwd(ctx.cwd);
 		if (!oid) return;
 		const sid = String(ctx.sessionManager?.getSessionId?.() || process.pid);
-		const rawText =
-			event && typeof event === "object" && "lastAssistantText" in event && typeof event.lastAssistantText === "string"
-				? event.lastAssistantText
-				: "";
-		const summary = rawText.split("\n")[0] || "";
+		const end = event as { lastAssistantText?: string; messages?: Array<{
+			role: string; stopReason?: string; content?: Array<{ type: string; text?: string }>;
+		}> };
+		const last = end.messages?.at(-1);
+		const reply = end.lastAssistantText || (last?.role === "assistant" && Array.isArray(last.content)
+			? last.content.filter(c => c.type === "text").map(c => c.text).join("") : "");
+		if (acknowledging) {
+			// A claim is not an answer. Never let the acknowledgement mark a stage,
+			// checkpoint unrelated work or advance autopilot.
+			const answered = acknowledging.sid === sid && Boolean(reply.trim()) &&
+				last?.stopReason !== "error" && last?.stopReason !== "aborted";
+			finishAcknowledgement(ctx, answered);
+			deliverDue(ctx, false);
+			updateWidget(ctx);
+			return;
+		}
+		const summary = reply.split("\n")[0] || "";
 		// Asked before the checkpoint below is written, which may move the step's recorded stage.
-		deliverDue(ctx, true);
-		if (ctx.hasUI) emitCheckpoint(ctx.cwd, sid, summary);
-		updateWidget(ctx, before !== oid);
+		const moved = before !== oid;
+		deliverDue(ctx, !moved);
+		if (ctx.hasUI && !moved) emitCheckpoint(ctx.cwd, sid, summary);
+		updateWidget(ctx, moved);
 	});
 
 	pi.registerShortcut("alt+o", {
@@ -981,7 +1019,9 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 				ctx.ui.notify("This session is not on a step. Bind one first (/outcomes).", "warning");
 				return;
 			}
-			const res = runCli(["--json", "next", oid, "--here", "--source", "chat"]);
+			const sid = String(ctx.sessionManager?.getSessionId?.() || process.pid);
+			const res = runCli(["--json", "next", oid, "--here", "--source", "chat",
+				"--pane-id", ternPane, "--session-id", sid]);
 			if (!res.ok) {
 				ctx.ui.notify(res.stderr.replace(/^error:\s*/, "") || "Could not ask for the next stage.", "warning");
 				return;

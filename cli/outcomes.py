@@ -491,12 +491,16 @@ def _launch_omp(
             detail = res.stderr.strip() or res.stdout.strip() or f"exit {res.returncode}"
             raise OutcomeError(f"Could not open Tern {new_what[0]} for '{info['title']}': {detail}")
         pane_id = _extract_tern_pane_id(res.stdout)
+        if not pane_id:
+            raise OutcomeError("Tern opened a tab but returned no pane id. Select its agent to request acknowledgement.")
         sess_reg.record(
             outcome_id,
             pane_id=pane_id,
             session_id=info.get("sessionId"),
             cwd=info["cwd"],
+            exclusive=True,
         )
+        store.request_assignment(outcome_id, pane_id=pane_id, session_id=info.get("sessionId") or "")
         payload = {
             "outcomeId": outcome_id,
             "title": info["title"],
@@ -511,6 +515,22 @@ def _launch_omp(
 
     sess_reg.record(outcome_id, session_id=info.get("sessionId"), cwd=info["cwd"])
     return subprocess.call(info["cmd"], cwd=info["cwd"], env={**os.environ, **info["env"]})
+
+
+def _pane_session_matches(registry: SessionRegistry, pane: str, session: str) -> bool:
+    """Helpers can inherit TERN_PANE and report a UI. A different session id
+    is a real replacement only if Tern now shows that conversation in the tab."""
+    if not pane or not session:
+        return True
+    sessions = registry.all()
+    owner = registry.pane_owners(sessions).get(pane)
+    if not owner:
+        return True
+    recorded = next((e.get("sessionId") for e in sessions[owner] if e.get("paneId") == pane), None)
+    if not recorded or recorded == session:
+        return True
+    live = inspect_tern_panes().get(pane)
+    return bool(live and live["live"] and live.get("sessionId") == session)
 
 
 def _worker_owners(panes: Dict[str, Dict[str, Any]]) -> Dict[str, str]:
@@ -615,7 +635,7 @@ def _agent_tabs(store: OutcomeStore, outcome_id: str, window_key: Optional[str])
     }
 
 
-def _attach_agent_tab(store: OutcomeStore, outcome_id: str, pane_id: str) -> Dict[str, Any]:
+def _attach_agent_tab(store: OutcomeStore, outcome_id: str, pane_id: str, *, acknowledge: bool) -> Dict[str, Any]:
     """Hand an agent tab that is already open to a step, taking it from the step it served.
 
     Nothing is typed into the tab, so a turn in progress is left alone: the session
@@ -637,8 +657,16 @@ def _attach_agent_tab(store: OutcomeStore, outcome_id: str, pane_id: str) -> Dic
     )
     if tab is None:
         raise OutcomeError("No agent is running in that tab now. Choose another tab or start a new agent.")
-    sess_reg.record(outcome_id, pane_id=pane_id, session_id=tab["sessionId"], cwd=tab["cwd"], exclusive=True)
     moved_from = tab["outcomeId"] if tab["outcomeId"] != outcome_id else None
+    with store.exclusive():
+        same_agent = any(e.get("paneId") == pane_id and e.get("sessionId") == tab["sessionId"]
+                         for e in sess_reg.for_outcome(outcome_id))
+        sess_reg.record(outcome_id, pane_id=pane_id, session_id=tab["sessionId"], cwd=tab["cwd"], exclusive=True)
+        # An agent recording its own Build stage is not a user assigning work.
+        if moved_from and _step_title(store, moved_from):
+            store.cancel_assignment(moved_from, pane_id=pane_id)
+        if acknowledge and (not same_agent or (node.get("assignment") or {}).get("failedAt")):
+            store.request_assignment(outcome_id, pane_id=pane_id, session_id=tab["sessionId"])
     return {
         "outcomeId": outcome_id,
         "title": node["title"],
@@ -879,6 +907,27 @@ def _step_agent(store: OutcomeStore, outcome_id: str) -> Dict[str, Any]:
     )
 
 
+def _stage_target(node: Dict[str, Any]) -> Tuple[str, str]:
+    """Use the selected conversation, not a shell or the first worker that polls."""
+    panes = inspect_tern_panes()
+    owners = _worker_owners(panes)
+    assignment = node.get("assignment") or {}
+    selected = assignment.get("paneId")
+    if selected and owners.get(selected) == node["id"]:
+        sid = panes[selected]["sessionId"]
+        expected = assignment.get("takenBy") or assignment.get("sessionId")
+        if not expected or sid == expected:
+            return selected, sid
+    if selected and not assignment.get("answeredAt") and not assignment.get("failedAt"):
+        raise OutcomeError("The selected agent is no longer available. Select an agent again.")
+    workers = [pid for pid, oid in owners.items() if oid == node["id"]]
+    if not workers:
+        raise OutcomeError(flow.NO_AGENT)
+    if len(workers) != 1:
+        raise OutcomeError("Several agents are on this step. Use /next in the one you want or select an agent first.")
+    return workers[0], panes[workers[0]]["sessionId"]
+
+
 def _ask_cmd(store: OutcomeStore, args: argparse.Namespace) -> int:
     """`outcomes next STEP` and `outcomes wrap-up STEP`: ask the step's agent to run something.
 
@@ -888,10 +937,11 @@ def _ask_cmd(store: OutcomeStore, args: argparse.Namespace) -> int:
     node = store.get_node(args.id)
     if args.cmd == "wrap-up" and args.close:
         return _wrap_up_close(store, node, args.json)
-    if not args.here and not _step_agent(store, args.id)["hasLivePane"]:
-        raise OutcomeError(flow.NO_AGENT)
     if args.cmd == "next":
-        res = flow.request_next(store, args.id, source=args.source)
+        if node["status"] in ("done", "archived") or node["disposition"] in ("candidate", "deferred", "rejected"):
+            raise OutcomeError("Open or accept this step before asking an agent to run a stage.")
+        pane, session = (args.pane_id, args.session_id) if args.here else _stage_target(node)
+        res = flow.request_next(store, args.id, source=args.source, stage=args.stage, pane_id=pane, session_id=session)
         if not res["requested"]:
             raise OutcomeError(res["message"])
         said = (
@@ -900,6 +950,8 @@ def _ask_cmd(store: OutcomeStore, args: argparse.Namespace) -> int:
             else "That is already asked. The agent has not picked it up yet."
         )
     else:
+        if not args.here and not _step_agent(store, args.id)["hasLivePane"]:
+            raise OutcomeError(flow.NO_AGENT)
         res = flow.request_wrap_up(store, args.id, source=args.source)
         said = (
             f"Asked the agent to wrap up \u201c{node['title']}\u201d."
@@ -1113,8 +1165,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_stage.add_argument("stage", choices=[*OH_STAGE_ORDER, "next"])
     p_stage.add_argument("--expected-revision", type=int, default=None)
 
-    p_next = sub.add_parser("next", help="Ask the agent working on a step to run the skill of the stage after the step's current one")
+    p_next = sub.add_parser("next", help="Ask the assigned agent to run the next stage or a specific skill")
     p_next.add_argument("id")
+    p_next.add_argument("--stage", choices=OH_STAGE_ORDER, default="", help="Run exactly this stage, even if already current")
+    p_next.add_argument("--pane-id", default="")
+    p_next.add_argument("--session-id", default="")
     p_next.add_argument("--here", action="store_true", help="The agent on the step is the one asking (no lookup of who is working)")
     p_next.add_argument("--source", default="cli", help="Who asked, for the record")
     p_wrap = sub.add_parser("wrap-up", help="Ask the agent working on a step to note what was learned, push the work and mark the step done")
@@ -1130,6 +1185,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_due.add_argument("--turn-end", action="store_true", help="A turn just ended: autopilot may ask for the next stage")
     p_due.add_argument("--session-id", default="")
     p_due.add_argument("--pane-id", default="")
+    p_due.add_argument("--accept-assignment", action="store_true", help="This extension can report an assignment reply")
+    p_reply = sub.add_parser("assignment-reply", help="Report the result of the selected agent's acknowledgement turn")
+    p_reply.add_argument("id")
+    p_reply.add_argument("assignment_id")
+    p_reply.add_argument("--session-id", required=True)
+    p_reply.add_argument("--failed", action="store_true")
 
     p_adv = sub.add_parser("adversarial", help="Run or record adversarial dissent / alignment review at any OH stage")
     p_adv.add_argument("id")
@@ -1316,6 +1377,13 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps(res, indent=2) if args.json else f"Updated sufficiency {args.parent_id}/{args.group_id}")
             return 0
 
+        if args.cmd in ("checkpoint", "session-record", "due"):
+            sess_reg = SessionRegistry(default_sessions_path())
+            if not _pane_session_matches(sess_reg, args.pane_id, args.session_id):
+                if args.json:
+                    print(json.dumps({"due": False} if args.cmd == "due" else {"recorded": False}))
+                return 0
+
         if args.cmd == "checkpoint":
             res = store.record_checkpoint(
                 args.id,
@@ -1333,7 +1401,6 @@ def main(argv: Optional[List[str]] = None) -> int:
                 next_step=args.next_step,
                 surface=args.surface,
             )
-            sess_reg = SessionRegistry(default_sessions_path())
             # A checkpoint never moves a tab between steps; only binding or attaching does.
             if sess_reg.pane_owners().get(args.pane_id, args.id) == args.id:
                 sess_reg.record(
@@ -1348,7 +1415,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         if args.cmd == "session-record":
             store.get_node(args.id)
-            entry = SessionRegistry(default_sessions_path()).record(
+            entry = sess_reg.record(
                 args.id,
                 pane_id=args.pane_id or None,
                 session_id=args.session_id or None,
@@ -1444,7 +1511,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             bound = None
             if res["ohStage"] == "execute" and agent_pane:
                 try:
-                    bound = _attach_agent_tab(store, args.id, agent_pane)
+                    bound = _attach_agent_tab(store, args.id, agent_pane, acknowledge=False)
                 except OutcomeError:
                     pass  # a shell, or Tern cannot be read: the stage is set all the same
             if args.json:
@@ -1470,13 +1537,21 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps({"autopilot": args.state == "on", "message": said}) if args.json else said)
             return 0
 
+        if args.cmd == "assignment-reply":
+            recorded = store.finish_assignment(args.id, assignment_id=args.assignment_id,
+                                               session_id=args.session_id, success=not args.failed)
+            if args.json:
+                print(json.dumps({"recorded": recorded}))
+            return 0
+
         if args.cmd == "due":
             store.get_node(args.id)
-            owner = SessionRegistry(default_sessions_path()).pane_owners().get(args.pane_id.strip()) if args.pane_id else None
+            owner = sess_reg.pane_owners().get(args.pane_id.strip()) if args.pane_id else None
             if owner and owner != args.id:
                 res = {"due": False}
             else:
-                res = flow.due(store, args.id, turn_end=args.turn_end, taken_by=args.session_id)
+                res = flow.due(store, args.id, turn_end=args.turn_end, taken_by=args.session_id,
+                               pane_id=args.pane_id, accept_assignment=args.accept_assignment)
             if args.json:
                 print(json.dumps(res))
             elif res["due"]:
@@ -1599,7 +1674,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0
 
         if args.cmd == "attach":
-            payload = _attach_agent_tab(store, args.id, args.pane_id.strip())
+            payload = _attach_agent_tab(store, args.id, args.pane_id.strip(), acknowledge=True)
             print(
                 json.dumps(payload, indent=2)
                 if args.json

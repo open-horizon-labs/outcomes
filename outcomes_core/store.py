@@ -130,6 +130,24 @@ def _clean_repos(repos: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
     return out
 
 
+def can_receive_work(node: Dict[str, Any]) -> bool:
+    return node.get("status") not in ("done", "archived") and node.get("disposition") not in ("candidate", "rejected")
+
+
+def pending_assignment(node: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    assignment = node.get("assignment")
+    if assignment and not assignment.get("answeredAt") and not assignment.get("failedAt"):
+        return assignment
+    return None
+
+
+def request_matches(req: Dict[str, Any], pane_id: str, session_id: str) -> bool:
+    """An omitted caller identity never matches a specified target."""
+    return (not req.get("targetPane") or req["targetPane"] == pane_id) and (
+        not req.get("targetSession") or req["targetSession"] == session_id
+    )
+
+
 class OutcomeStore:
     """Single-writer Git-backed Operational S&T Outcome Store.
 
@@ -795,6 +813,67 @@ class OutcomeStore:
         pack_path = self._write_pack(outcome_id)
         return self._bump_revision(current_rev, message, [path, pack_path])
 
+    def request_assignment(self, outcome_id: str, *, pane_id: str, session_id: str = "") -> Dict[str, Any]:
+        """An explicit selection supersedes the previous acknowledgement, not the workflow."""
+        if not pane_id.strip():
+            raise ValidationError("Choose an agent pane to acknowledge this step.")
+        with self.exclusive():
+            node = self._read_node(outcome_id)
+            if not can_receive_work(node):
+                raise ValidationError("Choose an open, accepted step first.")
+            assignment = {"id": uuid.uuid4().hex, "paneId": pane_id, "sessionId": session_id}
+            node["assignment"] = assignment
+            self._write_node(outcome_id, node, f"outcome: assign agent {outcome_id}", self.revision())
+            return assignment
+
+    def take_assignment(self, outcome_id: str, *, pane_id: str, session_id: str) -> Optional[Dict[str, Any]]:
+        """A newly launched pane has no session until its first claim."""
+        with self.exclusive():
+            node = self._read_node(outcome_id)
+            assignment = pending_assignment(node)
+            if (
+                not assignment or assignment.get("takenAt") or not can_receive_work(node)
+                or assignment["paneId"] != pane_id or not session_id
+                or (assignment["sessionId"] and assignment["sessionId"] != session_id)
+            ):
+                return None
+            assignment["takenAt"] = utc_now()
+            assignment["takenBy"] = session_id
+            # A stage requested during launch belongs to this session, not a later occupant.
+            req = node.get("request")
+            if req and not req.get("takenAt") and req.get("targetPane") == pane_id and not req.get("targetSession"):
+                req["targetSession"] = session_id
+            self._write_node(outcome_id, node, f"outcome: take assignment {outcome_id}", self.revision())
+            return assignment
+
+    def finish_assignment(self, outcome_id: str, *, assignment_id: str, session_id: str, success: bool) -> bool:
+        """Only the claiming session can finish this particular assignment, once."""
+        with self.exclusive():
+            node = self._read_node(outcome_id)
+            assignment = pending_assignment(node)
+            if not assignment or assignment["id"] != assignment_id or not session_id or assignment.get("takenBy") != session_id:
+                return False
+            assignment["answeredAt" if success else "failedAt"] = utc_now()
+            self._write_node(outcome_id, node, f"outcome: finish assignment {outcome_id}", self.revision())
+            return True
+
+    def cancel_assignment(self, outcome_id: str, *, pane_id: str) -> bool:
+        """A departing pane leaves no unfinished acknowledgement or queued work addressed to it."""
+        with self.exclusive():
+            node = self._read_node(outcome_id)
+            assignment = pending_assignment(node)
+            req = node.get("request")
+            changed = False
+            if assignment and assignment["paneId"] == pane_id:
+                del node["assignment"]
+                changed = True
+            if req and not req.get("takenAt") and req.get("targetPane") == pane_id:
+                del node["request"]
+                changed = True
+            if changed:
+                self._write_node(outcome_id, node, f"outcome: unassign agent {outcome_id}", self.revision())
+            return changed
+
     def request_run(
         self,
         outcome_id: str,
@@ -803,25 +882,36 @@ class OutcomeStore:
         text: str,
         stage: str = "",
         source: str = "",
+        pane_id: str = "",
+        session_id: str = "",
         taken_by: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Write a request on a step for the agent working on it: `text` is what that agent is told.
 
         One request lives on a step at a time. Asking again for what is still waiting (the
-        same kind and stage) changes nothing, so a second click does not skip a stage.
+        same kind, stage and target) changes nothing. Different work must wait.
         `taken_by` writes it already taken (autopilot asks and delivers in one go).
         """
         with self.exclusive():
             current_rev = self._check_cas(None)
             node = self._read_node(outcome_id)
+            if not can_receive_work(node):
+                raise ValidationError("Choose an open, accepted step first.")
+            assignment = pending_assignment(node)
+            if assignment and kind == "next":
+                if not pane_id and not session_id:
+                    pane_id = assignment["paneId"]
+                if pane_id == assignment["paneId"] and not session_id:
+                    session_id = assignment["sessionId"] or assignment.get("takenBy", "")
             waiting = node.get("request")
-            if (
-                waiting
-                and not waiting.get("takenAt")
-                and waiting.get("kind") == kind
-                and (waiting.get("stage") or "") == stage
-            ):
-                return {"created": False, "request": waiting, "revision": current_rev}
+            if waiting and not waiting.get("takenAt"):
+                if (
+                    waiting["kind"] == kind and (waiting.get("stage") or "") == stage
+                    and waiting.get("targetPane", "") == pane_id and waiting.get("targetSession", "") == session_id
+                ):
+                    return {"created": False, "request": waiting, "revision": current_rev}
+                work = waiting.get("stage") or waiting["kind"]
+                raise ConflictError(f"The {work} request is still waiting for its agent. Try again after it is picked up.")
             now = utc_now()
             req: Dict[str, Any] = {
                 "id": uuid.uuid4().hex[:10],
@@ -831,6 +921,10 @@ class OutcomeStore:
                 "source": source,
                 "at": now,
             }
+            if pane_id:
+                req["targetPane"] = pane_id
+            if session_id:
+                req["targetSession"] = session_id
             if taken_by is not None:
                 req["takenAt"] = now
                 req["takenBy"] = taken_by
@@ -839,13 +933,16 @@ class OutcomeStore:
             rev = self._write_node(outcome_id, node, f"outcome: request {kind} {outcome_id}", current_rev)
             return {"created": True, "request": req, "revision": rev}
 
-    def take_request(self, outcome_id: str, taken_by: str = "") -> Optional[Dict[str, Any]]:
-        """Take the request waiting on a step: it is handed out once, to whoever asks first."""
+    def take_request(self, outcome_id: str, taken_by: str = "", *, pane_id: str = "") -> Optional[Dict[str, Any]]:
+        """Hand out a waiting request once, only to its target and after acknowledgement."""
         with self.exclusive():
             current_rev = self._check_cas(None)
             node = self._read_node(outcome_id)
             req = node.get("request")
-            if not req or req.get("takenAt"):
+            if (
+                not req or req.get("takenAt") or not can_receive_work(node)
+                or pending_assignment(node) or not request_matches(req, pane_id, taken_by)
+            ):
                 return None
             req["takenAt"] = utc_now()
             req["takenBy"] = taken_by

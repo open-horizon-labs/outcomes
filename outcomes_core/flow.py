@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 
-from .store import OH_STAGE_ORDER, OutcomeStore
+from .store import OH_STAGE_ORDER, OutcomeStore, ValidationError, can_receive_work, pending_assignment, request_matches
 
 NEXT = "next"
 WRAP_UP = "wrap-up"
@@ -103,13 +103,21 @@ def autopilot_decision(node: Dict[str, Any], blocker: str = "") -> Dict[str, str
     return {"action": "advance", "stage": nxt}
 
 
-def request_next(store: OutcomeStore, outcome_id: str, *, source: str) -> Dict[str, Any]:
-    """Ask the step's agent to run the skill of the stage after the step's current one."""
-    node = store.get_node(outcome_id)
-    stage = next_stage_after(current_stage(node))
-    if stage is None:
-        return {"requested": False, "message": "This step is already at its last stage."}
-    res = store.request_run(outcome_id, kind=NEXT, stage=stage, text=stage_request_text(stage), source=source)
+def request_next(
+    store: OutcomeStore, outcome_id: str, *, source: str, stage: str = "", pane_id: str = "", session_id: str = "",
+) -> Dict[str, Any]:
+    """Request an exact skill (even the current one), or the following stage when omitted."""
+    if stage and stage not in OH_STAGE_ORDER:
+        raise ValidationError(f"Invalid OH stage '{stage}'. Choose one of: {', '.join(OH_STAGE_ORDER)}.")
+    if not stage:
+        following = next_stage_after(current_stage(store.get_node(outcome_id)))
+        if following is None:
+            return {"requested": False, "message": "This step is already at its last stage."}
+        stage = following
+    res = store.request_run(
+        outcome_id, kind=NEXT, stage=stage, text=stage_request_text(stage), source=source,
+        pane_id=pane_id, session_id=session_id,
+    )
     return {"requested": True, "stage": stage, "created": res["created"], "requestId": res["request"]["id"]}
 
 
@@ -150,26 +158,46 @@ def may_close_tab(
     return True, ""
 
 
-def due(store: OutcomeStore, outcome_id: str, *, turn_end: bool = False, taken_by: str = "") -> Dict[str, Any]:
+def due(
+    store: OutcomeStore, outcome_id: str, *, turn_end: bool = False, taken_by: str = "",
+    pane_id: str = "", accept_assignment: bool = False,
+) -> Dict[str, Any]:
     """What the agent on this step is to be told now, taking it so nobody else is told it.
 
-    A waiting request is delivered whenever asked. At the end of a turn (`turn_end`) with
-    autopilot on, the next stage is asked for as well when `autopilot_decision` says so;
-    when it says to stop, the reason is written on the step.
+    Acknowledgement takes precedence until answered or failed. Only a workflow turn
+    ending (`turn_end`), never the acknowledgement turn, can advance autopilot.
     """
     with store.exclusive():
-        taken = store.take_request(outcome_id, taken_by)
-        if taken:
-            return _delivery(taken)
-        if not turn_end:
-            return {"due": False}
         node = store.get_node(outcome_id)
+        if not can_receive_work(node):
+            return {"due": False}
+        if pending_assignment(node):
+            if not accept_assignment:
+                return {"due": False}
+            assignment = store.take_assignment(outcome_id, pane_id=pane_id, session_id=taken_by)
+            if not assignment:
+                return {"due": False}
+            return {
+                "due": True, "kind": "ack", "requestId": assignment["id"],
+                "text": (
+                    f"You've been assigned this step ({outcome_id}). Goal: {node['strategy']}\n"
+                    "In one short reply, acknowledge the goal and say what you would do next. "
+                    "Do not start work, use tools, edit anything, run a skill or change the stage. Stop and wait."
+                ),
+            }
+        if pending_request(node):
+            taken = store.take_request(outcome_id, taken_by, pane_id=pane_id)
+            return _delivery(taken) if taken else {"due": False}
+        req = node.get("request") or {}
+        if not turn_end or not request_matches(req, pane_id, taken_by):
+            return {"due": False}
         decision = autopilot_decision(node, open_blocker(store, outcome_id))
         if decision["action"] == "advance":
             stage = decision["stage"]
             res = store.request_run(
                 outcome_id, kind=NEXT, stage=stage, text=stage_request_text(stage),
                 source="autopilot", taken_by=taken_by,
+                pane_id=req.get("targetPane", ""), session_id=req.get("targetSession", ""),
             )
             return _delivery(res["request"])
         waiting = decision.get("reason", "") if decision["action"] == "stop" else ""

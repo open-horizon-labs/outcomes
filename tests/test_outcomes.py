@@ -551,6 +551,7 @@ class OutcomeCoreTests(unittest.TestCase):
         self.assertEqual(registry.pane_owners(), {})
         stage("execute", "101")
         self.assertEqual(registry.pane_owners(), {"101": step})
+        self.assertNotIn("assignment", self.store.get_node(step))
 
     def test_window_agent_tabs_from_tern_inspect(self) -> None:
         fake = self._fake_tern()
@@ -732,6 +733,8 @@ class OutcomeCoreTests(unittest.TestCase):
             self.assertEqual(res.returncode == 0, ok, res.stderr or res.stdout)
             return json.loads(res.stdout) if ok else res.stderr
 
+        self.assertIn("No agent", cli("next", step_a, "--stage", "solution-space", ok=False))
+        self.assertEqual(self.store.get_node(step_a)["ohStage"], "aim")
         attached = cli("attach", step_a, "--pane-id", "102")
         self.assertEqual(attached["paneTitle"], "PLUGIN: wire the menu")
         self.assertEqual(attached["sessionId"], self._pane_session_id(102))
@@ -739,6 +742,39 @@ class OutcomeCoreTests(unittest.TestCase):
         self.assertEqual(attached["movedFromId"], "")
         self.assertEqual(cli("match-pane", "102"), {"outcomeId": step_a})
         self.assertTrue(cli("agent-tabs", step_a, "--window", "")["hasLivePane"])
+
+        # Selection is a distinct request. A stage click while the agent is busy
+        # waits behind the acknowledgement; another worker cannot take either.
+        sid = attached["sessionId"]
+        owner = ("--session-id", sid, "--pane-id", "102", "--accept-assignment")
+        other = ("--session-id", self._pane_session_id(101), "--pane-id", "101", "--accept-assignment")
+        assignment = self.store.get_node(step_a)["assignment"]
+        cli("attach", step_a, "--pane-id", "102")
+        self.assertEqual(self.store.get_node(step_a)["assignment"], assignment)
+        request = cli("next", step_a, "--source", "tern", "--stage", "solution-space")
+        self.assertEqual(request["stage"], "solution-space")
+        self.assertEqual(self.store.get_node(step_a)["ohStage"], "aim")
+        self.assertFalse(cli("due", step_a, *other)["due"])
+        # A helper inherits the tab's pane id but is not its live conversation.
+        helper = ("--pane-id", "102", "--session-id", self._pane_session_id(999))
+        cli("session-record", step_a, *helper)
+        cli("checkpoint", step_a, *helper, "--cwd", "/tmp/pane-102")
+        self.assertFalse(cli("due", step_a, *helper, "--accept-assignment")["due"])
+        self.assertEqual(cli("workers")["workers"][step_a][0]["sessionId"], sid)
+        ack = cli("due", step_a, *owner)
+        self.assertEqual((ack["kind"], ack["requestId"]), ("ack", assignment["id"]))
+        self.assertFalse(cli("due", step_a, *owner)["due"])
+        self.assertTrue(cli("assignment-reply", step_a, ack["requestId"], "--session-id", sid)["recorded"])
+        self.assertFalse(cli("due", step_a, *other)["due"])
+        run = cli("due", step_a, *owner)
+        self.assertEqual(run["requestId"], request["requestId"])
+        self.assertIn("skill://solution-space", run["text"])
+        self.assertFalse(cli("due", step_a, *owner)["due"])
+        # The highlighted stage is runnable too; recording progress isn't a click.
+        cli("stage", step_a, "solution-space")
+        self.assertFalse(cli("due", step_a, *owner)["due"])
+        cli("next", step_a, "--stage", "solution-space")
+        self.assertEqual(cli("due", step_a, *owner)["stage"], "solution-space")
 
         # What another step is offered in each window: Step A's agent says whose it is.
         offer = cli("agent-tabs", step_b, "--window", "")
@@ -752,6 +788,8 @@ class OutcomeCoreTests(unittest.TestCase):
         # Taking it for Step B moves it: one step at a time.
         moved = cli("attach", step_b, "--pane-id", "102")
         self.assertEqual((moved["movedFromId"], moved["movedFromTitle"]), (step_a, "Step A"))
+        self.assertFalse(cli("due", step_a, *owner)["due"])
+        self.assertEqual(cli("due", step_b, *owner)["kind"], "ack")
         self.assertEqual(cli("match-pane", "102"), {"outcomeId": step_b})
         self.assertFalse(cli("agent-tabs", step_a, "--window", "")["hasLivePane"])
         self.assertTrue(cli("agent-tabs", step_b, "--window", "")["hasLivePane"])

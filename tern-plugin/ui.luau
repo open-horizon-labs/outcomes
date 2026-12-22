@@ -971,8 +971,10 @@ local function renderFocusCard(parent: any, n: any, stages: { any }, ui: PaneUI)
 		kit.el(waitBar, "go", "span", { class = "oc-wait-go", svg = SVG_ARROW_R })
 	end
 
-	-- Interactive 5-stage Segmented Pipeline
+	-- Any stage, including the current one, can be requested again after pickup.
 	local curIdx = n.stageIndex or 1
+	local canRun = not n.isClosed and not isProposed(n)
+	local waiting = (n.requestNote or "") ~= ""
 	local pipeRow = kit.el(card, "pipe-row", "div", { class = "oc-pipe-row" })
 	local track = kit.el(pipeRow, "track", "div", { class = "oc-pipeline" })
 	for i, s in ipairs(stages) do
@@ -984,12 +986,10 @@ local function renderFocusCard(parent: any, n: any, stages: { any }, ui: PaneUI)
 		end
 		local stepBtn = kit.el(track, "st-" .. s.id, "button", {
 			class = cls,
-			disabled = n.isClosed,
+			disabled = not canRun or waiting,
 			on = {
 				click = function(u)
-					if i ~= curIdx then
-						u.send("svc", "set_stage", n.id .. ":" .. s.id)
-					end
+					u.send("svc", "run_stage", n.id .. ":" .. s.id)
 				end,
 			},
 		})
@@ -1000,10 +1000,10 @@ local function renderFocusCard(parent: any, n: any, stages: { any }, ui: PaneUI)
 		end
 		kit.el(stepBtn, "lb", "span", { text = s.label })
 	end
-	if curIdx < #stages and not n.isClosed and not isProposed(n) then
+	if curIdx < #stages and canRun then
 		local nextBtn = kit.el(pipeRow, "next", "button", {
 			class = "oc-btn oc-btn-ghost oc-btn-sm oc-next-btn",
-			disabled = (n.requestNote or "") ~= "",
+			disabled = waiting,
 			on = {
 				click = function(u)
 					u.send("svc", "advance_stage", n.id)
@@ -1014,8 +1014,19 @@ local function renderFocusCard(parent: any, n: any, stages: { any }, ui: PaneUI)
 		kit.el(nextBtn, "i", "span", { class = "oc-btn-ic", svg = SVG_ARROW_R })
 	end
 
-	-- What the agent has been asked and has not picked up yet
-	if n.requestNote and n.requestNote ~= "" and not n.isClosed then
+	-- Assignment and workflow requests can be pending independently.
+	local assignment = n.assignment
+	if canRun and type(assignment) == "table" then
+		local failed = (assignment.failedAt or "") ~= ""
+		local answered = (assignment.answeredAt or "") ~= ""
+		kit.el(card, "assignment", "div", {
+			class = if failed then "oc-request oc-request-warn" else "oc-request",
+			text = if failed then "The agent didn’t acknowledge this step. Select an agent again."
+				elseif answered then "The agent acknowledged this step."
+				else "Waiting for the selected agent to acknowledge this step.",
+		})
+	end
+	if waiting and not n.isClosed then
 		kit.el(card, "request", "div", { class = "oc-request", text = n.requestNote })
 	end
 

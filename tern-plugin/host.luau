@@ -78,6 +78,7 @@ type OutcomeNode = {
 	adversarialChecks: { AdversarialCheck }?,
 	notes: { any }?,
 	request: StepRequest?,
+	assignment: { answeredAt: string?, failedAt: string? }?,
 	autopilot: boolean?,
 	autopilotWait: string?,
 	updatedAt: string?,
@@ -537,6 +538,7 @@ local function serializeNode(state: State, n: OutcomeNode, includeChildren: bool
 		tetherPeer = n.tetherPeer or n.peer or "",
 		runningOn = runningOn(n),
 		requestNote = requestNote(n),
+		assignment = n.assignment,
 		autopilot = n.autopilot == true,
 		autopilotWait = n.autopilotWait or "",
 		hasLivePane = sess.hasLivePane == true,
@@ -793,28 +795,31 @@ local function launchSession(state: State, node: OutcomeNode, mode: "open" | "ne
 	end)
 end
 
--- Ask the step's agent to run something in its own conversation: the next stage, or a
--- wrap-up. The CLI decides (no agent working on the step: nothing is written and it says so);
--- the agent's plugin picks the request up from the store.
--- `onNoAgent` runs instead of the warning when the CLI finds no agent on the step. The
--- CLI looks for the agent itself: what the pane last drew can be older than the tab.
-local function askAgentToRun(state: State, node: OutcomeNode, kind: "next" | "wrap-up", cx: BlockCx, onNoAgent: (() -> ())?)
-	if state.busyId == node.id then
+-- Let the CLI check for an agent: the pane's worker list may be stale.
+local function askAgentToRun(state: State, node: OutcomeNode, kind: "next" | "wrap-up", cx: BlockCx, stage: string?)
+	if state.busyId == node.id or isClosed(node) or node.disposition == "candidate" then
+		return
+	end
+	if kind == "next" and requestNote(node) ~= "" then
 		return
 	end
 	state.busyId = node.id
 	cx:render()
+	local args = { "python3", state.cliPath, "--store", state.storePath, "--json", kind, node.id }
+	if stage then
+		table.insert(args, "--stage")
+		table.insert(args, stage)
+	end
+	table.insert(args, "--source")
+	table.insert(args, "tern")
 	tern.process.run(
-		{ "python3", state.cliPath, "--store", state.storePath, "--json", kind, node.id, "--source", "tern" },
+		args,
 		nil,
 		function(res)
 			state.busyId = nil
-			if res.status ~= 0 and onNoAgent and string.find(res.stderr or "", "No agent is working", 1, true) then
-				onNoAgent()
-				return
-			end
 			if res.status ~= 0 then
-				cx:toast("warning", kind == "next" and "Next not asked" or "Wrap-up not asked", friendlyError(res.stderr, node.title))
+				local action = if stage then stageLabel(stage) elseif kind == "next" then "Next" else "Wrap-up"
+				cx:toast("warning", action .. " not requested", friendlyError(res.stderr, node.title))
 			else
 				local ok, decoded = pcall(tern.json.decode, res.stdout)
 				local said = if ok and type(decoded) == "table" and type(decoded.message) == "string" then decoded.message else "Asked the agent."
@@ -1090,38 +1095,6 @@ local function runWorkflowCheck(
 				cx:toast("error", label .. " failed", friendlyError(res.stderr, node.title))
 			else
 				cx:toast("info", "Opened " .. label, node.title)
-			end
-			refresh(state, cx, state.zoomId)
-		end
-	)
-end
-
-local function setStage(state: State, node: OutcomeNode, targetStage: string, cx: BlockCx)
-	if state.busyId == node.id then
-		return
-	end
-	state.busyId = node.id
-	cx:render()
-	tern.process.run(
-		{
-			"python3",
-			state.cliPath,
-			"--store",
-			state.storePath,
-			"--json",
-			"stage",
-			node.id,
-			targetStage,
-			"--expected-revision",
-			tostring(state.revision),
-		},
-		nil,
-		function(res)
-			state.busyId = nil
-			if res.status ~= 0 then
-				cx:toast("error", "Stage update failed", friendlyError(res.stderr, node.title))
-			else
-				cx:toast("info", "Stage → " .. stageLabel(targetStage), node.title)
 			end
 			refresh(state, cx, state.zoomId)
 		end
@@ -1645,24 +1618,16 @@ tern.block.define("tree", {
 			if n and disposition then
 				decideStep(state, n, disposition, cx)
 			end
-		elseif action == "set_stage" then
-			local id, st = string.match(val, "^([^:]+):(.+)$")
+		elseif action == "run_stage" then
+			local id, stage = string.match(val, "^([^:]+):(.+)$")
 			local n = id and state.byId[id] or nil
-			if n and st then
-				setStage(state, n, st, cx)
+			if n and stage then
+				askAgentToRun(state, n, "next", cx, stage)
 			end
 		elseif action == "advance_stage" then
 			local n = state.byId[val]
 			if n then
-				-- With an agent on the step, Next asks it to run the next stage's skill;
-				-- with none, it moves the stage label.
-				local node: OutcomeNode = n
-				askAgentToRun(state, node, "next", cx, function()
-					local idx = stageIndex(nodeStage(node))
-					if idx < #OH_STAGES then
-						setStage(state, node, OH_STAGES[idx + 1].id, cx)
-					end
-				end)
+				askAgentToRun(state, n, "next", cx)
 			end
 		elseif action == "add_root" then
 			addStep(state, nil, val, cx)
