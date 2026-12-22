@@ -153,22 +153,44 @@ local function workerName(worker: any): string
 	return if worker.title ~= "" then worker.title else "Tab " .. tostring(worker.tab or worker.paneId)
 end
 
-local function renderSessionMenu(parent: any, worker: any, name: string)
-	kit.el(parent, "checks", "button", {
-		class = "oc-icon-btn oc-session-menu",
-		svg = SVG_DOTS,
-		["aria-label"] = "Dissent, Review or Salvage in " .. name,
-		on = {
-			click = function(u, _ev, button)
-				local target = workerTarget(worker)
-				u.menu(button.key, {
-					{ id = "session:dissent:" .. target, label = "Dissent" },
-					{ id = "session:review:" .. target, label = "Review" },
-					{ id = "session:salvage:" .. target, label = "Salvage" },
-				})
-			end,
-		},
-	})
+local function renderSessionChecks(parent: any, own: { any }, below: { any }?)
+	local count = #own + (if below then #below else 0)
+	if count == 0 then
+		return
+	end
+	local group = kit.el(parent, "checks", "div", { class = "oc-session-checks" })
+	for _, label in { "Dissent", "Review", "Salvage" } do
+		local kind = string.lower(label)
+		local prefix = kind .. ":"
+		local only = if count == 1 then own[1] or (below and below[1]) else nil
+		kit.el(group, kind, "button", {
+			class = "oc-session-check oc-check-" .. kind,
+			text = label,
+			["aria-label"] = if only then label .. " in " .. workerName(only) else label .. ": choose a session",
+			on = {
+				click = function(u, _ev, button)
+					if only then
+						u.send("svc", "session_check", prefix .. workerTarget(only))
+						return
+					end
+					local rows = {}
+					for _, workers in { own, below } do
+						for _, w in workers do
+							local tab = "Tab " .. tostring(w.tab or w.paneId)
+							if w.windowKey ~= "" then
+								tab ..= " · Window " .. w.windowKey
+							end
+							table.insert(rows, {
+								id = "session:" .. prefix .. workerTarget(w),
+								label = workerName(w) .. " · " .. tab,
+							})
+						end
+					end
+					u.menu(button.key, rows)
+				end,
+			},
+		})
+	end
 end
 
 local function renderWorker(parent: any, worker: any, name: string, duplicate: boolean)
@@ -176,8 +198,7 @@ local function renderWorker(parent: any, worker: any, name: string, duplicate: b
 	local location = if worker.windowKey == "" then "" else " · Window " .. worker.windowKey
 	local qualified = if duplicate then name .. " · Tab " .. tostring(worker.tab or worker.paneId) .. location else name
 	local hint = qualified .. " · " .. state .. " on " .. worker.stepTitle
-	local group = kit.el(parent, "worker-" .. worker.paneId, "div", { class = "oc-session" })
-	local btn = kit.el(group, "jump", "button", {
+	local btn = kit.el(parent, "worker-" .. worker.paneId, "button", {
 		class = "oc-pill-btn oc-worker " .. (if worker.working then "oc-pill-ok" else "oc-pill-muted"),
 		title = hint,
 		["aria-label"] = "Jump to " .. hint,
@@ -189,7 +210,6 @@ local function renderWorker(parent: any, worker: any, name: string, duplicate: b
 	})
 	kit.el(btn, "t", "span", { class = "oc-worker-name", text = qualified })
 	kit.el(btn, "i", "span", { class = "oc-worker-icon", svg = SVG_ARROW_R })
-	renderSessionMenu(group, worker, qualified)
 end
 
 local function renderWorkers(parent: any, own: { any }, below: { any }?)
@@ -746,8 +766,7 @@ local function renderWorkflow(parent: any, n: any, inline: boolean)
 	local track = kit.el(pipeRow, "track", "div", { class = "oc-pipeline" })
 	if canRun and (#n.workers > 0 or n.autopilot) then
 		local playing = n.autopilot == true
-		local label = if playing then "Pause" else "Play"
-		local hint = label .. " Autopilot"
+		local hint = if playing then "Pause Autopilot" else "Autopilot"
 		local play = kit.el(track, "play", "button", {
 			class = "oc-btn oc-btn-icon " .. (if playing then "oc-btn-auto-on oc-pause" else "oc-btn-primary oc-play"),
 			disabled = busy or (not playing and waiting),
@@ -804,6 +823,9 @@ local function renderWorkflow(parent: any, n: any, inline: boolean)
 		kit.el(pipeRow, "countdown", "span", { class = "oc-countdown", text = n.requestNote })
 	elseif waiting and canRun then
 		kit.el(parent, "request", "div", { class = "oc-request", text = n.requestNote })
+	end
+	if canRun then
+		renderSessionChecks(pipeRow, n.workers, if inline then n.workersBelow else nil)
 	end
 end
 
@@ -936,13 +958,11 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 		if not showWorkflow and n.status ~= "paused" then
 			kit.el(main, "stage", "span", { class = "oc-pill oc-pill-muted oc-row-stage", text = n.stageLabel or "Aim" })
 		end
-		if n.autopilot then
-			local paused = n.status == "paused"
-			local waiting = n.autopilotWait and n.autopilotWait ~= ""
+		if not showWorkflow and n.autopilot and (n.autopilotWait or "") ~= "" then
 			kit.el(main, "autopilot", "span", {
-				class = "oc-pill oc-row-stage " .. (if paused then "oc-pill-muted" elseif waiting then "oc-pill-warn" else "oc-pill-ok"),
-				text = if paused then "Autopilot paused" elseif waiting then "Autopilot waiting" else "Autopilot on",
-				title = if waiting then n.autopilotWait else nil,
+				class = "oc-pill oc-row-stage oc-pill-warn",
+				text = "Autopilot waiting",
+				title = n.autopilotWait,
 			})
 		end
 	end
@@ -1005,12 +1025,16 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 		})
 	end
 
-	-- Rolled-up pills on collapsed branches belong to other steps.
-	if showWorkflow then
+	-- Rolled-up workers can be checked, but their parent has no stage controls of its own.
+	if showWorkflow or hasWorkersBelow then
 		local workflow = kit.el(branch, "workflow", "div", {
 			class = "oc-workflow" .. (if isExpanded then " oc-workflow-parent" else ""),
 		})
-		renderWorkflow(workflow, n, true)
+		if showWorkflow then
+			renderWorkflow(workflow, n, true)
+		else
+			renderSessionChecks(workflow, n.workersBelow, nil)
+		end
 	end
 
 	if isExpanded then
@@ -1254,7 +1278,7 @@ local function renderStepTabs(parent: any, repos: any)
 				})
 				kit.el(row, "n", "span", { class = "oc-tabs-name", text = name })
 				kit.el(row, "s", "span", { class = "oc-tabs-step", text = s.title })
-				renderSessionMenu(group, t, name)
+				renderSessionChecks(group, { t }, nil)
 			end
 		end
 	end

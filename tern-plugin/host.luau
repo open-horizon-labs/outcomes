@@ -1327,8 +1327,6 @@ local function setAutopilot(state: State, node: OutcomeNode, mode: string, cx: B
 			state.busyId = nil
 			if res.status ~= 0 then
 				cx:toast("error", "Autopilot not changed", friendlyError(res.stderr, node.title))
-			else
-				cx:toast("info", if mode == "play" then res.stdout else "Autopilot off", node.title)
 			end
 			refresh(state, cx, state.zoomId)
 		end
