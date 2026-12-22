@@ -1059,7 +1059,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--json", action="store_true", help="Emit JSON output")
     sub = parser.add_subparsers(dest="cmd")
 
-    sub.add_parser("install", help="Install Outcomes from this checkout: the omp plugin, the Tern pane and the skill for every agent")
+    p_install = sub.add_parser(
+        "install",
+        help="Install Outcomes from this checkout: the omp plugin, the Tern pane, ~/.local/bin/outcomes, and skills",
+    )
+    p_install.add_argument(
+        "--skip-tern",
+        action="store_true",
+        help="Skip linking the Tern pane (used when already installed via `tern plugin install`)",
+    )
     p_project = sub.add_parser("project", help="The outcomes of the repository you are in: where they are kept, start keeping them, push and pull them")
     project_sub = p_project.add_subparsers(dest="project_cmd")
     project_sub.add_parser("status", help="Say where this repository's outcomes are kept (the default)")
@@ -1535,7 +1543,13 @@ def main(argv: Optional[List[str]] = None) -> int:
                 raise OutcomeError(str(exc)) from exc
 
         if args.cmd == "install":
-            steps = install(REPO_ROOT, run=run_local, omp_bin=resolve_omp_bin(), tern_bin=resolve_tern_bin())
+            steps = install(
+                REPO_ROOT,
+                run=run_local,
+                omp_bin=resolve_omp_bin(),
+                tern_bin=resolve_tern_bin(),
+                skip_tern=bool(getattr(args, "skip_tern", False)),
+            )
             for name, status, detail in steps:
                 print(f"{name}: {status} - {detail}")
             return 1 if any(status == "failed" for _, status, _ in steps) else 0

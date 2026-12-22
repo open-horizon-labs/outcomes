@@ -1,0 +1,37 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      GIT_AUTHOR_NAME: Outcomes CI
+      GIT_AUTHOR_EMAIL: ci@open-horizon-labs.local
+      GIT_COMMITTER_NAME: Outcomes CI
+      GIT_COMMITTER_EMAIL: ci@open-horizon-labs.local
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate Tern plugin manifest
+        run: |
+          python3 - <<'PY'
+          import pathlib, tomllib
+          data = tomllib.loads(pathlib.Path("plugin.toml").read_text(encoding="utf-8"))
+          assert data["schema"] == 1, f"unexpected schema: {data.get('schema')}"
+          assert data["id"] == "outcomes"
+          paths = [data["service"], data["window"]]
+          for ui in data.get("ui", {}).values():
+              paths.append(ui["entry"])
+              paths.extend(ui.get("styles", []))
+          for rel in paths:
+              assert pathlib.Path(rel).is_file(), f"missing manifest file: {rel}"
+          print("plugin.toml OK:", data["id"], data["version"])
+          PY
+      - name: Run unit tests
+        run: python3 -m unittest discover -s tests -v

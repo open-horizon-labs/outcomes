@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Exercise the actual host and PaneUI with controlled reports, not a live project.
 set -euo pipefail
-plugin=$(cd "$(dirname "$0")/.." && pwd)
+plugin=$(cd "$(dirname "$0")/../.." && pwd)
 sandbox=$(mktemp -d)
 trap 'if [[ -n ${server:-} ]]; then kill "$server" 2>/dev/null || :; fi; rm -rf "$sandbox"' EXIT
 export HOME="$sandbox" TERN_CONFIG_DIR="$sandbox/config" TERN_DAEMON_SOCKET="$sandbox/socket"
 export OUTCOMES_STORE="$sandbox/store" OUTCOMES_SESSIONS="$sandbox/sessions.json" OUTCOMES_CLI="$sandbox/test.py"
-export REAL_CLI="$plugin/../cli/outcomes.py"
+export REAL_CLI="$plugin/cli/outcomes.py"
 add() { python3 -B "$REAL_CLI" --json add "$@" | jq -er '.id // .outcome.id'; }
 root=$(add 'Test project')
 parent=$(add 'Publish the report' --parent "$root")
@@ -24,9 +24,10 @@ elif 'focus-worker' in sys.argv:
 else:
     os.execv(sys.executable,[sys.executable, '-B',os.environ['REAL_CLI'],*sys.argv[1:]])
 PY
-mkdir "$sandbox/plugin"
-cp "$plugin"/{plugin.toml,host.luau,ui.luau,pane.css,window.luau} "$sandbox/plugin/"
-cat >> "$sandbox/plugin/window.luau" <<'LUA'
+mkdir -p "$sandbox/plugin/tern-plugin"
+cp "$plugin/plugin.toml" "$sandbox/plugin/"
+cp "$plugin/tern-plugin"/{host.luau,ui.luau,pane.css,window.luau} "$sandbox/plugin/tern-plugin/"
+cat >> "$sandbox/plugin/tern-plugin/window.luau" <<'LUA'
 tern.command({id="test-peers",title="Test peers",run=function(cx)
     local peers={{id=1,name="alpha"},{id=2,name="beta"}}
     saved={gamma=true}

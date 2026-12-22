@@ -9,7 +9,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from outcomes_core.install import install, link_skill  # noqa: E402
+from outcomes_core.install import WORKFLOW_SKILLS, WORKFLOW_SKILLS_REPO, install, link_skill  # noqa: E402
 from outcomes_core.remote import RunResult  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -28,6 +28,11 @@ class InstallTests(unittest.TestCase):
         self.calls.append(list(argv))
         if list(argv[1:]) == ["plugin", "dir"]:
             return RunResult(0, str(self.home / "tern-plugins") + "\n")
+        if list(argv[:2]) == ["git", "clone"]:
+            dest = Path(argv[-1])
+            for skill in WORKFLOW_SKILLS:
+                (dest / skill).mkdir(parents=True, exist_ok=True)
+                (dest / skill / "SKILL.md").write_text(f"# {skill}\n")
         return RunResult(0, "")
 
     def install(self, linked: bool = False):
@@ -36,25 +41,94 @@ class InstallTests(unittest.TestCase):
 
     def test_one_install_links_both_plugins_and_the_skill(self):
         steps = {name: (status, detail) for name, status, detail in self.install()}
-        self.assertEqual([status for status, _ in steps.values()], ["done", "done", "done"])
+        self.assertEqual([status for status, _ in steps.values()], ["done", "done", "done", "done", "done"])
         self.assertIn(["omp", "plugin", "link", str(REPO_ROOT / "omp-extension")], self.calls)
-        self.assertIn(["tern", "plugin", "link", str(REPO_ROOT / "tern-plugin")], self.calls)
+        self.assertIn(["tern", "plugin", "link", str(REPO_ROOT.resolve())], self.calls)
+        self.assertIn(
+            ["git", "clone", "--depth", "1", WORKFLOW_SKILLS_REPO,
+             str(self.home / ".local" / "share" / "outcomes-skills")],
+            self.calls,
+        )
+        self.assertEqual((self.home / ".local" / "bin" / "outcomes").resolve(), (REPO_ROOT / "cli" / "outcomes.py").resolve())
         self.assertEqual((self.home / ".agents" / "skills" / "outcomes").resolve(), self.skill)
         self.assertEqual(steps["skill"][1], "linked the skill into ~/.agents/skills")
+        for skill in WORKFLOW_SKILLS:
+            linked = self.home / ".agents" / "skills" / skill
+            self.assertTrue((linked / "SKILL.md").is_file())
 
     def test_claude_code_gets_the_skill_when_it_is_set_up_here(self):
         (self.home / ".claude").mkdir()
         self.install()
         self.assertEqual((self.home / ".claude" / "skills" / "outcomes").resolve(), self.skill)
+        for skill in WORKFLOW_SKILLS:
+            self.assertTrue((self.home / ".claude" / "skills" / skill / "SKILL.md").is_file())
 
     def test_running_again_changes_nothing(self):
         self.install()
         (self.home / "tern-plugins").mkdir()
-        (self.home / "tern-plugins" / "outcomes.path").write_text(str(REPO_ROOT / "tern-plugin") + "\n")
+        (self.home / "tern-plugins" / "outcomes.path").write_text(str(REPO_ROOT.resolve()) + "\n")
         self.calls.clear()
         steps = self.install(linked=True)
-        self.assertEqual([status for _, status, _ in steps], ["skipped", "skipped", "skipped"])
+        self.assertEqual([status for _, status, _ in steps], ["skipped", "skipped", "skipped", "skipped", "skipped"])
         self.assertEqual(self.calls, [["tern", "plugin", "dir"]])
+
+    def test_skip_tern_leaves_tern_untouched(self):
+        with mock.patch("outcomes_core.install.is_omp_plugin_linked", return_value=False):
+            steps = dict((name, status) for name, status, _ in install(
+                REPO_ROOT, run=self.run_tool, omp_bin="omp", tern_bin="tern", home=self.home, skip_tern=True
+            ))
+        self.assertNotIn("tern", steps)
+        self.assertFalse(any(call[0] == "tern" for call in self.calls))
+        self.assertEqual(steps["omp"], "done")
+        self.assertEqual(steps["cli"], "done")
+        self.assertEqual(steps["skill"], "done")
+        self.assertEqual(steps["workflow-skills"], "done")
+
+    def test_installed_tern_copy_skips_relinking(self):
+        installed = self.home / "tern-plugins" / "outcomes"
+        (installed / "cli").mkdir(parents=True)
+        (installed / "cli" / "outcomes.py").write_text("#!/usr/bin/env python3\n")
+        (installed / "omp-extension" / "skills" / "outcomes").mkdir(parents=True)
+        with mock.patch("outcomes_core.install.is_omp_plugin_linked", return_value=True):
+            steps = dict((name, (status, detail)) for name, status, detail in install(
+                installed, run=self.run_tool, omp_bin="omp", tern_bin="tern", home=self.home
+            ))
+        self.assertEqual(steps["tern"], ("skipped", "the Tern pane is already installed"))
+        self.assertNotIn(["tern", "plugin", "link", str(installed.resolve())], self.calls)
+
+    def test_existing_workflow_skills_are_kept_without_cloning(self):
+        skills = self.home / ".agents" / "skills"
+        for skill in WORKFLOW_SKILLS:
+            (skills / skill).mkdir(parents=True)
+            (skills / skill / "SKILL.md").write_text(f"custom {skill}\n")
+        steps = dict((name, status) for name, status, _ in self.install())
+        self.assertEqual(steps["workflow-skills"], "skipped")
+        self.assertFalse(any(call[:2] == ["git", "clone"] for call in self.calls))
+        self.assertEqual((skills / "aim" / "SKILL.md").read_text(), "custom aim\n")
+
+    def test_dangling_workflow_skill_symlink_is_repaired_while_real_copy_is_kept(self):
+        skills = self.home / ".agents" / "skills"
+        skills.mkdir(parents=True)
+        (skills / "aim").mkdir()
+        (skills / "aim" / "SKILL.md").write_text("mine\n")
+        (skills / "ship").symlink_to(self.home / "missing-ship")
+        steps = dict((name, status) for name, status, _ in self.install())
+        self.assertEqual(steps["workflow-skills"], "done")
+        self.assertEqual((skills / "aim" / "SKILL.md").read_text(), "mine\n")
+        self.assertTrue((skills / "ship" / "SKILL.md").is_file())
+
+    def test_workflow_skills_clone_failure_is_reported(self):
+        def fail_clone(argv, timeout):
+            if list(argv[:2]) == ["git", "clone"]:
+                return RunResult(128, "", "fatal: unable to access repo\n")
+            return self.run_tool(argv, timeout)
+
+        with mock.patch("outcomes_core.install.is_omp_plugin_linked", return_value=True):
+            steps = dict((name, (status, detail)) for name, status, detail in install(
+                REPO_ROOT, run=fail_clone, omp_bin="omp", tern_bin="tern", home=self.home
+            ))
+        self.assertEqual(steps["workflow-skills"][0], "failed")
+        self.assertIn("unable to access repo", steps["workflow-skills"][1])
 
     def test_a_link_to_another_checkout_is_repointed_but_your_own_copy_is_kept(self):
         skills = self.home / ".agents" / "skills"

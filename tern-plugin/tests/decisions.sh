@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Exercise the real composer and proposal buttons against a disposable store.
 set -euo pipefail
-plugin=$(cd "$(dirname "$0")/.." && pwd)
+plugin=$(cd "$(dirname "$0")/../.." && pwd)
 sandbox=$(mktemp -d)
 trap 'rm -rf "$sandbox"' EXIT
 export HOME="$sandbox" TERN_CONFIG_DIR="$sandbox/config" TERN_DAEMON_SOCKET="$sandbox/socket"
-export OUTCOMES_CLI="$plugin/../cli/outcomes.py" OUTCOMES_SESSIONS="$sandbox/sessions.json"
+export OUTCOMES_CLI="$plugin/cli/outcomes.py" OUTCOMES_SESSIONS="$sandbox/sessions.json"
 cli() { python3 -B "$OUTCOMES_CLI" --json "$@"; }
 run() {
     cat > "$sandbox/action.txt" <<EOF

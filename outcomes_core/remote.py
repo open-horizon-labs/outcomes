@@ -645,7 +645,7 @@ if ''' + _py_on_host(_OMP_LINKED_PY) + r'''then echo "omp already"
 else "$OMP" plugin link "$HOME/.local/share/outcomes/omp-extension" >/dev/null 2>&1 || { echo "omp-failed"; exit 5; }; echo "omp linked"
 fi
 if [ -n "$TERN" ]; then
-  want="$HOME/.local/share/outcomes/tern-plugin"
+  want="$HOME/.local/share/outcomes"
   pd=$("$TERN" plugin dir 2>/dev/null)
   if [ -n "$pd" ] && [ "$(cat "$pd/outcomes.path" 2>/dev/null)" = "$want" ]; then
     echo "tern already"

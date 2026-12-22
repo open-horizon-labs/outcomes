@@ -178,7 +178,8 @@ end
 local function resolvePaths(): (string, string)
 	local cli = tern.getenv("OUTCOMES_CLI")
 	if not cli or cli == "" then
-		cli = tern.plugin.dir .. "/../cli/outcomes.py"
+		local direct = tern.plugin.dir .. "/cli/outcomes.py"
+		cli = if tern.fs.exists(direct) then direct else (tern.plugin.dir .. "/../cli/outcomes.py")
 	end
 	local store = tern.getenv("OUTCOMES_STORE")
 	if not store or store == "" then
@@ -187,6 +188,27 @@ local function resolvePaths(): (string, string)
 	end
 	return cli, store
 end
+
+-- First-run setup after `tern plugin install`: link the omp plugin, ~/.local/bin/outcomes,
+-- the outcomes skill, and any missing Open Horizons workflow skills. Skipped under test
+-- harnesses (which set OUTCOMES_CLI) or when OUTCOMES_NO_AUTO_INSTALL is non-empty.
+local autoInstallStarted = false
+local function ensureInstalled()
+	if autoInstallStarted then
+		return
+	end
+	autoInstallStarted = true
+	local overrideCli = tern.getenv("OUTCOMES_CLI")
+	local disabled = tern.getenv("OUTCOMES_NO_AUTO_INSTALL")
+	if (overrideCli and overrideCli ~= "") or (disabled and disabled ~= "") then
+		return
+	end
+	local cli = resolvePaths()
+	tern.process.run({ "python3", "-B", cli, "install", "--skip-tern" }, { timeout_ms = 120000 }, function(_res)
+	end)
+end
+
+tern.timer(50, ensureInstalled)
 
 -- Transient, display-only reports. No remote value enters workers, stepTabs,
 -- assignment or the command path. A closing block takes its reports with it.
@@ -1689,6 +1711,7 @@ tern.block.define("tree", {
 			unmounted = false,
 		}
 		mounted[state.paneKey] = state
+		ensureInstalled()
 		refresh(state, cx, state.zoomId)
 		fetchWorkers(state, cx)
 		scheduleWatcher(state, cx)

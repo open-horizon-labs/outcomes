@@ -10,31 +10,15 @@ Track coding-agent work by goal in a Git-backed Strategy & Tactics tree. Inside 
 
 Requires [Tern](https://build.stencil.so/tern) (free), [`omp`](https://github.com/can1357/oh-my-pi), Python 3.9+, and Git.
 
-Clone Outcomes and link the Tern pane, `omp` plugin, and skill:
+Install the plugin in Tern (or paste `github.com/open-horizon-labs/outcomes` into **Preferences › Plugins**):
 
 ```sh
-git clone https://github.com/open-horizon-labs/outcomes.git "$HOME/src/outcomes"
-outcomes() { python3 "$HOME/src/outcomes/cli/outcomes.py" "$@"; }
-outcomes install
+tern plugin install github.com/open-horizon-labs/outcomes
 ```
 
-Add the `outcomes()` line to `~/.bashrc` or `~/.zshrc` to keep it in future shells. Then open Tern’s command palette and run **Open Outcomes S&T Tree** (or press **Alt+O** / run `/outcomes` inside `omp`).
+On load, the plugin links the `omp` extension, installs the `outcomes` command into `~/.local/bin/outcomes`, links the `outcomes` skill, and installs any missing [Open Horizons workflow skills](https://github.com/open-horizon-labs/skills) (**Aim** through **Ship**, plus **Dissent**, **Review**, and **Salvage**).
 
-<details>
-<summary>Optional: install the Open Horizons workflow skills (Aim → Ship)</summary>
-
-The `outcomes` skill manages the tree. Add the [Open Horizons skills](https://github.com/open-horizon-labs/skills) to run **Aim**, **Problem**, **Solution**, **Build**, **Ship**, **Dissent**, **Review**, and **Salvage** from the pane:
-
-```sh
-git clone https://github.com/open-horizon-labs/skills.git "$HOME/src/oh-skills"
-mkdir -p "$HOME/.agents/skills"
-for skill in aim problem-space problem-statement problem-weave solution-space execute ship dissent review salvage; do
-  dest="$HOME/.agents/skills/$skill"
-  [ -e "$dest" ] || [ -L "$dest" ] || ln -s "$HOME/src/oh-skills/$skill" "$dest"
-done
-```
-
-</details>
+Open Tern’s command palette and run **Open Outcomes S&T Tree** (or start a fresh `omp` session and press **Alt+O** / run `/outcomes`).
 
 ## Create your first step
 
@@ -117,4 +101,4 @@ Tether and wm³ are closed source. Contact **Drazen or Muness** for licensing or
 | Tern pane | [tern-plugin/](tern-plugin/) |
 | `omp` extension and skill | [omp-extension/](omp-extension/) · [SKILL.md](omp-extension/skills/outcomes/SKILL.md) |
 
-Run `python3 -m unittest discover -s tests -v` from the checkout. For the thinking behind the tree, see [Strategy & Tactics trees](https://muness.com/posts/on-s-and-t-trees/).
+For local development, clone the repo and run `python3 cli/outcomes.py install` to link the Tern pane and `omp` extension directly to your checkout. Run `python3 -m unittest discover -s tests -v` to test. For the thinking behind the tree, see [Strategy & Tactics trees](https://muness.com/posts/on-s-and-t-trees/).

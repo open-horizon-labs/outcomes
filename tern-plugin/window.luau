@@ -5,7 +5,8 @@
 local function resolvePaths(): (string, string)
 	local cli = tern.getenv("OUTCOMES_CLI")
 	if not cli or cli == "" then
-		cli = tern.plugin.dir .. "/../cli/outcomes.py"
+		local direct = tern.plugin.dir .. "/cli/outcomes.py"
+		cli = if tern.fs.exists(direct) then direct else (tern.plugin.dir .. "/../cli/outcomes.py")
 	end
 	local store = tern.getenv("OUTCOMES_STORE")
 	if not store or store == "" then

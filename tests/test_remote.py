@@ -200,7 +200,8 @@ class ContinueTests(unittest.TestCase):
         cls.source = Path(cls._source_tmp.name) / "outcomes"
         for part in ("cli", "outcomes_core", "omp-extension", "tern-plugin"):
             shutil.copytree(REPO_ROOT / part, cls.source / part, ignore=shutil.ignore_patterns("__pycache__"))
-        shutil.copyfile(REPO_ROOT / ".gitignore", cls.source / ".gitignore")
+        for file in (".gitignore", "plugin.toml"):
+            shutil.copyfile(REPO_ROOT / file, cls.source / file)
         subprocess.run(["git", "init", "-q", "-b", "main", str(cls.source)], check=True, env=GIT_ENV)
         git(cls.source, "add", "-A")
         git(cls.source, "commit", "-q", "-m", "outcomes")
