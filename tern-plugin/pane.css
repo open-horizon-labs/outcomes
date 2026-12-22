@@ -664,10 +664,17 @@
   padding: 5px 8px;
   border-radius: 6px;
   font-size: 12.5px;
+}
+
+.oc-tabs-visible .oc-tabs-name {
+  color: var(--t3);
+}
+
+.oc-tabs-jump {
   cursor: pointer;
 }
 
-.oc-tabs-row:hover {
+.oc-tabs-jump:hover {
   background: var(--fill-2);
 }
 

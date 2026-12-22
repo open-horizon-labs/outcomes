@@ -1269,8 +1269,9 @@ local function renderStepTabs(parent: any, repos: any)
 				local name = (t.title and t.title ~= "") and t.title or ("Tab " .. tostring(t.tab or ""))
 				local group = kit.el(sec, string.format("t-%d-%d-%d", ri, si, ti), "div", { class = "oc-session" })
 				local row = kit.el(group, "jump", "div", {
-					class = "oc-tabs-row",
-					on = {
+					class = if t.onScreen then "oc-tabs-row oc-tabs-visible" else "oc-tabs-row oc-tabs-jump",
+					title = if t.onScreen then "Already visible" else nil,
+					on = if t.onScreen then nil else {
 						click = function(u)
 							u.send("svc", "focus_worker", workerTarget(t))
 						end,

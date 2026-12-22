@@ -1594,6 +1594,8 @@ tern.block.define("tree", {
 					if res.status ~= 0 then
 						cx:toast("warning", "Could not focus that worker", friendlyError(res.stderr, "The worker may have closed."))
 						fetchWorkers(state, cx)
+					end
+					if not state.unmounted and not state.tabsBusy then
 						fetchStepTabs(state, cx)
 					end
 				end)
