@@ -10,6 +10,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -564,14 +565,19 @@ def _workers() -> Dict[str, List[Dict[str, Any]]]:
     return workers
 
 
+def _live_worker(outcome_id: str, pane_id: str, session_id: str) -> Dict[str, Any]:
+    panes = inspect_tern_panes()
+    if _worker_owners(panes).get(pane_id) != outcome_id or panes[pane_id]["sessionId"] != session_id:
+        raise OutcomeError("That agent closed or changed steps. Pick a worker that is still open.")
+    return panes[pane_id]
+
+
 def _focus_worker(outcome_id: str, pane_id: str, session_id: str) -> None:
     tern_bin = resolve_tern_bin()
     if not tern_bin:
         raise OutcomeError("Tern is unavailable.")
-    panes = inspect_tern_panes(tern_bin)
-    if _worker_owners(panes).get(pane_id) != outcome_id or panes[pane_id]["sessionId"] != session_id:
-        raise OutcomeError("That agent closed or changed steps. Pick a worker that is still open.")
-    cmd = [tern_bin, "focus", *_tern_window_args(panes[pane_id].get("windowKey")), pane_id]
+    pane = _live_worker(outcome_id, pane_id, session_id)
+    cmd = [tern_bin, "focus", *_tern_window_args(pane.get("windowKey")), pane_id]
     res = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if res.returncode != 0:
         raise OutcomeError(res.stderr.strip() or "That agent's pane is no longer available.")
@@ -1212,7 +1218,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_adv = sub.add_parser("adversarial", help="Run or record adversarial dissent / alignment review at any OH stage")
     p_adv.add_argument("id")
     p_adv.add_argument("kind", choices=list(OH_ADVERSARIAL_KINDS))
-    p_adv.add_argument("--tern", action="store_true", help="Open an omp session in Tern seeded with the adversarial skill")
+    adv_target = p_adv.add_mutually_exclusive_group()
+    adv_target.add_argument("--tern", action="store_true", help="Open an omp session in Tern seeded with the adversarial skill")
+    adv_target.add_argument("--worker", nargs=2, metavar=("PANE", "SESSION"), help="Run the check in this existing conversation")
     p_adv.add_argument("--window", dest="window_key", default=None, help="Tern window key to open the tab in")
     p_adv.add_argument("--dry-run", action="store_true")
     p_adv.add_argument("--verdict", default="launched")
@@ -1589,6 +1597,28 @@ def main(argv: Optional[List[str]] = None) -> int:
             node = store.get_node(args.id)
             pack_path = store.root / "packs" / args.id / "general.md"
             store.read_pack(args.id)
+            if args.worker:
+                pane, session = args.worker
+                # Attached sessions need not have a CLI on PATH or run in this project.
+                record = shlex.join([sys.executable, str(Path(__file__).resolve()), "--store", str(store.root.resolve()),
+                                     "adversarial", args.id, args.kind])
+                text = (
+                    f"Read skill://{args.kind} and run it in this conversation for step {args.id} "
+                    f"at its current stage. Read the context pack at {pack_path}. "
+                    "Do not advance the stage or start other work. Record your verdict with this command, "
+                    f"substituting your actual verdict and summary:\n{record} --verdict 'VERDICT' --summary 'SUMMARY'"
+                )
+                if args.dry_run:
+                    print(json.dumps({"outcomeId": args.id, "kind": args.kind, "prompt": text,
+                                      "paneId": pane, "sessionId": session}))
+                    return 0
+                with store.exclusive():
+                    _live_worker(args.id, pane, session)
+                    queued = store.request_run(args.id, kind=args.kind, text=text, source="tern",
+                                               pane_id=pane, session_id=session, autopilot=False)
+                said = f"Queued {args.kind} in the selected session."
+                print(json.dumps({"requestId": queued["request"]["id"], "message": said}) if args.json else said)
+                return 0
             prompt = _adversarial_prompt(node, args.kind, pack_path)
             if args.dry_run:
                 prep = _prepare_launch(store, args.id, mode="new", skip_tern_inspect=True)

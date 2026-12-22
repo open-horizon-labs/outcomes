@@ -1203,6 +1203,9 @@ class OutcomeStore:
             current_rev = self._check_cas(expected_revision)
             node = self._read_node(outcome_id)
             now = utc_now()
+            # Session notes may contain a Review heading. Checks aren't workflow stages.
+            if oh_stage in OH_ADVERSARIAL_KINDS:
+                oh_stage = ""
             if keep_blocker and not (open_blocker or "").strip():
                 before = self.list_checkpoints(outcome_id, limit=1)
                 open_blocker = (before[-1].get("openBlocker") or "") if before else ""

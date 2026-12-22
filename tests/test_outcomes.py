@@ -226,7 +226,8 @@ class OutcomeCoreTests(unittest.TestCase):
         self.assertEqual(len(cps), 2)
         pack = self.store.read_pack(root["id"])
         self.assertIn("# Context pack: Coherence across PC and phone", pack)
-        self.assertIn("oh-stage: review", pack)
+        # Review annotates Build; it isn't the next workflow stage.
+        self.assertIn("oh-stage: execute", pack)
         self.assertIn("Used additive wm3.schema.json routes", pack)
         self.assertIn("Confirmed <5s glance card layout", pack)
         self.assertIn("capabilities: macos-arm64", pack)
@@ -503,8 +504,29 @@ class OutcomeCoreTests(unittest.TestCase):
         self.assertEqual(fake.with_name("commands").read_text(encoding="utf-8").splitlines(),
                          ["focus", "--window", "2", "201"])
 
+        for stage, kind in (("aim", "dissent"), ("problem-weave", "salvage"), ("ship", "review")):
+            with self.subTest(stage=stage, kind=kind):
+                self.store.set_oh_stage(a, stage)
+                self.store.set_autopilot(a, True)
+                sid = self._pane_session_id(201)
+                result = run("adversarial", a, kind, "--worker", "201", sid)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(json.loads(run("due", a, "--pane-id", "101", "--session-id",
+                                                self._pane_session_id(101)).stdout)["due"])
+                owner = ("due", a, "--pane-id", "201", "--session-id", sid)
+                delivery = json.loads(run(*owner).stdout)
+                self.assertEqual(delivery["requestId"], json.loads(result.stdout)["requestId"])
+                self.assertIn("skill://" + kind, delivery["text"])
+                self.assertFalse(json.loads(run(*owner, "--turn-end").stdout)["due"])
+                self.assertFalse(self.store.get_node(a).get("autopilot"))
+                self.assertEqual(self.store.get_node(a)["ohStage"], stage)
+                self.assertFalse(self.store.get_node(a).get("adversarialChecks"))
+
         registry.record(b, pane_id="102", session_id=self._pane_session_id(102), exclusive=True)
         for oid, pid, sid in ((a, 102, 102), (b, 102, 999), (a, 105, 105), (a, 106, 106)):
+            refused = run("adversarial", oid, "review", "--worker", str(pid), self._pane_session_id(sid))
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn("closed or changed steps", refused.stderr)
             stale = run("focus-worker", oid, str(pid), self._pane_session_id(sid))
             self.assertNotEqual(stale.returncode, 0)
             self.assertIn("closed or changed steps", stale.stderr)

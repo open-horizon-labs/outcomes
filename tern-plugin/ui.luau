@@ -153,12 +153,31 @@ local function workerName(worker: any): string
 	return if worker.title ~= "" then worker.title else "Tab " .. tostring(worker.tab or worker.paneId)
 end
 
+local function renderSessionMenu(parent: any, worker: any, name: string)
+	kit.el(parent, "checks", "button", {
+		class = "oc-icon-btn oc-session-menu",
+		svg = SVG_DOTS,
+		["aria-label"] = "Dissent, Review or Salvage in " .. name,
+		on = {
+			click = function(u, _ev, button)
+				local target = workerTarget(worker)
+				u.menu(button.key, {
+					{ id = "session:dissent:" .. target, label = "Dissent" },
+					{ id = "session:review:" .. target, label = "Review" },
+					{ id = "session:salvage:" .. target, label = "Salvage" },
+				})
+			end,
+		},
+	})
+end
+
 local function renderWorker(parent: any, worker: any, name: string, duplicate: boolean)
 	local state = if worker.working then "Working" else "Open"
 	local location = if worker.windowKey == "" then "" else " · Window " .. worker.windowKey
 	local qualified = if duplicate then name .. " · Tab " .. tostring(worker.tab or worker.paneId) .. location else name
 	local hint = qualified .. " · " .. state .. " on " .. worker.stepTitle
-	local btn = kit.el(parent, "worker-" .. worker.paneId, "button", {
+	local group = kit.el(parent, "worker-" .. worker.paneId, "div", { class = "oc-session" })
+	local btn = kit.el(group, "jump", "button", {
 		class = "oc-pill-btn oc-worker " .. (if worker.working then "oc-pill-ok" else "oc-pill-muted"),
 		title = hint,
 		["aria-label"] = "Jump to " .. hint,
@@ -170,6 +189,7 @@ local function renderWorker(parent: any, worker: any, name: string, duplicate: b
 	})
 	kit.el(btn, "t", "span", { class = "oc-worker-name", text = qualified })
 	kit.el(btn, "i", "span", { class = "oc-worker-icon", svg = SVG_ARROW_R })
+	renderSessionMenu(group, worker, qualified)
 end
 
 local function renderWorkers(parent: any, own: { any }, below: { any }?)
@@ -260,9 +280,9 @@ local function openNodeMenu(
 	local rows = agentRows(n, tabs)
 	addMachineRows(rows, machines)
 	table.insert(rows, "-")
-	table.insert(rows, { id = "dissent", label = "Challenge (/dissent)" })
-	table.insert(rows, { id = "review", label = "Align (/review)" })
-	table.insert(rows, { id = "salvage", label = "Salvage (/salvage)" })
+	table.insert(rows, { id = "dissent", label = "Dissent in new session" })
+	table.insert(rows, { id = "review", label = "Review in new session" })
+	table.insert(rows, { id = "salvage", label = "Salvage in new session" })
 	table.insert(rows, "-")
 	table.insert(rows, { id = "nest", label = "Add sub-step" })
 	if n.needsAttention and not n.isDone then
@@ -318,6 +338,10 @@ end
 local function handleMenuChoice(ui: PaneUI, choice: string)
 	local n = st.pendingMenuNode
 	st.pendingMenuNode = nil
+	if string.sub(choice, 1, 8) == "session:" then
+		ui.send("svc", "session_check", string.sub(choice, 9))
+		return
+	end
 	if not n or choice == "" then
 		return
 	end
@@ -723,19 +747,19 @@ local function renderWorkflow(parent: any, n: any, inline: boolean)
 	if canRun and (#n.workers > 0 or n.autopilot) then
 		local playing = n.autopilot == true
 		local label = if playing then "Pause" else "Play"
-		local hint = if playing then "Pause Autopilot" else "Start Autopilot. Stops before Ship."
-		kit.el(track, "play", "button", {
+		local hint = label .. " Autopilot"
+		local play = kit.el(track, "play", "button", {
 			class = "oc-btn oc-btn-icon " .. (if playing then "oc-btn-auto-on oc-pause" else "oc-btn-primary oc-play"),
-			svg = if playing then SVG_PAUSE else SVG_PLAY,
 			disabled = busy or (not playing and waiting),
-			title = hint,
-			["aria-label"] = label .. " Autopilot: " .. n.title,
+			["aria-label"] = hint .. ": " .. n.title,
 			on = {
 				click = function(u)
 					u.send("svc", if playing then "pause_autopilot" else "play", n.id)
 				end,
 			},
 		})
+		kit.el(play, "icon", "span", { class = "oc-btn-ic", svg = if playing then SVG_PAUSE else SVG_PLAY })
+		kit.el(play, "hint", "span", { class = "oc-action-hint", text = hint })
 	end
 	for i, s in ipairs(stages) do
 		local cls = "oc-stage"
@@ -747,8 +771,7 @@ local function renderWorkflow(parent: any, n: any, inline: boolean)
 		local stepBtn = kit.el(track, "st-" .. s.id, "button", {
 			class = cls,
 			disabled = not canRun or busy or (waiting and not n.countdown),
-			title = "Run " .. s.label .. " once",
-			["aria-label"] = "Run " .. s.label .. " once: " .. n.title,
+			["aria-label"] = s.label .. ": " .. n.title,
 			on = {
 				click = function(u)
 					u.send("svc", "run_stage", n.id .. ":" .. s.id)
@@ -1220,7 +1243,8 @@ local function renderStepTabs(parent: any, repos: any)
 		for si, s in ipairs(g.steps) do
 			for ti, t in ipairs(s.tabs) do
 				local name = (t.title and t.title ~= "") and t.title or ("Tab " .. tostring(t.tab or ""))
-				local row = kit.el(sec, string.format("t-%d-%d-%d", ri, si, ti), "div", {
+				local group = kit.el(sec, string.format("t-%d-%d-%d", ri, si, ti), "div", { class = "oc-session" })
+				local row = kit.el(group, "jump", "div", {
 					class = "oc-tabs-row",
 					on = {
 						click = function(u)
@@ -1230,6 +1254,7 @@ local function renderStepTabs(parent: any, repos: any)
 				})
 				kit.el(row, "n", "span", { class = "oc-tabs-name", text = name })
 				kit.el(row, "s", "span", { class = "oc-tabs-step", text = s.title })
+				renderSessionMenu(group, t, name)
 			end
 		end
 	end

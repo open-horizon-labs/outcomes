@@ -466,6 +466,8 @@ local function requestNote(n: OutcomeNode): string
 		return "Queued: " .. stageWords(req.stage or "next") .. ". Waiting for the agent to pick it up."
 	elseif req.kind == "wrap-up" then
 		return "Asked the agent to wrap up. Waiting for it to pick that up."
+	elseif req.kind == "dissent" or req.kind == "review" or req.kind == "salvage" then
+		return "Queued " .. req.kind .. " in the selected session."
 	end
 	return ""
 end
@@ -1111,18 +1113,16 @@ local function runWorkflowCheck(
 	node: OutcomeNode,
 	kind: "dissent" | "review" | "salvage",
 	cx: BlockCx,
-	windowKey: string?
+	windowKey: string?,
+	pane: string?,
+	sid: string?
 )
 	if state.busyId == node.id then
 		return
 	end
 	state.busyId = node.id
 	cx:render()
-	local labels: { [string]: string } = {
-		dissent = "Challenge (/dissent)",
-		review = "Align (/review)",
-		salvage = "Salvage (/salvage)",
-	}
+	local labels = { dissent = "Dissent", review = "Review", salvage = "Salvage" }
 	local argv = {
 		"python3",
 		state.cliPath,
@@ -1132,11 +1132,17 @@ local function runWorkflowCheck(
 		"adversarial",
 		node.id,
 		kind,
-		"--tern",
 	}
-	if windowKey then
-		table.insert(argv, "--window")
-		table.insert(argv, windowKey)
+	if pane and sid then
+		table.insert(argv, "--worker")
+		table.insert(argv, pane)
+		table.insert(argv, sid)
+	else
+		table.insert(argv, "--tern")
+		if windowKey then
+			table.insert(argv, "--window")
+			table.insert(argv, windowKey)
+		end
 	end
 	tern.process.run(
 		argv,
@@ -1147,7 +1153,7 @@ local function runWorkflowCheck(
 			if res.status ~= 0 then
 				cx:toast("error", label .. " failed", friendlyError(res.stderr, node.title))
 			else
-				cx:toast("info", "Opened " .. label, node.title)
+				cx:toast("info", if pane then "Queued " .. label .. " in this session" else "Opened " .. label, node.title)
 			end
 			refresh(state, cx, state.zoomId)
 		end
@@ -1662,11 +1668,18 @@ tern.block.define("tree", {
 			if n and paneId then
 				attachAgentTab(state, n, paneId, cx)
 			end
-		elseif action == "advisory" then
+		elseif action == "advisory" or action == "session_check" then
 			local kind, id = string.match(val, "^([^:]+):(.+)$")
+			local pane, sid
+			if action == "session_check" then
+				id, pane, sid = string.match(id or "", "^([^:]+):(%d+):([^:]+)$")
+				if not pane or not sid then
+					return
+				end
+			end
 			local n = id and state.byId[id] or nil
 			if n and (kind == "dissent" or kind == "review" or kind == "salvage") then
-				runWorkflowCheck(state, n, kind :: "dissent" | "review" | "salvage", cx, windowKey)
+				runWorkflowCheck(state, n, kind :: "dissent" | "review" | "salvage", cx, windowKey, pane, sid)
 			end
 		elseif action == "decide" then
 			local id, disposition = string.match(val, "^([^:]+):(%a+)$")

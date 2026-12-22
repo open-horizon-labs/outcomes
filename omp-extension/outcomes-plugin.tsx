@@ -132,7 +132,6 @@ function detectOhStage(cwd: string): string {
 		const text = fs.readFileSync(path.join(ohDir, files[0].f), "utf8");
 		const order = [
 			["## Ship", "ship"],
-			["## Review", "review"],
 			["## Execute", "execute"],
 			["## Solution Space", "solution-space"],
 			["## Problem Weave", "problem-weave"],

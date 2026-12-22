@@ -58,7 +58,7 @@ Tern shows them as five: **Aim**, **Problem** (the three problem stages), **Solu
 
 A sub-step can be marked *selected* the moment it is chosen. What it does not yet say (why it is necessary, why this way, what would invalidate it, which group of siblings it belongs to) is counted on the step as gaps, to fill in when known.
 
-**Challenge at any stage.** From a step in Tern, **Challenge**, **Align** and **Salvage** open a new agent session seeded with `/dissent`, `/review` or `/salvage` and the step's context pack. The verdict is recorded on the step, shown in its details, and included in every later context pack.
+**Check the work at any stage.** Open **…** beside an agent pill or in **Open agent tabs** and choose **Dissent**, **Review** or **Salvage**. The check runs in that conversation and pauses Autopilot without changing the stage. For an independent check, use the step menu’s **in new session** actions. Recorded verdicts appear in the step’s details and later context packs.
 
 **Every session starts with the reasoning.** A step's context pack is generated Markdown: the path from the root down to the step, its sub-steps and their coverage, its stage, earlier challenges, recent notes, and the latest checkpoints. The `omp` extension gives it to the agent as a hidden message when the session takes a step, and again when the session is handed a different one.
 
