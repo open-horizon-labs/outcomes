@@ -1,12 +1,15 @@
 """Running a step's workflow through its agent: Next, Autopilot and Wrap-up (outcomes_core.flow)."""
 from __future__ import annotations
 
+import json
+import os
 import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
 from typing import Any, Dict
+from unittest.mock import patch
 
 from outcomes_core import ConflictError, OutcomeStore, ValidationError, WorktreeRegistry, flow
 from outcomes_core.hydration import dirty_worktrees_for_outcome
@@ -102,7 +105,7 @@ class FlowTests(unittest.TestCase):
         self.assertFalse(self.finish(assignment_id))
         stage = flow.request_next(self.store, self.step, source="tern", stage="solution-space")
         request = self.node()["request"]
-        self.assertFalse(flow.due(self.store, self.step, pane_id="p", taken_by="s")["due"])
+        self.assertFalse(flow.due(self.store, self.step, pane_id="other", taken_by="s")["due"])
         self.assertFalse(self.claim("other", "s")["due"])
         self.assertFalse(self.claim("p", "other")["due"])
         ack = self.claim()
@@ -111,6 +114,7 @@ class FlowTests(unittest.TestCase):
         self.assertIn("Do not start work", ack["text"])
         self.assertNotIn("stage", ack)
         self.assertFalse(self.finish(assignment_id, "other"))
+        self.assertFalse(flow.due(self.store, self.step, pane_id="p", taken_by="s", turn_end=True)["due"])
         self.assertFalse(self.claim(turn_end=True)["due"])
         self.assertIsNone(self.store.take_request(self.step, "s", pane_id="p"))
         self.assertEqual(self.node()["request"], request)
@@ -120,6 +124,44 @@ class FlowTests(unittest.TestCase):
         self.assertFalse(self.claim("p", "other")["due"])
         self.assertEqual(self.claim()["requestId"], stage["requestId"])
         self.assertFalse(self.claim()["due"])
+
+    def test_idle_request_watcher_gets_assignment_without_a_stage(self) -> None:
+        self.store.request_assignment(self.step, pane_id="p", session_id="s")
+        # A running extension only polls on revision changes with an untaken request.
+        self.assertFalse(self.node()["request"].get("takenAt"))
+        self.assertIsNone(flow.pending_request(self.node()))
+        self.assertFalse(flow.due(self.store, self.step, pane_id="p", taken_by="other")["due"])
+        self.assertEqual(flow.due(self.store, self.step, pane_id="p", taken_by="s")["kind"], "ack")
+        self.assertNotIn("request", self.node())
+        self.assertFalse(flow.due(self.store, self.step, pane_id="p", taken_by="s", turn_end=True)["due"])
+        self.assertIn("unconfirmedAt", self.node()["assignment"])
+        self.assertNotIn("answeredAt", self.node()["assignment"])
+        self.store.request_assignment(self.step, pane_id="p", session_id="s")
+        self.assertTrue(self.store.cancel_assignment(self.step, pane_id="p"))
+        self.assertNotIn("request", self.node())
+
+    def test_busy_request_watcher_replies_before_solution_and_never_replays(self) -> None:
+        sid = "018a0000-0000-7000-8000-000000000000"
+        with patch.dict(os.environ, OMP_SESSIONS_DIR=str(self.root)):
+            for response, result in (("On it", "answeredAt"), ("", "failedAt"), ("unrelated", "unconfirmedAt")):
+                with self.subTest(response=response):
+                    self.store.request_assignment(self.step, pane_id="p", session_id=sid)
+                    stage = flow.request_next(self.store, self.step, source="tern", stage="solution-space")
+                    ack = flow.due(self.store, self.step, pane_id="p", taken_by=sid, turn_end=True)
+                    self.assertEqual(ack["kind"], "ack")
+                    self.assertFalse(flow.due(self.store, self.step, pane_id="p", taken_by=sid)["due"])
+                    self.assertFalse(flow.due(self.store, self.step, pane_id="q", taken_by=sid, turn_end=True)["due"])
+                    prompt = ack["text"] if response != "unrelated" else "Another conversation"
+                    (self.root / f"test_{sid}.jsonl").write_text("\n".join(json.dumps(row) for row in (
+                        {"type": "message", "message": {"role": "user", "content": prompt}},
+                        {"type": "message", "message": {"role": "assistant", "stopReason": "stop",
+                                                        "content": [{"type": "text", "text": response}]}},
+                    )))
+                    run = flow.due(self.store, self.step, pane_id="p", taken_by=sid, turn_end=True)
+                    self.assertIn(result, self.node()["assignment"])
+                    self.assertEqual(run["requestId"], stage["requestId"])
+                    self.assertIn("skill://solution-space", run["text"])
+                    self.assertFalse(flow.due(self.store, self.step, pane_id="p", taken_by=sid)["due"])
 
     def test_new_launch_binds_the_claiming_session_and_failed_ack_releases_next(self) -> None:
         self.store.request_assignment(self.step, pane_id="p")

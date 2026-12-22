@@ -8,8 +8,10 @@ without an agent: the extension only forwards text.
 """
 from __future__ import annotations
 
+import json
 from typing import Any, Dict, List, Optional, Tuple
 
+from .hydration import find_omp_session_file
 from .store import OH_STAGE_ORDER, OutcomeStore, ValidationError, can_receive_work, pending_assignment, request_matches
 
 NEXT = "next"
@@ -55,7 +57,7 @@ def wrap_up_text(outcome_id: str, title: str) -> str:
 
 def pending_request(node: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     req = node.get("request")
-    return req if req and not req.get("takenAt") else None
+    return req if req and req.get("kind") != "ack" and not req.get("takenAt") else None
 
 
 def open_blocker(store: OutcomeStore, outcome_id: str) -> str:
@@ -158,6 +160,40 @@ def may_close_tab(
     return True, ""
 
 
+def _journal_reply(session_id: str, assignment_id: str) -> Optional[bool]:
+    """For workers that only signal turn-end, verify the actual response in
+    that session. Never infer success from a poll, an unrelated turn or a claim."""
+    path = find_omp_session_file(session_id)
+    if not path:
+        return None
+    try:
+        with path.open("rb") as stream:
+            size = stream.seek(0, 2)
+            stream.seek(max(0, size - 65536))
+            lines = stream.read().splitlines()
+    except OSError:
+        return None
+    answer = None
+    for line in reversed(lines):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue  # The first record may be partial.
+        if entry.get("type") != "message":
+            continue
+        message = entry["message"]
+        role = message.get("role")
+        if role not in ("assistant", "user"):
+            continue
+        content = message.get("content", [])
+        text = content if isinstance(content, str) else "".join(p["text"] for p in content if p.get("type") == "text")
+        if role == "user":
+            return answer if text.rstrip().endswith(f"Assignment reference: {assignment_id}") else None
+        if answer is None:
+            answer = message.get("stopReason") == "stop" and bool(text.strip())
+    return None
+
+
 def due(
     store: OutcomeStore, outcome_id: str, *, turn_end: bool = False, taken_by: str = "",
     pane_id: str = "", accept_assignment: bool = False,
@@ -171,10 +207,18 @@ def due(
         node = store.get_node(outcome_id)
         if not can_receive_work(node):
             return {"due": False}
-        if pending_assignment(node):
-            if not accept_assignment:
-                return {"due": False}
-            assignment = store.take_assignment(outcome_id, pane_id=pane_id, session_id=taken_by)
+        assignment = pending_assignment(node)
+        if (assignment and assignment.get("replyViaJournal") and turn_end and taken_by
+                and assignment.get("takenBy") == taken_by and assignment["paneId"] == pane_id):
+            # A running extension may report only agent_end. Release queued work
+            # at that boundary without treating the acknowledgement as a stage.
+            store.finish_assignment(outcome_id, assignment_id=assignment["id"], session_id=taken_by,
+                                    success=_journal_reply(taken_by, assignment["id"]))
+            turn_end = False
+            assignment = None
+        if assignment:
+            assignment = store.take_assignment(outcome_id, pane_id=pane_id, session_id=taken_by,
+                                               reports_reply=accept_assignment)
             if not assignment:
                 return {"due": False}
             return {
@@ -183,6 +227,7 @@ def due(
                     f"You've been assigned this step ({outcome_id}). Goal: {node['strategy']}\n"
                     "In one short reply, acknowledge the goal and say what you would do next. "
                     "Do not start work, use tools, edit anything, run a skill or change the stage. Stop and wait."
+                    + ("" if accept_assignment else f"\nAssignment reference: {assignment['id']}")
                 ),
             }
         if pending_request(node):

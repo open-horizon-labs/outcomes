@@ -1019,11 +1019,14 @@ local function renderFocusCard(parent: any, n: any, stages: { any }, ui: PaneUI)
 	if canRun and type(assignment) == "table" then
 		local failed = (assignment.failedAt or "") ~= ""
 		local answered = (assignment.answeredAt or "") ~= ""
+		local unconfirmed = (assignment.unconfirmedAt or "") ~= ""
 		kit.el(card, "assignment", "div", {
-			class = if failed then "oc-request oc-request-warn" else "oc-request",
+			class = if failed or unconfirmed then "oc-request oc-request-warn" else "oc-request",
 			text = if failed then "The agent didn’t acknowledge this step. Select an agent again."
 				elseif answered then "The agent acknowledged this step."
-				else "Waiting for the selected agent to acknowledge this step.",
+				elseif unconfirmed then "Couldn’t verify the acknowledgement. Check the agent tab."
+				elseif (assignment.takenAt or "") ~= "" then "The agent picked up the assignment. Waiting for its reply."
+				else "Assignment queued. Waiting for the selected agent to pick it up.",
 		})
 	end
 	if waiting and not n.isClosed then

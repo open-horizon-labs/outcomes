@@ -659,13 +659,17 @@ def _attach_agent_tab(store: OutcomeStore, outcome_id: str, pane_id: str, *, ack
         raise OutcomeError("No agent is running in that tab now. Choose another tab or start a new agent.")
     moved_from = tab["outcomeId"] if tab["outcomeId"] != outcome_id else None
     with store.exclusive():
-        same_agent = any(e.get("paneId") == pane_id and e.get("sessionId") == tab["sessionId"]
-                         for e in sess_reg.for_outcome(outcome_id))
+        assignment = store.get_node(outcome_id).get("assignment") or {}
+        same_assignment = (
+            not moved_from and assignment.get("paneId") == pane_id
+            and (assignment.get("takenBy") or assignment.get("sessionId")) == tab["sessionId"]
+            and not assignment.get("failedAt") and not assignment.get("unconfirmedAt")
+        )
         sess_reg.record(outcome_id, pane_id=pane_id, session_id=tab["sessionId"], cwd=tab["cwd"], exclusive=True)
         # An agent recording its own Build stage is not a user assigning work.
         if moved_from and _step_title(store, moved_from):
             store.cancel_assignment(moved_from, pane_id=pane_id)
-        if acknowledge and (not same_agent or (node.get("assignment") or {}).get("failedAt")):
+        if acknowledge and not same_assignment:
             store.request_assignment(outcome_id, pane_id=pane_id, session_id=tab["sessionId"])
     return {
         "outcomeId": outcome_id,
@@ -918,7 +922,7 @@ def _stage_target(node: Dict[str, Any]) -> Tuple[str, str]:
         expected = assignment.get("takenBy") or assignment.get("sessionId")
         if not expected or sid == expected:
             return selected, sid
-    if selected and not assignment.get("answeredAt") and not assignment.get("failedAt"):
+    if selected and flow.pending_assignment(node):
         raise OutcomeError("The selected agent is no longer available. Select an agent again.")
     workers = [pid for pid, oid in owners.items() if oid == node["id"]]
     if not workers:
@@ -945,9 +949,9 @@ def _ask_cmd(store: OutcomeStore, args: argparse.Namespace) -> int:
         if not res["requested"]:
             raise OutcomeError(res["message"])
         said = (
-            f"Asked the agent to run the {flow.stage_words(res['stage'])} stage on \u201c{node['title']}\u201d."
+            f"Queued {flow.stage_words(res['stage'])}. Waiting for the agent to pick it up."
             if res["created"]
-            else "That is already asked. The agent has not picked it up yet."
+            else "Already queued. The agent has not picked it up yet."
         )
     else:
         if not args.here and not _step_agent(store, args.id)["hasLivePane"]:

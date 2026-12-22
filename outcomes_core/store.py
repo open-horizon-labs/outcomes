@@ -136,9 +136,17 @@ def can_receive_work(node: Dict[str, Any]) -> bool:
 
 def pending_assignment(node: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     assignment = node.get("assignment")
-    if assignment and not assignment.get("answeredAt") and not assignment.get("failedAt"):
+    if assignment and not any(assignment.get(k) for k in ("answeredAt", "failedAt", "unconfirmedAt")):
         return assignment
     return None
+
+
+def _remove_assignment_request(node: Dict[str, Any]) -> None:
+    """Restore the prior workflow receipt unless new work replaced the assignment."""
+    if (node.get("request") or {}).get("kind") == "ack":
+        previous = node.pop("request").get("previous")
+        if previous:
+            node["request"] = previous
 
 
 def request_matches(req: Dict[str, Any], pane_id: str, session_id: str) -> bool:
@@ -821,12 +829,24 @@ class OutcomeStore:
             node = self._read_node(outcome_id)
             if not can_receive_work(node):
                 raise ValidationError("Choose an open, accepted step first.")
-            assignment = {"id": uuid.uuid4().hex, "paneId": pane_id, "sessionId": session_id}
+            assignment = {"id": uuid.uuid4().hex, "paneId": pane_id, "sessionId": session_id, "at": utc_now()}
             node["assignment"] = assignment
+            # Idle clients watch for an untaken request. An assignment must wake
+            # them even when no stage is queued. A real stage can occupy this slot
+            # at any time: the separate assignment still gets delivered first.
+            _remove_assignment_request(node)
+            prior = node.get("request")
+            if not prior or prior.get("takenAt"):
+                node["request"] = {
+                    "kind": "ack", "id": assignment["id"], "at": assignment["at"],
+                    "targetPane": pane_id, "targetSession": session_id,
+                }
+                if prior:
+                    node["request"]["previous"] = prior
             self._write_node(outcome_id, node, f"outcome: assign agent {outcome_id}", self.revision())
             return assignment
 
-    def take_assignment(self, outcome_id: str, *, pane_id: str, session_id: str) -> Optional[Dict[str, Any]]:
+    def take_assignment(self, outcome_id: str, *, pane_id: str, session_id: str, reports_reply: bool) -> Optional[Dict[str, Any]]:
         """A newly launched pane has no session until its first claim."""
         with self.exclusive():
             node = self._read_node(outcome_id)
@@ -839,6 +859,9 @@ class OutcomeStore:
                 return None
             assignment["takenAt"] = utc_now()
             assignment["takenBy"] = session_id
+            if not reports_reply:
+                assignment["replyViaJournal"] = True
+            _remove_assignment_request(node)
             # A stage requested during launch belongs to this session, not a later occupant.
             req = node.get("request")
             if req and not req.get("takenAt") and req.get("targetPane") == pane_id and not req.get("targetSession"):
@@ -846,14 +869,15 @@ class OutcomeStore:
             self._write_node(outcome_id, node, f"outcome: take assignment {outcome_id}", self.revision())
             return assignment
 
-    def finish_assignment(self, outcome_id: str, *, assignment_id: str, session_id: str, success: bool) -> bool:
+    def finish_assignment(self, outcome_id: str, *, assignment_id: str, session_id: str, success: Optional[bool]) -> bool:
         """Only the claiming session can finish this particular assignment, once."""
         with self.exclusive():
             node = self._read_node(outcome_id)
             assignment = pending_assignment(node)
             if not assignment or assignment["id"] != assignment_id or not session_id or assignment.get("takenBy") != session_id:
                 return False
-            assignment["answeredAt" if success else "failedAt"] = utc_now()
+            state = "unconfirmedAt" if success is None else "answeredAt" if success else "failedAt"
+            assignment[state] = utc_now()
             self._write_node(outcome_id, node, f"outcome: finish assignment {outcome_id}", self.revision())
             return True
 
@@ -862,11 +886,12 @@ class OutcomeStore:
         with self.exclusive():
             node = self._read_node(outcome_id)
             assignment = pending_assignment(node)
-            req = node.get("request")
             changed = False
             if assignment and assignment["paneId"] == pane_id:
                 del node["assignment"]
+                _remove_assignment_request(node)
                 changed = True
+            req = node.get("request")
             if req and not req.get("takenAt") and req.get("targetPane") == pane_id:
                 del node["request"]
                 changed = True
@@ -904,7 +929,7 @@ class OutcomeStore:
                 if pane_id == assignment["paneId"] and not session_id:
                     session_id = assignment["sessionId"] or assignment.get("takenBy", "")
             waiting = node.get("request")
-            if waiting and not waiting.get("takenAt"):
+            if waiting and waiting.get("kind") != "ack" and not waiting.get("takenAt"):
                 if (
                     waiting["kind"] == kind and (waiting.get("stage") or "") == stage
                     and waiting.get("targetPane", "") == pane_id and waiting.get("targetSession", "") == session_id

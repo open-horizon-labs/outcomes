@@ -78,7 +78,7 @@ type OutcomeNode = {
 	adversarialChecks: { AdversarialCheck }?,
 	notes: { any }?,
 	request: StepRequest?,
-	assignment: { answeredAt: string?, failedAt: string? }?,
+	assignment: { takenAt: string?, answeredAt: string?, failedAt: string?, unconfirmedAt: string? }?,
 	autopilot: boolean?,
 	autopilotWait: string?,
 	updatedAt: string?,
@@ -453,7 +453,7 @@ local function requestNote(n: OutcomeNode): string
 		return ""
 	end
 	if req.kind == "next" then
-		return "Asked the agent to run the " .. stageWords(req.stage or "next") .. " stage. Waiting for it to pick that up."
+		return "Queued: " .. stageWords(req.stage or "next") .. ". Waiting for the agent to pick it up."
 	elseif req.kind == "wrap-up" then
 		return "Asked the agent to wrap up. Waiting for it to pick that up."
 	end
@@ -822,7 +822,7 @@ local function askAgentToRun(state: State, node: OutcomeNode, kind: "next" | "wr
 				cx:toast("warning", action .. " not requested", friendlyError(res.stderr, node.title))
 			else
 				local ok, decoded = pcall(tern.json.decode, res.stdout)
-				local said = if ok and type(decoded) == "table" and type(decoded.message) == "string" then decoded.message else "Asked the agent."
+				local said = if ok and type(decoded) == "table" and type(decoded.message) == "string" then decoded.message else "Request queued."
 				cx:toast("info", said, node.title)
 			end
 			refresh(state, cx, state.zoomId)

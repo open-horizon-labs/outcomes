@@ -27,7 +27,7 @@ aim → problem-space → problem-statement → problem-weave → solution-space
 
 Tern shows them as five: **Aim**, **Problem** (the three problem stages), **Solution**, **Build**, **Ship**.
 
-**Assign an agent.** Choose **Use …** in the step's agent menu, or launch an agent. The selected `omp` session replies with the goal and its first intended action, then waits. A busy agent finishes its turn first. The pane shows whether the agent has replied. Focusing a tab or recording progress does not ask again.
+**Assign an agent.** Choose **Use …** in the step's agent menu, or launch an agent. The selected `omp` session replies with the goal and its first intended action, then waits. A busy agent finishes its turn first. The pane distinguishes queued, picked up and acknowledged. If it can’t verify a reply, check the agent tab before selecting the agent again. Focusing a tab or recording progress does not ask again.
 
 **Click a stage to run its skill.** **Solution** asks the assigned agent to run `solution-space`, even if Solution is already highlighted. The CLI equivalent is `outcomes next STEP --stage solution-space`. The click requests work; it doesn't mark progress. To record a stage without running it, use `outcomes stage STEP STAGE` or `outcome_tree`'s `stage` action. The extension also reads the newest `.oh/<session>.md` at the end of a work turn.
 

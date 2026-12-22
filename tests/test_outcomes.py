@@ -735,6 +735,8 @@ class OutcomeCoreTests(unittest.TestCase):
 
         self.assertIn("No agent", cli("next", step_a, "--stage", "solution-space", ok=False))
         self.assertEqual(self.store.get_node(step_a)["ohStage"], "aim")
+        # A passive registration does not mean this agent has received an assignment.
+        cli("session-record", step_a, "--pane-id", "102", "--session-id", self._pane_session_id(102))
         attached = cli("attach", step_a, "--pane-id", "102")
         self.assertEqual(attached["paneTitle"], "PLUGIN: wire the menu")
         self.assertEqual(attached["sessionId"], self._pane_session_id(102))
@@ -753,6 +755,7 @@ class OutcomeCoreTests(unittest.TestCase):
         self.assertEqual(self.store.get_node(step_a)["assignment"], assignment)
         request = cli("next", step_a, "--source", "tern", "--stage", "solution-space")
         self.assertEqual(request["stage"], "solution-space")
+        self.assertIn("Queued", request["message"])
         self.assertEqual(self.store.get_node(step_a)["ohStage"], "aim")
         self.assertFalse(cli("due", step_a, *other)["due"])
         # A helper inherits the tab's pane id but is not its live conversation.
