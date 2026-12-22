@@ -120,7 +120,9 @@ Run it again any time; what is already there is left alone. `--dry-run` lists wh
 
 ## Install
 
-To check a connection, run **Check worker visibility** in Tern’s command palette. Each connected host with a compatible Outcomes plugin reports how many registered agents it can verify in this tree and how many are working. **Partial** means some bindings or activity could not be verified. **Unavailable** means the check failed, not that the host is idle. Sessions registered before this update may need to be bound again. The check does not switch tabs or start agents.
+The tree shows workers from connected Tern machines that share this project. Remote labels include the machine and session, plus the step on collapsed branches. They’re read-only; only local agents can be focused or given work here. A coverage notice flags missing or stale observations. Sessions registered before this update may need to be bound again.
+
+Run **Check worker visibility** in Tern’s command palette to see active and observed counts by machine. **Partial** means some bindings or activity could not be verified. **Unknown** or **unavailable** does not mean idle.
 
 From a checkout of this repository:
 

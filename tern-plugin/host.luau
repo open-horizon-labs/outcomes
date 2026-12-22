@@ -116,6 +116,12 @@ type State = {
 	tabsBusy: boolean?,
 	workers: { [string]: { any } },
 	workersBelow: { [string]: { any } },
+	remote: { [string]: { any } },
+	remoteBelow: { [string]: { any } },
+	peerReports: { [string]: any },
+	peerLimits: string,
+	remoteDirty: boolean?,
+	paneKey: string,
 	helpers: { [string]: { any } },
 	workersRaw: string?,
 	workersBusy: boolean?,
@@ -182,9 +188,53 @@ local function resolvePaths(): (string, string)
 	return cli, store
 end
 
+-- Transient, display-only reports. No remote value enters workers, stepTabs,
+-- assignment or the command path. A closing block takes its reports with it.
+local mounted: { [string]: State } = {}
+local function receiveView(view: any)
+	if type(view.panes) ~= "table" or type(view.peers) ~= "table" or type(view.machine) ~= "string"
+		or type(view.slot) ~= "number" or type(view.report) ~= "table" or type(view.started) ~= "number" then
+		return
+	end
+	local key = tostring(view.slot) .. ":" .. view.machine
+	local present = {}
+	for _, peer in view.peers do
+		if type(peer) ~= "table" or type(peer.name) ~= "string" or type(peer.id) ~= "number" then return end
+		present[tostring(peer.id) .. ":" .. peer.name] = true
+	end
+	if not present[key] then return end
+	local raw = tern.json.encode(view.report)
+	for _, id in view.panes do
+		local state = mounted[id]
+		if not state or (view.revision and view.revision ~= state.revision) then continue end
+		local previous = state.peerReports[key]
+		if previous and previous.raw and previous.started >= view.started then continue end
+		for k in state.peerReports do
+			if not present[k] then
+				state.peerReports[k] = nil
+				state.remoteDirty = true
+			end
+		end
+		if previous and previous.raw == raw then
+			previous.started = view.started
+			previous.untilMs = tern.now() + 9000
+		else
+			state.peerReports[key] = {
+				raw = raw, machine = view.machine, slot = view.slot, report = view.report,
+				started = view.started, untilMs = tern.now() + 9000,
+			}
+			state.remoteDirty = true
+		end
+	end
+end
+
 -- A connected window can ask for evidence, never supply a command or a store.
 tern.on("message", function(ev, _cx)
 	local request = ev.data
+	if type(request) == "table" and request.op == "worker_view" then
+		receiveView(request)
+		return true
+	end
 	if type(request) ~= "table" or request.op ~= "observe_workers" then
 		return { coverage = "unavailable", reason = "unsupported request" }
 	end
@@ -372,9 +422,9 @@ local function workingCount(workers: { any }?): number
 	return count
 end
 
-local function rollUpWorkers(state: State)
+local function groupedBelow(state: State, byStep: { [string]: { any } }): { [string]: { any } }
 	local below: { [string]: { any } } = {}
-	for id, workers in state.workers do
+	for id, workers in byStep do
 		local node = state.byId[id]
 		if node then
 			for _, worker in workers do
@@ -399,13 +449,70 @@ local function rollUpWorkers(state: State)
 	end
 	for _, group in below do
 		table.sort(group, function(a, b)
-			if a.working ~= b.working then
-				return a.working
+			if (a.working == true) ~= (b.working == true) then
+				return a.working == true
 			end
+			if a.slot ~= b.slot then return a.slot < b.slot end
 			return a.paneId < b.paneId
 		end)
 	end
-	state.workersBelow = below
+	return below
+end
+
+local function rollUpWorkers(state: State)
+	state.workersBelow = groupedBelow(state, state.workers)
+	state.remoteBelow = groupedBelow(state, state.remote)
+end
+
+local function refreshRemote(state: State, cx: BlockCx)
+	local now = tern.now()
+	for _, peer in state.peerReports do
+		if peer.raw and now >= peer.untilMs then
+			peer.raw = nil
+			peer.report = { coverage = "stale" }
+			state.remoteDirty = true
+		end
+	end
+	if not state.remoteDirty then return end
+	state.remoteDirty = false
+	local limits = {}
+	local remote: { [string]: { any } } = {}
+	for _, peer in state.peerReports do
+		local report = peer.report
+		local covered = report.coverage == "complete" or report.coverage == "partial"
+		if not covered or type(report.workers) ~= "table" then
+			local reason = if report.coverage == "offline" then "offline" elseif report.coverage == "stale" then "stale" else "unavailable"
+			table.insert(limits, peer.machine .. " " .. reason)
+			continue
+		end
+		local partial = report.coverage == "partial"
+		local seen = {}
+		for _, w in report.workers do
+			if type(w) ~= "table" or type(w.outcomeId) ~= "string" or not state.byId[w.outcomeId]
+				or type(w.paneId) ~= "string" or not string.match(w.paneId, "^%d+$") or seen[w.paneId]
+				or type(w.sessionId) ~= "string" or w.sessionId == "" or type(w.title) ~= "string"
+				or type(w.windowKey) ~= "string" then
+				partial = true
+				continue
+			end
+			seen[w.paneId] = true
+			if type(w.working) ~= "boolean" then partial = true end
+			local list = remote[w.outcomeId] or tern.json.array()
+			remote[w.outcomeId] = list
+			-- Deliberately omit the session id and action target from the UI model.
+			table.insert(list, {
+				slot = peer.slot, machine = peer.machine, paneId = w.paneId,
+				title = w.title, windowKey = w.windowKey, working = w.working == true,
+				unknown = type(w.working) ~= "boolean",
+			})
+		end
+		if partial then table.insert(limits, peer.machine .. " partial") end
+	end
+	table.sort(limits)
+	state.peerLimits = table.concat(limits, " · ")
+	state.remote = remote
+	state.remoteBelow = groupedBelow(state, remote)
+	cx:render()
 end
 
 local function buildAncestors(state: State, nodeId: string?): { any }
@@ -434,8 +541,8 @@ local function buildAncestors(state: State, nodeId: string?): { any }
 			status = a.status or "active",
 			isClosed = isClosed(a),
 			isBuilding = isBuilding(a),
-			working = workingCount(state.workers[a.id]),
-			workingBelow = workingCount(state.workersBelow[a.id]),
+			working = workingCount(state.workers[a.id]) + workingCount(state.remote[a.id]),
+			workingBelow = workingCount(state.workersBelow[a.id]) + workingCount(state.remoteBelow[a.id]),
 			depth = i - 1,
 		})
 	end
@@ -590,8 +697,10 @@ local function serializeNode(state: State, n: OutcomeNode, includeChildren: bool
 		workers = state.workers[n.id] or tern.json.array(),
 		helpers = state.helpers[n.id] or tern.json.array(),
 		workersBelow = if not isExp then state.workersBelow[n.id] or tern.json.array() else tern.json.array(),
-		working = workingCount(state.workers[n.id]),
-		workingBelow = workingCount(state.workersBelow[n.id]),
+		remote = state.remote[n.id] or tern.json.array(),
+		remoteBelow = if not isExp then state.remoteBelow[n.id] or tern.json.array() else tern.json.array(),
+		working = workingCount(state.workers[n.id]) + workingCount(state.remote[n.id]),
+		workingBelow = workingCount(state.workersBelow[n.id]) + workingCount(state.remoteBelow[n.id]),
 		sessionSummary = sess.summary or "",
 		lastDecision = cp.lastDecision or "",
 		openBlocker = cp.openBlocker or "",
@@ -672,6 +781,7 @@ local function buildModel(state: State): any
 		revision = state.revision,
 		here = state.here,
 		tetherOnline = state.tetherOnline,
+		peerLimits = state.peerLimits,
 		busyId = state.busyId or "",
 		agentChoice = state.agentChoice,
 		stepTabs = if state.stepTabs and focused and state.stepTabs.id == focused.id then state.stepTabs.repos else tern.json.array(),
@@ -1521,6 +1631,7 @@ local function scheduleWatcher(state: State, cx: BlockCx)
 		if state.unmounted then
 			return
 		end
+		refreshRemote(state, cx)
 		local diskRev = readStoreRevision(state.storePath)
 		if diskRev and diskRev ~= state.revision and not state.loading then
 			refresh(state, cx, state.zoomId)
@@ -1559,6 +1670,11 @@ tern.block.define("tree", {
 			busyId = nil,
 			workers = {},
 			workersBelow = {},
+			remote = {},
+			remoteBelow = {},
+			peerReports = {},
+			peerLimits = "",
+			paneKey = tostring(cx.pane),
 			helpers = {},
 			agentChoice = nil,
 			choiceSeq = 0,
@@ -1570,6 +1686,7 @@ tern.block.define("tree", {
 			watcher = nil,
 			unmounted = false,
 		}
+		mounted[state.paneKey] = state
 		refresh(state, cx, state.zoomId)
 		fetchWorkers(state, cx)
 		scheduleWatcher(state, cx)
@@ -1586,6 +1703,7 @@ tern.block.define("tree", {
 
 	unmount = function(state: State)
 		state.unmounted = true
+		mounted[state.paneKey] = nil
 		if state.countdownTimer then
 			state.countdownTimer:cancel()
 			state.countdownTimer = nil

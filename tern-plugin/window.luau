@@ -24,6 +24,108 @@ tern.command({
 	end,
 })
 
+-- Only the window knows which peers are connected. Publish observations to its
+-- local tree blocks, never as registrations or command targets.
+local cachedRevision, cachedScope
+local round = 0
+local saved: { [string]: boolean } = {}
+local nextInventory = 0
+
+-- hosts:list() describes this window. A saved host that isn't attached must
+-- not disappear from coverage when another peer is still answering.
+local function includeDisconnected(peers)
+	if tern.now() >= nextInventory then
+		nextInventory = tern.now() + 60000
+		tern.process.run({ "tern", "remote", "hosts" }, { timeout_ms = 1500 }, function(res)
+			if res.status ~= 0 then return end
+			local names = {}
+			for name in string.gmatch(res.stdout, "[^\t\n]+\t([^\r\n]+)") do
+				names[name] = true
+			end
+			saved = names
+		end)
+	end
+	local attached = {}
+	for _, host in peers do
+		attached[host.name] = true
+		saved[host.name] = true
+	end
+	for name in saved do
+		if not attached[name] then
+			table.insert(peers, { id = -1, name = name, state = "offline" })
+		end
+	end
+end
+
+local function pollWorkers(cx)
+	tern.timer(4500, pollWorkers)
+	round += 1
+	local turn = round
+	local started = tern.now()
+	local panes, peers = tern.json.array(), tern.json.array()
+	for _, host in cx.hosts:list() do
+		if host.kind == "local" then
+			for _, id in host.panes do
+				local p = cx.session:pane(id)
+				if p and p.block == "outcomes.tree" then
+					table.insert(panes, tostring(id))
+				end
+			end
+		else
+			table.insert(peers, { id = host.id, name = host.name, state = host.state })
+		end
+	end
+	if #panes == 0 then return end
+	includeDisconnected(peers)
+	if #peers == 0 then return end
+	local cli, store = resolvePaths()
+	local ok, rev = pcall(tern.fs.read, store .. "/.revision")
+	local revision = if ok then tonumber(rev) else nil
+	local function check(scope, window)
+		if turn ~= round then return end
+		local function publish(peer, report, here)
+			if turn ~= round then return end
+			here.hosts:send("local", {
+				op = "worker_view", panes = panes, machine = peer.name, slot = peer.id,
+				report = report, revision = revision, peers = peers, started = started,
+			}):next(function() end)
+		end
+		for _, peer in peers do
+			if peer.state ~= "connected" or not scope then
+				publish(peer, { coverage = if peer.state == "connected" then "unavailable" else "offline" }, window)
+			else
+				window.hosts:send(peer.id, scope, { timeout_ms = 3200 }):next(function(report, err, here)
+					publish(peer, if err or not report then { coverage = "unavailable" } else report, here or window)
+				end)
+			end
+		end
+	end
+	local connected = false
+	for _, peer in peers do
+		if peer.state == "connected" then
+			connected = true
+			break
+		end
+	end
+	if not connected then
+		check(nil, cx)
+		return
+	end
+	if cachedScope and revision and revision == cachedRevision then
+		check(cachedScope, cx)
+		return
+	end
+	tern.process.run({ "python3", "-B", cli, "--store", store, "--json", "worker-scope" },
+		{ timeout_ms = 1100 }, function(res, window)
+			if turn ~= round then return end
+			local valid, scope = pcall(tern.json.decode, res.stdout)
+			cachedRevision = revision
+			cachedScope = if valid and type(scope) == "table" and scope.op == "observe_workers" then scope else nil
+			check(cachedScope, window or cx)
+		end)
+end
+tern.timer(300, pollWorkers)
+
 -- Check the installed host halves without switching windows or dispatching work.
 tern.command({
 	id = "check-workers",

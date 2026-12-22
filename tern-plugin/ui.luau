@@ -212,7 +212,7 @@ local function renderWorker(parent: any, worker: any, name: string, duplicate: b
 	kit.el(btn, "i", "span", { class = "oc-worker-icon", svg = SVG_ARROW_R })
 end
 
-local function renderWorkers(parent: any, own: { any }, below: { any }?, helpers: { any })
+local function renderWorkers(parent: any, own: { any }, below: { any }?, helpers: { any }, remote: { any }, remoteBelow: { any }?)
 	local pills = kit.el(parent, "workers", "div", { class = "oc-workers" })
 	local counts: { [string]: number } = {}
 	for _, group in { own, below } do
@@ -225,6 +225,36 @@ local function renderWorkers(parent: any, own: { any }, below: { any }?, helpers
 		for _, w in group do
 			local name = workerName(w)
 			renderWorker(pills, w, name, counts[name] > 1)
+		end
+	end
+	-- Observations are text, not jump targets. Keep the machine visible even
+	-- when the session title needs to truncate.
+	local duplicates = {}
+	for _, group in { remote, remoteBelow } do
+		for _, w in group do
+			local key = w.machine .. ":" .. workerName(w)
+			duplicates[key] = (duplicates[key] or 0) + 1
+		end
+	end
+	for _, group in { remote, remoteBelow } do
+		for _, w in group do
+			local name = workerName(w)
+			local activity = if w.unknown then "Activity unknown" elseif w.working then "Working" else "Idle"
+			local label = w.machine
+			if duplicates[w.machine .. ":" .. name] > 1 then
+				label ..= " #" .. w.paneId
+			end
+			local hint = string.format("%s · %s · %s · %s (read only)", label, name, activity, w.stepTitle)
+			local pill = kit.el(pills, "peer-" .. tostring(w.slot) .. "-" .. w.paneId, "span", {
+				class = "oc-pill oc-worker oc-remote " .. (if w.working then "oc-pill-ok" else "oc-pill-muted"),
+				title = hint, ["aria-label"] = hint,
+			})
+			kit.el(pill, "host", "span", { text = label .. " · " })
+			kit.el(pill, "name", "span", { class = "oc-worker-name", text = name })
+			if group == remoteBelow then
+				kit.el(pill, "step", "span", { class = "oc-worker-name", text = " · " .. w.stepTitle })
+			end
+			if w.unknown then kit.el(pill, "unknown", "span", { text = " · ?" }) end
 		end
 	end
 	-- A helper can be focused inside omp, but it is not a Tern pane or a target
@@ -764,6 +794,7 @@ end
 
 local function canRunWorkflow(n: any): boolean
 	return not n.isClosed and not isProposed(n) and n.disposition ~= "deferred"
+		and (#n.remote == 0 or #n.workers > 0)
 end
 
 local function renderWorkflow(parent: any, n: any, inline: boolean)
@@ -853,6 +884,7 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 	local hasWorker = not n.isClosed and #n.workers > 0
 	local hasWorkersBelow = not n.isClosed and #n.workersBelow > 0
 	local hasHelpers = not n.isClosed and #n.helpers > 0
+	local hasRemote = not n.isClosed and (#n.remote > 0 or #n.remoteBelow > 0)
 	local showWorkflow = hasWorker and canRunWorkflow(n)
 
 	-- One state per node. The marker's colour carries it; its shape carries
@@ -864,7 +896,7 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 		state = "warn"
 	elseif pending > 0 then
 		state = "warn-soft"
-	elseif hasWorker and n.working > 0 then
+	elseif (hasWorker or hasRemote) and n.working > 0 then
 		state = "live"
 	elseif n.workingBelow > 0 then
 		state = "live-soft"
@@ -893,8 +925,8 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 
 	local row = kit.el(branch, "row", "div", {
 		class = "oc-row" .. (if hasKids then " oc-row-parent" else "")
-			.. (if hasWorker or hasWorkersBelow or hasHelpers then " oc-row-with-workers" else "")
-			.. (if not n.isClosed and #n.workers + #n.workersBelow + #n.helpers > 2 then " oc-row-worker-stack" else ""),
+			.. (if hasWorker or hasWorkersBelow or hasHelpers or hasRemote then " oc-row-with-workers" else "")
+			.. (if hasRemote or (not n.isClosed and #n.workers + #n.workersBelow + #n.helpers > 2) then " oc-row-worker-stack" else ""),
 		swipe = { right = "zoom", left = "agent" },
 		on = {
 			contextmenu = function(u, ev)
@@ -907,7 +939,7 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 				elseif string.find(val, "commit left", 1, true) and not n.isClosed then
 					if hasWorker and #n.workers == 1 then
 						u.send("svc", "focus_worker", workerTarget(n.workers[1]))
-					elseif not hasWorker and not hasWorkersBelow then
+					elseif not hasWorker and not hasWorkersBelow and not hasRemote then
 						askAgent(u, "pick", n, rowNode.key, nil)
 					end
 				end
@@ -978,8 +1010,8 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 		end
 	end
 
-	if hasWorker or hasWorkersBelow or hasHelpers then
-		renderWorkers(row, n.workers, n.workersBelow, n.helpers)
+	if hasWorker or hasWorkersBelow or hasHelpers or hasRemote then
+		renderWorkers(row, n.workers, n.workersBelow, n.helpers, n.remote, n.remoteBelow)
 	end
 
 	if isProposed(n) then
@@ -1022,7 +1054,7 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 		})
 	end
 
-	if not hasWorker and not hasWorkersBelow and not n.isClosed and not isProposed(n) then
+	if not hasWorker and not hasWorkersBelow and not hasRemote and not n.isClosed and not isProposed(n) then
 		kit.el(row, "qagent", "button", {
 			class = "oc-icon-btn oc-qagent",
 			svg = SVG_TERM,
@@ -1154,8 +1186,8 @@ local function renderFocusCard(parent: any, n: any, ui: PaneUI)
 		end
 	end
 
-	if not n.isClosed and (#n.workers > 0 or #n.helpers > 0) then
-		renderWorkers(actions, n.workers, nil, n.helpers)
+	if not n.isClosed and (#n.workers > 0 or #n.helpers > 0 or #n.remote > 0) then
+		renderWorkers(actions, n.workers, nil, n.helpers, n.remote, nil)
 	end
 	if (n.isClosed or #n.workers == 0) and n.disposition ~= "rejected" and not asked then
 		local primaryBtn = kit.el(actions, "agent", "button", {
@@ -1453,6 +1485,14 @@ local function renderTree(ui: PaneUI)
 		})
 		kit.el(newBtn, "ic", "span", { class = "oc-btn-ic", svg = SVG_PLUS })
 		kit.el(newBtn, "tx", "span", { text = "New" })
+
+		if model.peerLimits and model.peerLimits ~= "" then
+			kit.el(shell, "coverage", "div", {
+				class = "oc-coverage",
+				text = "Worker visibility · " .. model.peerLimits,
+				title = "Some agents may be missing. Only verified sessions are shown.",
+			})
+		end
 
 		-- Undo banner after recent archive/done
 		if model.lastRetired then

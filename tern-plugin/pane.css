@@ -1193,6 +1193,19 @@
   min-width: 0;
 }
 
+.oc-coverage {
+  flex-shrink: 0;
+  padding: 4px 14px;
+  font-size: 12px;
+  color: var(--t2);
+  border-bottom: 1px solid var(--l1);
+}
+
+.oc-remote {
+  cursor: default;
+  overflow: hidden;
+}
+
 .oc-helper {
   overflow: hidden;
   text-overflow: ellipsis;
