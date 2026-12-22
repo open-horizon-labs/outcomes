@@ -247,8 +247,10 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		return args;
 	}
 
+	// Only a session the user can see owns its Tern tab. A helper, or an `omp -p` run from a
+	// session's shell, inherits TERN_PANE: recording it would take the tab's binding away.
 	function recordLiveSession(outcomeId: string, ctx: ExtensionContext) {
-		if (!outcomeId) return;
+		if (!outcomeId || !ctx.hasUI) return;
 		try {
 			const child = spawn("python3", [cliPath, "--store", storeDir, ...sessionRecordArgs(outcomeId, ctx)], {
 				stdio: "ignore",
@@ -266,7 +268,7 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 	 */
 	function bindSession(outcomeId: string, ctx: ExtensionContext) {
 		bindStep(outcomeId);
-		runCli(sessionRecordArgs(outcomeId, ctx));
+		if (ctx.hasUI) runCli(sessionRecordArgs(outcomeId, ctx));
 	}
 
 	function resolveOutcomeForCwd(cwd: string): string {
@@ -374,6 +376,7 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 
 	/** `turnEnd`: a turn just ended, so autopilot may ask for the next stage as well. */
 	function deliverDue(ctx: ExtensionContext, turnEnd: boolean) {
+		if (!ctx.hasUI) return; // what is asked of the tab's agent is not for its helpers
 		const oid = resolveOutcomeForCwd(ctx.cwd);
 		// A store change that is no request of ours costs a file read, not a process.
 		if (!oid || (!turnEnd && !requestWaiting(oid))) return;
@@ -925,7 +928,7 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		const summary = rawText.split("\n")[0] || "";
 		// Asked before the checkpoint below is written, which may move the step's recorded stage.
 		deliverDue(ctx, true);
-		emitCheckpoint(ctx.cwd, sid, summary);
+		if (ctx.hasUI) emitCheckpoint(ctx.cwd, sid, summary);
 		updateWidget(ctx);
 	});
 
