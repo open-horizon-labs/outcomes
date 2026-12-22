@@ -511,6 +511,28 @@ class OutcomeCoreTests(unittest.TestCase):
         self.assertEqual(fake.with_name("commands").read_text(encoding="utf-8").splitlines(),
                          ["focus", "--window", "2", "201"])
 
+    def test_accepting_a_proposed_step_accepts_the_proposals_above_it_only(self) -> None:
+        def add(title: str, parent: str | None, disposition: str) -> str:
+            made = self.store.create_outcome(title, parent_id=parent, disposition=disposition)
+            return made["outcome"]["id"]
+
+        def disposition(oid: str) -> str:
+            return self.store.get_node(oid)["disposition"]
+
+        set_aside = add("Put off", None, "deferred")
+        parent = add("Proposed parent", set_aside, "candidate")
+        child = add("Proposed child", parent, "candidate")
+        sibling = add("Proposed sibling", parent, "candidate")
+
+        self.store.promote_or_update(child, disposition="deferred")
+        self.assertEqual(disposition(parent), "candidate")
+
+        self.store.promote_or_update(child, disposition="selected")
+        self.assertEqual(
+            [disposition(i) for i in (set_aside, parent, child, sibling)],
+            ["deferred", "selected", "selected", "candidate"],
+        )
+
     def test_window_agent_tabs_from_tern_inspect(self) -> None:
         fake = self._fake_tern()
         with mock.patch.dict(os.environ, {"TERN_WINDOW_KEY": ""}):

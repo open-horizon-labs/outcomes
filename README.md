@@ -35,6 +35,8 @@ Tern shows them as five: **Aim**, **Problem** (the three problem stages), **Solu
 
 **Find the agent from the step.** Click a named agent pill to jump to that open Tern conversation without launching or moving it. The pill is green while the agent is working; a collapsed branch shows the individual workers below it too. A step in Build is highlighted even before its agent starts.
 
+**Suggestions wait for your yes.** A step an agent suggests shows as **Proposed**, with **Accept**, **For later** and **No** on its row and card. It is left out of progress counts until you accept it; accepting a sub-step accepts the proposals above it. `outcomes promote STEP --disposition selected|deferred|rejected` does the same.
+
 **Options stay in the tree.** **Not chosen** means an alternative was considered but not picked. It stays under **Show closed**, without counting as done. **For later** means the option was set aside to revisit.
 
 **Wrap up finishes, pushes and closes.** **Wrap up** in a step's menu (or `outcomes wrap-up STEP`) asks the step's agent to add a note on what was learned, commit and push the work, run `outcomes project push`, and then mark the step done. Once the step is done and none of its worktrees has changes that are not committed, and the agent has stopped, Tern closes that step's agent tab and shows **Undo** for 15 minutes. If something is not committed the tab stays open and Tern says so. **Undo** reopens the step; the conversation is still there: **Resume this step's agent** opens it again.

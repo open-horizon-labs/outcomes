@@ -691,8 +691,19 @@ class OutcomeStore:
             node["updatedAt"] = utc_now()
             path = self._node_path(outcome_id)
             _atomic_write(path, json.dumps(node, indent=2, sort_keys=True) + "\n")
-            pack_path = self._write_pack(outcome_id)
-            rev = self._bump_revision(current_rev, f"outcome: update {outcome_id}", [path, pack_path])
+            written = [path]
+            # Accepting a step accepts the proposals it sits under: work cannot be
+            # chosen inside something still waiting for a yes.
+            if disposition == "selected":
+                for parent in self.ancestors(outcome_id):
+                    if parent.get("disposition") == "candidate":
+                        parent["disposition"] = "selected"
+                        parent["updatedAt"] = node["updatedAt"]
+                        parent_path = self._node_path(parent["id"])
+                        _atomic_write(parent_path, json.dumps(parent, indent=2, sort_keys=True) + "\n")
+                        written.append(parent_path)
+            written.append(self._write_pack(outcome_id))
+            rev = self._bump_revision(current_rev, f"outcome: update {outcome_id}", written)
             return {"revision": rev, "outcome": node}
 
     def edit_step(

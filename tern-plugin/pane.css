@@ -1088,6 +1088,12 @@
   height: 11px;
 }
 
+.oc-decide {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+
 .oc-title-active {
   color: var(--accent);
   font-weight: 600;

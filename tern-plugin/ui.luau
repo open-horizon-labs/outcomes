@@ -99,9 +99,25 @@ local function agentActionLabel(n: any): string
 	return "Open agent"
 end
 
+-- Suggested and not yet answered by the user.
+local function isProposed(n: any): boolean
+	return n.disposition == "candidate" and not n.isDone
+end
+
+-- The user's answers to a proposal.
+local DECISIONS = {
+	{ disposition = "selected", label = "Accept", pill = "oc-pill-ok", button = "oc-btn-primary" },
+	{ disposition = "deferred", label = "For later", pill = "oc-pill-muted", button = "oc-btn-subtle" },
+	{ disposition = "rejected", label = "No", pill = "oc-pill-muted", button = "oc-btn-subtle" },
+}
+
 local function statusChipInfo(n: any): (string?, string?)
-	if n.disposition == "rejected" and not n.isDone then
+	if isProposed(n) then
+		return "Proposed", "warn"
+	elseif n.disposition == "rejected" and not n.isDone then
 		return "Not chosen", "muted"
+	elseif n.disposition == "deferred" and not n.isDone then
+		return "For later", "muted"
 	elseif n.status == "done" then
 		return "Done", "ok"
 	elseif n.status == "archived" then
@@ -269,7 +285,7 @@ end
 -- "pick" (the agent button) offers the tabs, or starts an agent when there are none;
 -- "menu" is the step's whole menu with the tabs and the machines in it.
 local function askAgent(ui: PaneUI, kind: "pick" | "menu", n: any, anchorKey: string, coords: { x: number, y: number }?)
-	if n.disposition == "rejected" then
+	if n.disposition == "rejected" or (kind == "pick" and isProposed(n)) then
 		return
 	end
 	if n.hasLivePane and kind == "pick" then
@@ -548,11 +564,12 @@ local function buildMapCanvas(mapRoots: { any }, focusedId: string, hoverId: str
 		})
 
 		-- Stage label (top-left beside dot)
-		local metaText = if n.disposition == "rejected" and not n.isDone then "Not chosen"
+		local metaText = if isProposed(n) then "Proposed"
+			elseif n.disposition == "rejected" and not n.isDone then "Not chosen"
 			elseif isAttn then "Decision"
 			elseif n.isDone then "Done"
 			else (n.stageLabel or "Aim")
-		local metaInk = if isAttn then "--warn"
+		local metaInk = if isAttn or isProposed(n) then "--warn"
 			elseif n.isDone then "--ok"
 			else "--t3"
 		table.insert(items, {
@@ -811,7 +828,9 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 
 	-- The stage sits with the title, where the eye already is, so a step moving on is
 	-- seen at a glance. It stays while an agent works on the step.
-	if setAside then
+	if isProposed(n) then
+		kit.el(main, "stage", "span", { class = "oc-pill oc-pill-warn oc-row-stage", text = "Proposed" })
+	elseif setAside then
 		kit.el(main, "stage", "span", { class = "oc-pill oc-pill-muted oc-row-stage", text = setAside })
 	elseif not n.isDone then
 		if n.status ~= "paused" then
@@ -830,6 +849,22 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 
 	if hasWorker or hasWorkersBelow then
 		renderWorkers(row, n.workers, n.workersBelow)
+	end
+
+	if isProposed(n) then
+		local decide = kit.el(row, "decide", "div", { class = "oc-decide" })
+		for _, d in DECISIONS do
+			kit.el(decide, d.disposition, "button", {
+				class = "oc-pill-btn " .. d.pill,
+				text = d.label,
+				["aria-label"] = d.label .. ": " .. n.title,
+				on = {
+					click = function(u)
+						u.send("svc", "decide", n.id .. ":" .. d.disposition)
+					end,
+				},
+			})
+		end
 	end
 
 	-- Decisions remain visible beside the worker control.
@@ -856,7 +891,7 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 		})
 	end
 
-	if not hasWorker and not hasWorkersBelow and not n.isClosed then
+	if not hasWorker and not hasWorkersBelow and not n.isClosed and not isProposed(n) then
 		kit.el(row, "qagent", "button", {
 			class = "oc-icon-btn oc-qagent",
 			svg = SVG_TERM,
@@ -965,7 +1000,7 @@ local function renderFocusCard(parent: any, n: any, stages: { any }, ui: PaneUI)
 		end
 		kit.el(stepBtn, "lb", "span", { text = s.label })
 	end
-	if curIdx < #stages and not n.isClosed then
+	if curIdx < #stages and not n.isClosed and not isProposed(n) then
 		local nextBtn = kit.el(pipeRow, "next", "button", {
 			class = "oc-btn oc-btn-ghost oc-btn-sm oc-next-btn",
 			disabled = (n.requestNote or "") ~= "",
@@ -985,7 +1020,7 @@ local function renderFocusCard(parent: any, n: any, stages: { any }, ui: PaneUI)
 	end
 
 	-- Autopilot: the agent runs each stage after the one before, and the reason it stopped
-	if not n.isClosed then
+	if not n.isClosed and not isProposed(n) then
 		local autoRow = kit.el(card, "autopilot-row", "div", { class = "oc-auto-row" })
 		local autoLabel = if n.autopilot then "Autopilot on" else "Autopilot off"
 		local autoBtn = kit.el(autoRow, "autopilot", "button", {
@@ -1007,9 +1042,28 @@ local function renderFocusCard(parent: any, n: any, stages: { any }, ui: PaneUI)
 	local actions = kit.el(card, "actions", "div", { class = "oc-actions" })
 	local isBusy = model and model.busyId == n.id
 
+	-- A proposal asks for an answer before anything else. One put off or turned down
+	-- can still be taken up from here.
+	local asked = isProposed(n)
+	if asked or (not n.isDone and (n.disposition == "deferred" or n.disposition == "rejected")) then
+		for _, d in DECISIONS do
+			if asked or d.disposition == "selected" then
+				kit.el(actions, "decide-" .. d.disposition, "button", {
+					class = "oc-btn " .. (if asked then d.button else "oc-btn-subtle"),
+					text = d.label,
+					on = {
+						click = function(u)
+							u.send("svc", "decide", n.id .. ":" .. d.disposition)
+						end,
+					},
+				})
+			end
+		end
+	end
+
 	if not n.isClosed and #n.workers > 0 then
 		renderWorkers(actions, n.workers, nil)
-	elseif n.disposition ~= "rejected" then
+	elseif n.disposition ~= "rejected" and not asked then
 		local primaryBtn = kit.el(actions, "agent", "button", {
 			class = "oc-btn oc-btn-primary",
 			disabled = isBusy,

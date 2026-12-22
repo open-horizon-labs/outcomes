@@ -27,7 +27,7 @@ _STATUS_WORDS = {
 }
 _DISPOSITION_WORDS = {
     "provisional": "not decided yet",
-    "candidate": "a candidate",
+    "candidate": "proposed",
     "selected": "chosen",
     "rejected": "not chosen",
     "deferred": "for later",

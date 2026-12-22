@@ -205,7 +205,11 @@ local function isClosed(n: OutcomeNode): boolean
 end
 
 local function isBuilding(n: OutcomeNode): boolean
-	return not isClosed(n) and n.status ~= "paused" and nodeStage(n) == "execute" and n.disposition ~= "deferred"
+	return not isClosed(n)
+		and n.status ~= "paused"
+		and nodeStage(n) == "execute"
+		and n.disposition ~= "deferred"
+		and n.disposition ~= "candidate"
 end
 
 local function needsAttention(n: OutcomeNode): boolean
@@ -309,14 +313,13 @@ local function countDescendants(state: State, rootId: string): (number, number, 
 			closedCount += 1
 		end
 		if c.disposition ~= "rejected" then
-			total += 1
-			if isDone(c) then
-				doneCount += 1
-			end
 			local st, sd, sc = countDescendants(state, c.id)
-			total += st
-			doneCount += sd
 			closedCount += sc
+			-- A proposal is not work yet: it and its sub-steps stay out of progress.
+			if c.disposition ~= "candidate" then
+				total += 1 + st
+				doneCount += sd + (if isDone(c) then 1 else 0)
+			end
 		end
 	end
 	return total, doneCount, closedCount
@@ -1123,6 +1126,41 @@ local function setStage(state: State, node: OutcomeNode, targetStage: string, cx
 	)
 end
 
+-- The user's answer to a proposed step: accept it, keep it for later, or turn it down.
+local DECISION_TOASTS = { selected = "Accepted", deferred = "Kept for later", rejected = "Not chosen" }
+
+local function decideStep(state: State, node: OutcomeNode, disposition: string, cx: BlockCx)
+	if state.busyId == node.id or not DECISION_TOASTS[disposition] then
+		return
+	end
+	state.busyId = node.id
+	cx:render()
+	tern.process.run(
+		{
+			"python3",
+			state.cliPath,
+			"--store",
+			state.storePath,
+			"promote",
+			node.id,
+			"--disposition",
+			disposition,
+			"--expected-revision",
+			tostring(state.revision),
+		},
+		nil,
+		function(res)
+			state.busyId = nil
+			if res.status ~= 0 then
+				cx:toast("error", "Could not save that", friendlyError(res.stderr, node.title))
+			else
+				cx:toast("info", DECISION_TOASTS[disposition], node.title)
+			end
+			refresh(state, cx, state.zoomId)
+		end
+	)
+end
+
 local function togglePause(state: State, node: OutcomeNode, cx: BlockCx)
 	if state.busyId == node.id then
 		return
@@ -1598,6 +1636,12 @@ tern.block.define("tree", {
 			local n = id and state.byId[id] or nil
 			if n and (kind == "dissent" or kind == "review" or kind == "salvage") then
 				runWorkflowCheck(state, n, kind :: "dissent" | "review" | "salvage", cx, windowKey)
+			end
+		elseif action == "decide" then
+			local id, disposition = string.match(val, "^([^:]+):(%a+)$")
+			local n = id and state.byId[id] or nil
+			if n and disposition then
+				decideStep(state, n, disposition, cx)
 			end
 		elseif action == "set_stage" then
 			local id, st = string.match(val, "^([^:]+):(.+)$")

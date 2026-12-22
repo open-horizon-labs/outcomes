@@ -279,6 +279,10 @@ step or bind anything first, and do not open a tree browser.
 
 - One step per piece of work that could be finished or dropped on its own.
   Tasks and to-dos are not steps.
+- A step you suggest and the user has not said yes to is added with
+  `--disposition candidate`. The pane shows it as **Proposed** with Accept, For
+  later and No, and leaves it out of progress. Do not build it until it is
+  accepted (`promote STEP_ID --disposition selected`, or `deferred` / `rejected`).
 - Write Strategy and Tactic in plain words a reader outside the session
   understands. A title alone is not a Strategy.
 - Never mark a step `done` without the evidence the stage calls for; `archive`
