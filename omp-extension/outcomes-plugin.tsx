@@ -203,9 +203,10 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		};
 	}
 
-	function loadSnapshot(includeArchived = false): OutcomeSnapshot | null {
+	function loadSnapshot(includeArchived = false, fast = false): OutcomeSnapshot | null {
 		const args = ["--json", "list"];
 		if (includeArchived) args.push("--all");
+		if (fast) args.push("--fast");
 		const res = runCli(args);
 		if (!res.ok || !res.stdout) return null;
 		try {
@@ -282,7 +283,7 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		return activeOutcomeId;
 	}
 
-	function updateWidget(ctx: ExtensionContext) {
+	function updateWidget(ctx: ExtensionContext, moved = false) {
 		if (!ctx.hasUI) return;
 		const oid = resolveOutcomeForCwd(ctx.cwd);
 		if (!oid) {
@@ -290,9 +291,13 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 			ctx.ui.setStatus?.("outcomes", "outcome:unbound");
 			return;
 		}
-		const snap = loadSnapshot(false);
+		const snap = loadSnapshot(false, true);
 		const node = snap?.nodes.find(n => n.id === oid);
 		ctx.ui.setStatus?.("outcomes", `outcome:${oid}`);
+		if (moved) {
+			const hint = requestWaiting(oid) ? "" : " Send a message or use /next to run the next stage.";
+			ctx.ui.notify(`Now on “${node?.title || oid}”.${hint}`, "info");
+		}
 		if (!node) {
 			ctx.ui.setWidget("outcomes", [`Outcome: ${oid}`], { placement: "aboveEditor" });
 			return;
@@ -404,17 +409,29 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		updateWidget(ctx);
 	}
 
-	// A request written while the agent sits idle is delivered at once: the store's revision
-	// file changes with every write, so it is watched (not the tree read on every change).
-	fs.watchFile(path.join(storeDir, ".revision"), { interval: 500, persistent: false }, () => {
+	// Attach writes only the pane registry; Next writes only the tree. Either can
+	// arrive first. Show a changed binding even when there's no request to send.
+	const revisionPath = path.join(storeDir, ".revision");
+	function onStoreChange() {
 		const ctx = lastCtx;
-		if (!ctx) return;
+		if (!ctx?.hasUI) return;
 		try {
-			if (!ctx.isIdle()) return; // at the end of the turn running now
-			deliverDue(ctx, false);
+			if (!ctx.isIdle()) return; // agent_end picks up changes during a turn
+			const before = activeOutcomeId;
+			followAttachedStep();
+			if (before !== activeOutcomeId) updateWidget(ctx, true);
+			if (activeOutcomeId) deliverDue(ctx, false);
 		} catch {
 			// Never take the session down for a request
 		}
+	}
+	const watchOptions = { interval: 500, persistent: false };
+	fs.watchFile(revisionPath, watchOptions, onStoreChange);
+	if (ternPane) fs.watchFile(sessionsPath, watchOptions, onStoreChange);
+	pi.on("session_shutdown", () => {
+		lastCtx = null;
+		fs.unwatchFile(revisionPath, onStoreChange);
+		if (ternPane) fs.unwatchFile(sessionsPath, onStoreChange);
 	});
 
 	async function launchInTern(ctx: ExtensionContext, node: OutcomeNode, mode: "open" | "new" | "auto"): Promise<void> {
@@ -918,6 +935,7 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 
 	pi.on("agent_end", async (event: unknown, ctx) => {
 		lastCtx = ctx;
+		const before = activeOutcomeId;
 		const oid = resolveOutcomeForCwd(ctx.cwd);
 		if (!oid) return;
 		const sid = String(ctx.sessionManager?.getSessionId?.() || process.pid);
@@ -929,7 +947,7 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		// Asked before the checkpoint below is written, which may move the step's recorded stage.
 		deliverDue(ctx, true);
 		if (ctx.hasUI) emitCheckpoint(ctx.cwd, sid, summary);
-		updateWidget(ctx);
+		updateWidget(ctx, before !== oid);
 	});
 
 	pi.registerShortcut("alt+o", {

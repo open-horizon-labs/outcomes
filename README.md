@@ -27,6 +27,8 @@ aim → problem-space → problem-statement → problem-weave → solution-space
 
 Tern shows them as five: **Aim**, **Problem** (the three problem stages), **Solution**, **Build**, **Ship**.
 
+**Move an open tab without starting a turn.** Choose **Use …** in the step's agent menu. An idle `omp` tab shows the new step immediately; a busy tab finishes its turn first. Send a message to work on that step, or use **Next** to run its next stage.
+
 **The stage follows the skills.** The skills keep their working notes in `.oh/<session>.md`. In an `omp` session bound to a step, the extension reads the newest of those files at the end of each turn and sets the step's stage from the phase it has reached. You can also set it yourself: click a stage in Tern, `outcomes stage STEP next`, or the `outcome_tree` tool's `stage` action.
 
 **Next runs the next stage.** When an agent is working on a step, **Next** in Tern asks that agent to run the skill of the stage after the step's current one, in the conversation it already has. The same ask is `outcomes next STEP`, or `/next` typed in the agent's own chat. The request shows on the step as waiting until the agent picks it up, which it does by itself, even when it is idle and nothing is typed. When no agent is working on the step, **Next** only moves the stage label, as before, and `outcomes next` says so and changes nothing.
