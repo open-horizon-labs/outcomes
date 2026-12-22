@@ -39,26 +39,46 @@ tern.command({
 					here:toast("warning", "Worker check unavailable", "Could not identify this project.")
 					return
 				end
-				for _, host in here.hosts:list() do
-					if host.state == "connected" then
-						here.hosts:send(host.id, scope, { timeout_ms = 3200 }):next(function(report, err, wcx)
-							local target = wcx or here
-							if err or type(report) ~= "table" or type(report.workers) ~= "table"
-								or (report.coverage ~= "complete" and report.coverage ~= "partial") then
-								local reason = if type(report) == "table" then report.reason else nil
-								target:toast("warning", host.name, err or reason or "Unavailable")
-								return
-							end
-							local working = 0
-							for _, worker in report.workers do
-								if worker.working == true then
-									working += 1
-								end
-							end
-							target:toast("info", host.name, string.format("%d working · %d observed · %s",
-								working, #report.workers, report.coverage))
-						end)
+				local hosts = here.hosts:list()
+				local pending = #hosts
+				local results = {}
+				local incomplete = false
+				local function finish(i, summary, target)
+					results[i] = hosts[i].name .. ": " .. summary
+					pending -= 1
+					if pending == 0 then
+						target:toast(if incomplete then "warning" else "info",
+							"Workers · active / observed", table.concat(results, "   ·   "))
 					end
+				end
+				for i, host in hosts do
+					if host.state ~= "connected" then
+						incomplete = true
+						finish(i, "offline", here)
+						continue
+					end
+					here.hosts:send(host.id, scope, { timeout_ms = 3200 }):next(function(report, err, wcx)
+						local target = wcx or here
+						if err or type(report) ~= "table" or type(report.workers) ~= "table"
+							or (report.coverage ~= "complete" and report.coverage ~= "partial") then
+							incomplete = true
+							finish(i, "unavailable", target)
+							return
+						end
+						local partial = report.coverage == "partial"
+						incomplete = incomplete or partial
+						if #report.workers == 0 then
+							finish(i, if partial then "unknown" else "none", target)
+							return
+						end
+						local working = 0
+						for _, worker in report.workers do
+							if worker.working == true then
+								working += 1
+							end
+						end
+						finish(i, string.format("%d/%d%s", working, #report.workers, if partial then " partial" else ""), target)
+					end)
 				end
 			end)
 	end,
