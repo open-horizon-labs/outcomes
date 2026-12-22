@@ -470,6 +470,44 @@ class OutcomeCoreTests(unittest.TestCase):
         fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
         return fake
 
+    def test_helper_turns_never_become_panes_or_clear_a_same_name_retry(self) -> None:
+        step = self.store.create_outcome("Delegated work")["outcome"]["id"]
+        sessions = self.root / "worker-sessions.json"
+        directory = self.root / "worker-sessions.json.helpers"
+        directory.mkdir()
+        env = dict(os.environ, OUTCOMES_STORE=str(self.store.root), OUTCOMES_SESSIONS=str(sessions),
+                   TERN_BIN=str(self._fake_tern()))
+        cli = Path(__file__).resolve().parents[1] / "cli" / "outcomes.py"
+
+        def snapshot() -> Dict[str, bool]:
+            result = json.loads(subprocess.check_output(["python3", str(cli), "--json", "workers"], env=env))
+            self.assertNotIn(step, result["workers"])
+            return {h["run"]: h["working"] for h in result["helpers"].get(step, [])}
+
+        observation = dict(step=step, store=str(self.store.root.resolve()), name="Builder", pid=os.getpid())
+        old, new = directory / "old.json", directory / "new.json"
+        old.write_text(json.dumps(observation))
+        new.write_text(json.dumps(observation))
+        (directory / "other.json").write_text(json.dumps(dict(observation, store="/another/tree")))
+        (directory / "partial.json").write_text("{")
+        self.assertEqual(snapshot(), {"old": True, "new": True})
+        old.unlink()
+        self.assertEqual(snapshot(), {"new": True})
+        # A stalled observer still has a live process; PID presence alone is not activity.
+        past = time.time() - 10
+        os.utime(new, (past, past))
+        self.assertEqual(snapshot(), {"new": False})
+        # A fresh observation cannot survive a process death either.
+        child = subprocess.Popen(["true"])
+        child.wait()
+        new.write_text(json.dumps(dict(observation, pid=child.pid)))
+        self.assertEqual(snapshot(), {"new": False})
+        past = time.time() - 70
+        os.utime(new, (past, past))
+        self.assertEqual(snapshot(), {})
+        self.assertFalse(new.exists())
+        self.assertFalse(sessions.exists())
+
     def test_worker_activity_and_focus_follow_the_exact_bound_conversation(self) -> None:
         fake = self._fake_tern()
         a = self.store.create_outcome("Worker A")["outcome"]["id"]

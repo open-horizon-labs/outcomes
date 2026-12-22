@@ -116,6 +116,7 @@ type State = {
 	tabsBusy: boolean?,
 	workers: { [string]: { any } },
 	workersBelow: { [string]: { any } },
+	helpers: { [string]: { any } },
 	workersRaw: string?,
 	workersBusy: boolean?,
 	lastRetired: { id: string, title: string, note: string? }?,
@@ -558,6 +559,7 @@ local function serializeNode(state: State, n: OutcomeNode, includeChildren: bool
 		hasExistingSession = sess.hasExisting == true,
 		isBuilding = isBuilding(n),
 		workers = state.workers[n.id] or tern.json.array(),
+		helpers = state.helpers[n.id] or tern.json.array(),
 		workersBelow = if not isExp then state.workersBelow[n.id] or tern.json.array() else tern.json.array(),
 		working = workingCount(state.workers[n.id]),
 		workingBelow = workingCount(state.workersBelow[n.id]),
@@ -714,6 +716,7 @@ local function fetchWorkers(state: State, cx: BlockCx)
 		local workers = if ok and type(decoded) == "table" and type(decoded.workers) == "table" then decoded.workers else {}
 		state.workersRaw = raw
 		state.workers = workers
+		state.helpers = if ok and type(decoded) == "table" and type(decoded.helpers) == "table" then decoded.helpers else {}
 		rollUpWorkers(state)
 		cx:render()
 	end)
@@ -1527,6 +1530,7 @@ tern.block.define("tree", {
 			busyId = nil,
 			workers = {},
 			workersBelow = {},
+			helpers = {},
 			agentChoice = nil,
 			choiceSeq = 0,
 			lastRetired = nil,

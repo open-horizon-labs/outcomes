@@ -212,7 +212,7 @@ local function renderWorker(parent: any, worker: any, name: string, duplicate: b
 	kit.el(btn, "i", "span", { class = "oc-worker-icon", svg = SVG_ARROW_R })
 end
 
-local function renderWorkers(parent: any, own: { any }, below: { any }?)
+local function renderWorkers(parent: any, own: { any }, below: { any }?, helpers: { any })
 	local pills = kit.el(parent, "workers", "div", { class = "oc-workers" })
 	local counts: { [string]: number } = {}
 	for _, group in { own, below } do
@@ -226,6 +226,16 @@ local function renderWorkers(parent: any, own: { any }, below: { any }?)
 			local name = workerName(w)
 			renderWorker(pills, w, name, counts[name] > 1)
 		end
+	end
+	-- A helper can be focused inside omp, but it is not a Tern pane or a target
+	-- for assignment, stage requests or review commands.
+	for _, helper in helpers do
+		local text = (if helper.working then "Building: " else "Unconfirmed: ") .. helper.name
+		kit.el(pills, "helper-" .. helper.run, "span", {
+			class = "oc-pill oc-worker oc-helper " .. (if helper.working then "oc-pill-ok" else "oc-pill-warn"),
+			text = text,
+			title = text .. " · Select the helper in the parent agent’s omp Agent Hub (Ctrl+S).",
+		})
 	end
 end
 
@@ -842,6 +852,7 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 	local needsDecision = n.needsAttention and not n.isClosed
 	local hasWorker = not n.isClosed and #n.workers > 0
 	local hasWorkersBelow = not n.isClosed and #n.workersBelow > 0
+	local hasHelpers = not n.isClosed and #n.helpers > 0
 	local showWorkflow = hasWorker and canRunWorkflow(n)
 
 	-- One state per node. The marker's colour carries it; its shape carries
@@ -882,8 +893,8 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 
 	local row = kit.el(branch, "row", "div", {
 		class = "oc-row" .. (if hasKids then " oc-row-parent" else "")
-			.. (if hasWorker or hasWorkersBelow then " oc-row-with-workers" else "")
-			.. (if not n.isClosed and #n.workers + #n.workersBelow > 2 then " oc-row-worker-stack" else ""),
+			.. (if hasWorker or hasWorkersBelow or hasHelpers then " oc-row-with-workers" else "")
+			.. (if not n.isClosed and #n.workers + #n.workersBelow + #n.helpers > 2 then " oc-row-worker-stack" else ""),
 		swipe = { right = "zoom", left = "agent" },
 		on = {
 			contextmenu = function(u, ev)
@@ -967,8 +978,8 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 		end
 	end
 
-	if hasWorker or hasWorkersBelow then
-		renderWorkers(row, n.workers, n.workersBelow)
+	if hasWorker or hasWorkersBelow or hasHelpers then
+		renderWorkers(row, n.workers, n.workersBelow, n.helpers)
 	end
 
 	if isProposed(n) then
@@ -1143,9 +1154,10 @@ local function renderFocusCard(parent: any, n: any, ui: PaneUI)
 		end
 	end
 
-	if not n.isClosed and #n.workers > 0 then
-		renderWorkers(actions, n.workers, nil)
-	elseif n.disposition ~= "rejected" and not asked then
+	if not n.isClosed and (#n.workers > 0 or #n.helpers > 0) then
+		renderWorkers(actions, n.workers, nil, n.helpers)
+	end
+	if (n.isClosed or #n.workers == 0) and n.disposition ~= "rejected" and not asked then
 		local primaryBtn = kit.el(actions, "agent", "button", {
 			class = "oc-btn oc-btn-primary",
 			disabled = isBusy,

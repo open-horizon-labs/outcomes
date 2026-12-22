@@ -119,6 +119,12 @@ agent to the step, so the tree shows who is building it. Set `execute` last on
 the step you are actually working on. In a bound omp session the stage also follows the
 newest `.oh/*.md` session file, read at the end of each turn.
 
+When a named `task` helper takes on building a step, put `[outcome-build:STEP_ID]`
+on the first line of **that item's task text**, replacing `STEP_ID` with the
+exact step being built. Keep the marker out of shared context and routine
+research or review tasks. The helper's running turn shows on that step without
+taking over your tab. Do not bind the helper or advance the stage to show activity.
+
 | Skill | Stage | Record on the step |
 |---|---|---|
 | `/aim` | `aim` | `edit --strategy` (the behaviour change and why), `edit --invalidation` (what would show the aim was wrong) |

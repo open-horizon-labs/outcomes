@@ -37,6 +37,8 @@ Tern shows them as five: **Aim**, **Problem** (the three problem stages), **Solu
 
 **Find the agent from the step.** Click a named agent pill to jump to that open Tern conversation without launching or moving it. The pill is green while the agent is working; a collapsed branch shows the individual workers below it too. A step in Build is highlighted even before its agent starts.
 
+**See delegated work.** When a named omp helper takes on a step, start its task text with `[outcome-build:STEP_ID]` on a line of its own, using the exact step ID. That step shows **Building: name** during the helper’s turn. A normal finish clears it; loss of contact shows **Unconfirmed** briefly instead. To talk to the helper, open the parent’s omp Agent Hub (`Ctrl+S` by default), select the helper and press `Enter`. It shares the tab, not the assignment.
+
 **A step starts knowing what was decided.** Link a step to its subject in wm3 (`outcomes edit STEP --concept KEY`; agents do this themselves) and its context pack, and **Open notes**, carry what wm3 knows about it and about the steps above: the description, what it connects to, and dated notes on earlier work. Needs `wm-here` from wm3; without it nothing changes.
 
 **Suggestions wait for your yes.** A step an agent suggests shows as **Proposed**, with **Accept**, **For later** and **No** on its row and card. It is left out of progress counts until you accept it; accepting a sub-step accepts the proposals above it. `outcomes promote STEP --disposition selected|deferred|rejected` does the same.

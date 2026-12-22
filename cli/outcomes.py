@@ -565,6 +565,39 @@ def _workers() -> Dict[str, List[Dict[str, Any]]]:
     return workers
 
 
+def _helper_activity(store: OutcomeStore) -> Dict[str, List[Dict[str, Any]]]:
+    """Local child turns, never session bindings. A missed stop must not stay green."""
+    directory = Path(str(default_sessions_path()) + ".helpers")
+    helpers: Dict[str, List[Dict[str, Any]]] = {}
+    if not directory.is_dir():
+        return helpers
+    root = str(store.root.resolve())
+    now = time.time()
+    for file in sorted(directory.glob("*.json")):
+        try:
+            age = now - file.stat().st_mtime
+            record = json.loads(file.read_text(encoding="utf-8"))
+            if not isinstance(record, dict) or record.get("store") != root:
+                continue
+            step, name, pid = record.get("step"), record.get("name"), record.get("pid")
+            if not isinstance(step, str) or not isinstance(name, str) or not isinstance(pid, int) or pid <= 0:
+                continue
+            # The child refreshes every 1.5s. Loss of the observer is not proof of completion.
+            working = 0 <= age < 5
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                working = False
+                if age >= 60:
+                    file.unlink(missing_ok=True)
+            if age < 60:
+                helpers.setdefault(step, []).append({"run": file.stem, "name": name, "working": working})
+        except (OSError, ValueError, OverflowError):
+            # Starts, exits and reads can race independently for each helper.
+            continue
+    return helpers
+
+
 def _live_worker(outcome_id: str, pane_id: str, session_id: str) -> Dict[str, Any]:
     panes = inspect_tern_panes()
     if _worker_owners(panes).get(pane_id) != outcome_id or panes[pane_id]["sessionId"] != session_id:
@@ -1695,7 +1728,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.cmd == "workers":
             workers = _workers()
             if args.json:
-                print(json.dumps({"workers": workers}))
+                print(json.dumps({"workers": workers, "helpers": _helper_activity(store)}))
             else:
                 for oid, bound in workers.items():
                     for worker in bound:

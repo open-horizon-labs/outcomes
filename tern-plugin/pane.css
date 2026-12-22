@@ -1193,6 +1193,12 @@
   min-width: 0;
 }
 
+.oc-helper {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .oc-worker-name {
   max-width: 23ch;
   min-width: 0;

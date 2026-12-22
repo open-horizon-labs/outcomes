@@ -25,6 +25,7 @@ import { spawn, spawnSync } from "node:child_process";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { computed, signal } from "@oh-my-pi/pi-tui";
 import { invokedStage, stageNote, stageOfSkillPath, type Stage } from "./stage-notes";
+import { observeHelperActivity } from "./helper-activity";
 
 interface SessionState {
 	hasExisting?: boolean;
@@ -182,6 +183,7 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 	const cliPath = process.env.OUTCOMES_CLI || path.resolve(__dirname, "..", "cli", "outcomes.py");
 	const hostId = process.env.OUTCOMES_HOST_ID || os.hostname();
 	const sessionsPath = process.env.OUTCOMES_SESSIONS || path.join(os.homedir(), ".outcomes", "sessions.json");
+	observeHelperActivity(pi, sessionsPath, storeDir);
 	const ternPane = (process.env.TERN_PANE || "").trim();
 	let activeOutcomeId = (process.env.OUTCOMES_ACTIVE_ID || "").trim();
 	let packPath = (process.env.OUTCOMES_PACK_PATH || "").trim();
@@ -920,7 +922,8 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		return {
 			message: {
 				customType: "outcome-context-pack",
-				content: `[Active Outcome Context Pack (${oid}) — align work to this S&T lineage:\n${text}\n]`,
+				content: `[Active Outcome Context Pack (${oid}) — align work to this S&T lineage:\n${text}\n]` +
+					`\nWhen handing an Outcomes step to a helper to build, start that item's task text with [outcome-build:STEP_ID] on its own line, replacing STEP_ID with the exact step being built. Name the helper. Do not tag routine research, reviews or shared context.`,
 				display: false,
 			},
 		};
