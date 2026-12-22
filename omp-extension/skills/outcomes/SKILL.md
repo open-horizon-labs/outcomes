@@ -93,6 +93,13 @@ Then bind the session so checkpoints and the stage follow it:
 cat "${OUTCOMES_PACK_PATH:-/dev/null}" 2>/dev/null || outcomes pack STEP_ID
 ```
 
+Where wm³ is installed, the pack also carries what was already decided about the
+step's subject (the concepts linked to it or to the steps above it). When it says
+none is linked and the step has a clear subject, find it with
+`wm-here search '{"query": "…"}'` and link it with
+`outcomes edit STEP_ID --concept KEY` without asking. Unlink a wrong one with
+`--concept ""`.
+
 The context pack holds the path from the root down to this step, its sub-steps,
 its stage, earlier challenges and the latest checkpoints. Work that does not
 serve the step's Strategy does not belong in this session: nest a new step or

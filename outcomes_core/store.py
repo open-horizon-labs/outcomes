@@ -723,6 +723,7 @@ class OutcomeStore:
         disposition: Optional[str] = None,
         oh_stage: Optional[str] = None,
         repos: Optional[List[Dict[str, Any]]] = None,
+        concept_refs: Optional[List[str]] = None,
         expected_revision: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Edit any S&T Step fields (S, T, N, Tactic Justification, Sufficiency, OH stage, repos) at any depth."""
@@ -741,6 +742,7 @@ class OutcomeStore:
             disposition=disposition,
             oh_stage=oh_stage,
             repos=repos,
+            concept_refs=concept_refs,
             expected_revision=expected_revision,
         )
 

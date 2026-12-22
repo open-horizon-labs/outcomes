@@ -1120,6 +1120,9 @@ local function renderFocusCard(parent: any, n: any, stages: { any }, ui: PaneUI)
 		if n.lastDecision and n.lastDecision ~= "" then
 			table.insert(rows, { k = "Last decision", v = n.lastDecision })
 		end
+		if n.subject and n.subject ~= "" then
+			table.insert(rows, { k = "wm³ subject", v = n.subject })
+		end
 		if n.repos and #n.repos > 0 then
 			table.insert(rows, { k = "Repos", v = table.concat(n.repos, ", ") })
 		end

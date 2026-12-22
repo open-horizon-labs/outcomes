@@ -45,6 +45,7 @@ from outcomes_core.hydration import (  # noqa: E402
 )
 from outcomes_core import flow  # noqa: E402
 from outcomes_core import record as step_record  # noqa: E402
+from outcomes_core.memory import earlier_decisions  # noqa: E402
 from outcomes_core.install import install  # noqa: E402
 from outcomes_core.project import BRANCH as PROJECT_BRANCH  # noqa: E402
 from outcomes_core.project import ProjectError, adopt_machine_store, project_store  # noqa: E402
@@ -995,6 +996,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_edit.add_argument("--status", default=None)
     p_edit.add_argument("--disposition", default=None)
     p_edit.add_argument(
+        "--concept", action="append", default=None,
+        help="wm3 concept key this step is about; repeat for more, replaces the list (\"\" clears it)",
+    )
+    p_edit.add_argument(
         "--repo",
         action="append",
         default=None,
@@ -1263,6 +1268,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 status=args.status,
                 disposition=args.disposition,
                 repos=None if args.repo is None else _parse_repo_specs(args.repo),
+                concept_refs=args.concept,
                 expected_revision=args.expected_revision,
             )
             print(json.dumps(res, indent=2) if args.json else f"Edited {args.id} (rev {res['revision']})")
@@ -1355,13 +1361,18 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0
 
         if args.cmd == "pack":
-            print(store.read_pack(args.id), end="")
+            pack = store.read_pack(args.id)
+            earlier = earlier_decisions(store, args.id)
+            print(f"{pack.rstrip()}\n\n{earlier}\n" if earlier else pack, end="")
             return 0
 
         if args.cmd == "record":
             folders = [e.get("cwd") for e in SessionRegistry(default_sessions_path()).for_outcome(args.id)]
             folders += WorktreeRegistry(default_registry_path()).outcome_paths(args.id)
             markdown = step_record.render_record(store, args.id, step_record.session_note_files(folders))
+            earlier = earlier_decisions(store, args.id, hint=False)
+            if earlier:
+                markdown = f"{markdown.rstrip()}\n\n{earlier}\n"
             path = str(step_record.write_record(store, args.id, markdown)) if args.write else None
             if args.json:
                 print(json.dumps({"path": path, "markdown": markdown}, indent=2))

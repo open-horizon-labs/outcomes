@@ -35,6 +35,8 @@ Tern shows them as five: **Aim**, **Problem** (the three problem stages), **Solu
 
 **Find the agent from the step.** Click a named agent pill to jump to that open Tern conversation without launching or moving it. The pill is green while the agent is working; a collapsed branch shows the individual workers below it too. A step in Build is highlighted even before its agent starts.
 
+**A step starts knowing what was decided.** Link a step to its subject in wm3 (`outcomes edit STEP --concept KEY`; agents do this themselves) and its context pack, and **Open notes**, carry what wm3 knows about it and about the steps above: the description, what it connects to, and dated notes on earlier work. Needs `wm-here` from wm3; without it nothing changes.
+
 **Suggestions wait for your yes.** A step an agent suggests shows as **Proposed**, with **Accept**, **For later** and **No** on its row and card. It is left out of progress counts until you accept it; accepting a sub-step accepts the proposals above it. `outcomes promote STEP --disposition selected|deferred|rejected` does the same.
 
 **Options stay in the tree.** **Not chosen** means an alternative was considered but not picked. It stays under **Show closed**, without counting as done. **For later** means the option was set aside to revisit.

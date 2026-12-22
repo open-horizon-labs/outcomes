@@ -861,11 +861,15 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		const oid = resolveOutcomeForCwd(ctx.cwd);
 		if (oid !== before) updateWidget(ctx);
 		if (!oid || oid === packSentFor) return;
-		let text = "";
-		try {
-			text = fs.readFileSync(packPath || path.join(storeDir, "packs", oid, "general.md"), "utf8").trim();
-		} catch {
-			return;
+		// `pack` adds what wm3 knows about the step's subject; the file alone is the fallback.
+		const built = runCli(["pack", oid]);
+		let text = built.ok ? built.stdout.trim() : "";
+		if (!text) {
+			try {
+				text = fs.readFileSync(packPath || path.join(storeDir, "packs", oid, "general.md"), "utf8").trim();
+			} catch {
+				return;
+			}
 		}
 		if (!text) return;
 		packSentFor = oid;
