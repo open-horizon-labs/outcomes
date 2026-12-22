@@ -1,15 +1,8 @@
-"""A project's outcomes live in its own repository.
+"""The project's shared tree is a commit history, not a code branch.
 
-The tree is kept on a branch of the repository called `outcomes`. It is committed
-like anything else in the repository and pushed and cloned with it, so "commit and
-push" covers it and another machine or person gets it from the same remote.
-
-It is a branch of its own, not files beside the code, because a step's state must
-be the same whichever code branch is checked out: files on code branches would
-give every branch its own version of the tree and fill code commits with status
-edits. Its working files are a linked worktree of the repository under
-`~/.outcomes/projects/`, so no code checkout ever sees them, and every checkout
-of the repository finds the same tree through the repository itself.
+The linked data worktree's HEAD names refs/outcomes/tree directly. This keeps
+normal commits, merges and the store path intact without putting the tree in
+branch listings or `git push --all`. Ordinary clones need an explicit fetch.
 """
 
 from __future__ import annotations
@@ -21,7 +14,8 @@ from typing import List, Optional, Tuple
 from .remote import StepFailed, _git, _git_ok, _save_uncommitted, merge_store
 from .store import OutcomeStore
 
-BRANCH = "outcomes"
+TREE_REF = "refs/outcomes/tree"
+_LEGACY = "refs/heads/outcomes"
 _REMOTE_REF = "refs/outcomes/remote"
 
 
@@ -30,10 +24,7 @@ class ProjectError(Exception):
 
 
 def project_store(path: Path) -> Optional[Path]:
-    """The folder holding the outcomes of the project `path` is in: the worktree of
-    its repository that has the `outcomes` branch checked out. The repository knows
-    it, so every checkout of it answers the same. None when the project keeps no
-    outcomes of its own, or `path` is in no repository."""
+    """Find the shared data worktree, including installations awaiting migration."""
     if not path.is_dir():
         return None
     listed = _git(path, "worktree", "list", "--porcelain", check=False)
@@ -41,8 +32,10 @@ def project_store(path: Path) -> Optional[Path]:
     for line in listed.splitlines():
         if line.startswith("worktree "):
             folder = line[len("worktree "):]
-        elif line == f"branch refs/heads/{BRANCH}" and folder and Path(folder).is_dir():
-            return Path(folder)
+        elif folder and line in (f"branch {TREE_REF}", f"branch {_LEGACY}"):
+            root = Path(folder)
+            if (root / ".revision").is_file() and (line == f"branch {TREE_REF}" or _is_tree(root, "HEAD")):
+                return root
     return None
 
 
@@ -60,39 +53,100 @@ def _new_folder(home: Path, name: str) -> Path:
     return next(c for c in candidates if not c.exists() or not any(c.iterdir()))
 
 
+def _is_tree(repo: Path, ref: str) -> bool:
+    # A code branch is allowed to be called "outcomes". Never adopt it on name alone.
+    return _git(repo, "show", f"{ref}:.revision", check=False).isdigit() and set(
+        _git(repo, "ls-tree", "--name-only", ref).splitlines()
+    ) <= {".revision", ".gitignore", "nodes", "checkpoints", "packs", "sufficiency"}
+
+
+def _fetch_trees(repo: Path, remote: str) -> Tuple[str, str]:
+    """Return the advertised project and legacy tips. Transport failure is not absence."""
+    listed = _git(repo, "ls-remote", "--refs", remote, TREE_REF, _LEGACY)
+    names = {line.split("\t")[1] for line in listed.splitlines()}
+    pairs = [(TREE_REF, _REMOTE_REF), (_LEGACY, _REMOTE_REF + "-legacy")]
+    specs = [f"+{src}:{dst}" for src, dst in pairs if src in names]
+    if specs:
+        _git(repo, "fetch", "-q", "--no-tags", remote, *specs)
+    tree = legacy = ""
+    if TREE_REF in names:
+        if not _is_tree(repo, _REMOTE_REF):
+            raise ProjectError(f"{remote} has an invalid Outcomes tree at {TREE_REF}.")
+        tree = _git(repo, "rev-parse", _REMOTE_REF)
+    if _LEGACY in names and _is_tree(repo, _REMOTE_REF + "-legacy"):
+        legacy = _git(repo, "rev-parse", _REMOTE_REF + "-legacy")
+    return tree, legacy
+
+
+def _migrate(store: OutcomeStore) -> None:
+    """Move the symbolic HEAD in place, without checking out files over local edits."""
+    root = store.root
+    ref = _git(root, "symbolic-ref", "HEAD")
+    if ref == TREE_REF:
+        return
+    if ref != _LEGACY or not _is_tree(root, ref):
+        raise ProjectError(f"{root} is not an Outcomes project worktree.")
+    head = _git(root, "rev-parse", "HEAD")
+    existing = _git(root, "rev-parse", "--verify", TREE_REF, check=False)
+    if existing and existing != head:
+        raise ProjectError(f"{TREE_REF} and {_LEGACY} differ locally. Reconcile the two histories before migrating.")
+    if not existing:
+        _git(root, "update-ref", TREE_REF, head, "")
+    _git(root, "symbolic-ref", "HEAD", TREE_REF)
+    _git(root, "update-ref", "-d", _LEGACY, head)
+
+
 def start(path: Path, *, home: Optional[Path] = None, adopt: Optional[Path] = None) -> Tuple[str, Path]:
     """Make the repository `path` is in keep its own outcomes. Returns how and where:
 
     - `already`: it does.
-    - `attached`: the branch was there without its working files (a fresh clone that
-      fetched every branch, or the folder was removed).
-    - `cloned`: the branch was on the remote; this machine now has it.
+    - `attached`: the tree was there without its working files.
+    - `cloned`: the tree was on the remote; this machine now has it.
     - `adopted`: the tree at `adopt` was brought in with its history.
     - `new`: an empty tree was started.
     """
     home = home or Path.home()
     existing = project_store(path)
-    if existing:
-        return "already", existing
-    repo = _repository(path)
-    dest = _new_folder(home, repo.name)
-    dest.parent.mkdir(parents=True, exist_ok=True)
     try:
+        if existing:
+            store = OutcomeStore(existing)
+            with store.exclusive():
+                _migrate(store)
+            return "already", existing
+        repo = _repository(path)
+        dest = _new_folder(home, repo.name)
+        dest.parent.mkdir(parents=True, exist_ok=True)
         _git(repo, "worktree", "prune")
         how = "attached"
-        if not _git_ok(repo, "show-ref", "--verify", "-q", f"refs/heads/{BRANCH}"):
-            if adopt is not None:
-                _git(repo, "fetch", "-q", str(adopt), f"HEAD:refs/heads/{BRANCH}")
-                how = "adopted"
-            elif _git_ok(repo, "fetch", "-q", "origin", f"refs/heads/{BRANCH}:refs/heads/{BRANCH}"):
-                how = "cloned"
-            else:
-                _git(repo, "worktree", "add", "-q", "--orphan", "-b", BRANCH, str(dest))
-                OutcomeStore(dest)  # lays the store out; the first commit is ours to make
+        legacy = ""
+        if _git_ok(repo, "show-ref", "--verify", "-q", TREE_REF):
+            if not _is_tree(repo, TREE_REF):
+                raise ProjectError(f"{TREE_REF} is not an Outcomes tree.")
+        elif _is_tree(repo, _LEGACY):
+            _git(repo, "worktree", "add", "-q", str(dest), "outcomes")
+            _migrate(OutcomeStore(dest))
+            return how, dest
+        elif adopt is not None:
+            _git(repo, "fetch", "-q", "--no-tags", str(adopt), f"HEAD:{TREE_REF}")
+            how = "adopted"
+        else:
+            tree = ""
+            if _git_ok(repo, "remote", "get-url", "origin"):
+                tree, legacy = _fetch_trees(repo, "origin")
+            if not tree and not legacy:
+                # Switch the unborn HEAD before the first commit: no branch is created.
+                _git(repo, "worktree", "add", "-q", "--orphan", "-b", "outcomes-init", str(dest))
+                _git(dest, "symbolic-ref", "HEAD", TREE_REF)
+                OutcomeStore(dest)
                 _git(dest, "add", "-A")
                 _git(dest, "commit", "-q", "-m", "Initialize outcomes store")
                 return "new", dest
-        _git(repo, "worktree", "add", "-q", str(dest), BRANCH)
+            _git(repo, "update-ref", TREE_REF, tree or legacy, "")
+            how = "cloned"
+        _git(repo, "worktree", "add", "-q", "--detach", str(dest), TREE_REF)
+        _git(dest, "symbolic-ref", "HEAD", TREE_REF)
+        if legacy and legacy != _git(repo, "rev-parse", TREE_REF):
+            merge_store(OutcomeStore(dest), legacy, "the legacy branch")
     except StepFailed as exc:
         raise ProjectError(str(exc)) from exc
     return how, dest
@@ -134,24 +188,27 @@ def share(store_dir: Path, *, push: bool = True, remote: str = "origin") -> Tupl
     try:
         if not _git(store_dir, "remote", "get-url", remote, check=False):
             raise ProjectError(f"The repository has no remote called {remote} to share its outcomes with.")
-        _save_uncommitted(store_dir)
+        theirs, legacy = _fetch_trees(store_dir, remote)
         store = OutcomeStore(store_dir)
-        before = _git(store_dir, "rev-parse", "HEAD")
-        theirs = ""
-        if _git_ok(store_dir, "fetch", "-q", remote, f"+refs/heads/{BRANCH}:{_REMOTE_REF}"):
-            theirs = _git(store_dir, "rev-parse", _REMOTE_REF)
-            merge_store(store, _REMOTE_REF, "the remote")
-        head = _git(store_dir, "rev-parse", "HEAD")
-        count = len(store.list_nodes(include_archived=True))
+        with store.exclusive():
+            _migrate(store)
+            _save_uncommitted(store_dir)
+            before = _git(store_dir, "rev-parse", "HEAD")
+            if theirs:
+                merge_store(store, theirs, "the remote")
+            if legacy and legacy != theirs:
+                merge_store(store, legacy, "the legacy branch")
+            head = _git(store_dir, "rev-parse", "HEAD")
+            count = len(store.list_nodes(include_archived=True))
         steps = f"{count} step{'' if count == 1 else 's'}"
         took = "brought in what the remote had; " if head != before else ""
         if not push:
-            return ("done" if head != before else "skipped"), (f"{took}{steps} here" if theirs else f"the remote has no outcomes yet; {steps} here")
+            return ("done" if head != before else "skipped"), (f"{took}{steps} here" if theirs or legacy else f"the remote has no outcomes yet; {steps} here")
         if head == theirs:
             return ("done" if head != before else "skipped"), f"{took}the remote has the same {steps}"
-        pushed = _git_ok(store_dir, "push", "-q", remote, f"{head}:refs/heads/{BRANCH}")
+        pushed = _git_ok(store_dir, "push", "-q", remote, f"{head}:{TREE_REF}")
         if not pushed:
             raise ProjectError(f"Could not push the outcomes to {remote}. If someone pushed in between, run this again.")
-        return "done", f"{took}pushed {steps} to {remote}, branch {BRANCH}"
+        return "done", f"{took}pushed {steps} to {remote} at {TREE_REF}"
     except StepFailed as exc:
         raise ProjectError(str(exc)) from exc

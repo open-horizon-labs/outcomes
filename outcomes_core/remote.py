@@ -707,7 +707,8 @@ git -C "$s" config receive.denyCurrentBranch updateInstead || exit 1
 if [ -n "$(git -C "$s" status --porcelain)" ]; then
   git -C "$s" add -A && git -C "$s" commit -q -m "outcomes: save before sync" || exit 1
 fi
-printf 'branch %s\n' "$(git -C "$s" symbolic-ref --short -q HEAD || echo main)"
+ref=$(git -C "$s" symbolic-ref -q HEAD) || exit 1
+printf 'ref %s\n' "$ref"
 printf 'head %s\n' "$(git -C "$s" rev-parse -q --verify HEAD)"
 '''
 
@@ -876,10 +877,10 @@ def sync_store(store: OutcomeStore, transport: Transport, ctx: HostContext, *, a
         if not prep.ok:
             raise StepFailed(f"Could not open the tree on {ctx.host} (~/{STORE_REL}): {prep.error}")
         info = _fields(prep.stdout)
-        host_head, branch = info.get("head", ""), info.get("branch") or "main"
+        host_head, target = info.get("head", ""), info["ref"]
         what = f"{ctx.host} had no tree yet"
         if host_head:
-            got = transport.fetch(root, [f"+refs/heads/{branch}:{ref}"], STORE_REL)
+            got = transport.fetch(root, [f"+{target}:{ref}"], STORE_REL)
             if not got.ok:
                 raise StepFailed(f"Could not read the tree on {ctx.host}: {got.error}")
             what = merge_store(store, ref, ctx.host)
@@ -888,7 +889,7 @@ def sync_store(store: OutcomeStore, transport: Transport, ctx: HostContext, *, a
         steps = f"{count} step{'' if count == 1 else 's'}"
         if local_head == host_head:
             return "skipped", f"the tree is the same on both machines ({steps})"
-        pushed = transport.push(root, [f"{local_head}:refs/heads/{branch}"], STORE_REL)
+        pushed = transport.push(root, [f"{local_head}:{target}"], STORE_REL)
         if pushed.ok:
             return "done", f"{what}; both machines now hold the same tree ({steps})"
         if attempt + 1 == attempts or not re.search(r"rejected|fetch first|non-fast-forward|stale", pushed.stderr):
@@ -1377,12 +1378,10 @@ def record_note(store: OutcomeStore, step_id: str, transport: Transport, ctx: Ho
     if notes and notes[-1].get("text") == text:
         return "skipped", f"the step already notes it continued on {ctx.host}"
     store.capture_or_steer(step_id, "note", text, source="outcomes-continue")
-    # Hand the note over too; when the host moved on meanwhile, the next run carries it.
-    head = _git(store.root, "rev-parse", "HEAD")
-    branch = _fields(transport.run(_STORE_PREP_SCRIPT, timeout=60).stdout).get("branch") or "main"
-    pushed = transport.push(store.root, [f"{head}:refs/heads/{branch}"], STORE_REL)
-    where = "on both machines" if pushed.ok else "here; it reaches the other machine on the next run"
-    return "done", f"noted '{text}' on the step {where}"
+    # Starting the agent can commit an assignment on the host. A direct push
+    # would race that commit; merge it just as we do on the outbound trip.
+    sync_store(store, transport, ctx)
+    return "done", f"noted '{text}' on the step on both machines"
 
 
 # -- Hosts come back after a reboot ----------------------------------------------

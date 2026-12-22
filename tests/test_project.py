@@ -1,4 +1,4 @@
-"""A project's outcomes live in its own repository, on a branch of their own."""
+"""Project trees share Git history without sharing the code branch namespace."""
 
 import os
 import subprocess
@@ -9,8 +9,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from outcomes_core.project import BRANCH, ProjectError, adopt_machine_store, project_store, share, start  # noqa: E402
-from outcomes_core.remote import HostContext, LocalHomeTransport, sync_store  # noqa: E402
+from outcomes_core.project import TREE_REF, ProjectError, adopt_machine_store, project_store, share, start  # noqa: E402
+from outcomes_core.remote import HostContext, LocalHomeTransport, record_note, sync_store  # noqa: E402
 from outcomes_core.store import OutcomeStore  # noqa: E402
 
 GIT_ENV = {
@@ -54,10 +54,10 @@ class ProjectStoreTests(unittest.TestCase):
         code_head = git(self.repo, "rev-parse", "main")
 
         OutcomeStore(store_dir).create_outcome("Ship the thing")
-        # The step is a commit on the repository's own outcomes branch ...
         self.assertEqual(self.titles(store_dir), ["Ship the thing"])
-        self.assertGreaterEqual(int(git(self.repo, "rev-list", "--count", BRANCH)), 2)
-        # ... and the code branch and its checkout know nothing of it.
+        self.assertGreaterEqual(int(git(self.repo, "rev-list", "--count", TREE_REF)), 2)
+        self.assertEqual(git(self.repo, "for-each-ref", "--format=%(refname)", "refs/heads"), "refs/heads/main")
+        # The code branch and its checkout know nothing of it.
         self.assertEqual(git(self.repo, "rev-parse", "main"), code_head)
         self.assertEqual(git(self.repo, "status", "--porcelain"), "")
         self.assertEqual(sorted(p.name for p in self.repo.iterdir()), [".git", "code.txt"])
@@ -80,6 +80,8 @@ class ProjectStoreTests(unittest.TestCase):
         self.assertEqual(share(store_dir)[0], "done")
         self.assertEqual(share(store_dir)[0], "skipped")  # nothing new: nothing to push
 
+        self.assertEqual(git(self.origin, "rev-parse", "refs/outcomes/tree"), git(store_dir, "rev-parse", "HEAD"))
+        self.assertEqual(git(self.origin, "for-each-ref", "--format=%(refname)", "refs/heads"), "refs/heads/main")
         elsewhere = self.clone("app-on-another-machine")
         other_home = self.root / "other-home"
         how, other_store = start(elsewhere, home=other_home)
@@ -101,6 +103,99 @@ class ProjectStoreTests(unittest.TestCase):
         self.assertEqual(share(here, push=False)[0], "done")
         self.assertEqual(self.titles(here), ["Common ground", "Made here", "Made there"])
 
+    def test_existing_branch_migrates_in_place_with_unpublished_and_divergent_edits(self) -> None:
+        old = self.home / ".outcomes" / "projects" / "app"
+        git(self.repo, "worktree", "add", "--orphan", "-b", "outcomes", str(old))
+        store = OutcomeStore(old)
+        store.create_outcome("Shared")
+        git(old, "push", "origin", "HEAD:refs/heads/outcomes")
+        published = git(old, "rev-parse", "HEAD")
+        _, other = start(self.clone("other"), home=self.root / "elsewhere")
+        self.assertEqual(git(other, "rev-parse", "HEAD"), published)
+        OutcomeStore(other).create_outcome("New client")
+        share(other)
+        store.create_outcome("Old client")
+        git(old, "push", "origin", "HEAD:refs/heads/outcomes")
+        last_old = git(old, "rev-parse", "HEAD")
+        _, fresh = start(self.clone("during-transition"), home=self.root / "fresh")
+        self.assertEqual(self.titles(fresh), ["New client", "Old client", "Shared"])
+        store.create_outcome("Unpublished")
+        local = git(old, "rev-parse", "HEAD")
+        self.assertEqual(project_store(self.repo), old)
+        self.assertEqual(start(self.repo, home=self.home), ("already", old))
+        self.assertEqual(git(old, "rev-parse", "HEAD"), local)
+        self.assertEqual(git(old, "symbolic-ref", "HEAD"), TREE_REF)
+        self.assertEqual(git(self.repo, "for-each-ref", "refs/heads/outcomes"), "")
+        share(old)
+        self.assertEqual(git(self.origin, "rev-parse", "refs/heads/outcomes"), last_old)
+        self.assertEqual(self.titles(old), ["New client", "Old client", "Shared", "Unpublished"])
+        git(self.origin, "merge-base", "--is-ancestor", local, TREE_REF)
+        git(self.origin, "update-ref", "-d", "refs/heads/outcomes", last_old)
+        share(other, push=False)
+        self.assertEqual(self.titles(other), self.titles(old))
+        OutcomeStore(other).create_outcome("After retirement")
+        share(other)
+        self.assertEqual(git(self.origin, "for-each-ref", "refs/heads/outcomes"), "")
+
+    def test_code_branch_named_outcomes_is_not_a_store(self) -> None:
+        git(self.repo, "switch", "-c", "outcomes")
+        git(self.repo, "push", "origin", "outcomes")
+        head = git(self.repo, "rev-parse", "HEAD")
+        self.assertIsNone(project_store(self.repo))
+        _, data = start(self.repo, home=self.home)
+        OutcomeStore(data).create_outcome("Own tree")
+        share(data)
+        self.assertEqual(git(self.origin, "rev-parse", "refs/heads/outcomes"), head)
+        self.assertEqual(git(self.repo, "status", "--porcelain"), "")
+        self.assertFalse((data / "code.txt").exists())
+
+    def test_invalid_remote_ref_does_not_replace_or_seed_a_tree(self) -> None:
+        _, here = start(self.repo, home=self.home)
+        OutcomeStore(here).create_outcome("Local")
+        git(self.origin, "update-ref", TREE_REF, "main")
+        with self.assertRaises(ProjectError):
+            share(here)
+        self.assertEqual(self.titles(here), ["Local"])
+        elsewhere = self.clone("elsewhere")
+        with self.assertRaises(ProjectError):
+            start(elsewhere, home=self.root / "elsewhere-home")
+        self.assertIsNone(project_store(elsewhere))
+        self.assertEqual(git(self.origin, "rev-parse", TREE_REF), git(self.origin, "rev-parse", "main"))
+
+    def test_unreachable_remote_is_not_an_empty_project(self) -> None:
+        git(self.repo, "remote", "set-url", "origin", str(self.root / "missing"))
+        with self.assertRaises(ProjectError):
+            start(self.repo, home=self.home)
+        self.assertIsNone(project_store(self.repo))
+        git(self.repo, "remote", "remove", "origin")
+        _, data = start(self.repo, home=self.home)
+        git(self.repo, "remote", "add", "origin", str(self.root / "missing"))
+        with self.assertRaises(ProjectError):
+            share(data, push=False)
+        with self.assertRaises(ProjectError):
+            share(data)
+
+    def test_swarm_updates_a_project_backed_receiver_without_creating_branches(self) -> None:
+        _, here = start(self.repo, home=self.home)
+        store = OutcomeStore(here)
+        step = store.create_outcome("Shared")["outcome"]["id"]
+        share(here)
+        home = self.root / "peer-home"
+        repo = self.clone("peer")
+        _, there = start(repo, home=home)
+        (home / ".outcomes" / "store").symlink_to(there)
+        transport = LocalHomeTransport(home, host="z")
+        ctx = HostContext("z", home=str(home))
+        store.create_outcome("From laptop")
+        sync_store(store, transport, ctx)
+        self.assertEqual(self.titles(there), ["From laptop", "Shared"])
+        OutcomeStore(there).create_outcome("From peer before note")
+        record_note(store, step, transport, ctx)
+        self.assertIn("From peer before note", self.titles(here))
+        self.assertEqual(OutcomeStore(there).get_node(step)["notes"][-1]["text"], "Continued on z")
+        self.assertEqual(git(there, "status", "--porcelain"), "")
+        self.assertEqual(git(repo, "for-each-ref", "--format=%(refname)", "refs/heads"), "refs/heads/main")
+
     def test_this_machines_tree_moves_into_the_repository_with_its_history(self) -> None:
         machine = self.home / ".outcomes" / "store"
         old = OutcomeStore(machine)
@@ -110,12 +205,12 @@ class ProjectStoreTests(unittest.TestCase):
         how, store_dir = adopt_machine_store(self.repo, machine, home=self.home)
         self.assertEqual(how, "adopted")
         self.assertEqual(self.titles(store_dir), ["Made before the move"])
-        self.assertEqual(int(git(self.repo, "rev-list", "--count", BRANCH)), commits)
+        self.assertEqual(int(git(self.repo, "rev-list", "--count", TREE_REF)), commits)
         # The old place still works for everything that knows it, and writes land in the repository.
         self.assertTrue(machine.is_symlink())
         OutcomeStore(machine).create_outcome("Made after the move")
         self.assertEqual(self.titles(project_store(self.repo)), ["Made after the move", "Made before the move"])
-        self.assertEqual(int(git(self.repo, "rev-list", "--count", BRANCH)), commits + 1)
+        self.assertEqual(int(git(self.repo, "rev-list", "--count", TREE_REF)), commits + 1)
         # The old folder is kept, and a second run is a no-op.
         self.assertTrue((self.home / ".outcomes" / "store.before-app" / "nodes").is_dir())
         self.assertEqual(adopt_machine_store(self.repo, machine, home=self.home), ("already", store_dir))
@@ -137,7 +232,7 @@ class ProjectStoreTests(unittest.TestCase):
         status, detail = sync_store(store, transport, HostContext("z", home=str(host_home)))
         self.assertEqual(status, "done", detail)
         self.assertEqual(self.titles(host_home / ".outcomes" / "store"), ["Ship the thing"])
-        # A step made on the other machine comes back into the repository's branch.
+        # A step made on the other machine comes back into the project tree.
         OutcomeStore(host_home / ".outcomes" / "store").create_outcome("Made on z")
         sync_store(store, transport, HostContext("z", home=str(host_home)))
         self.assertEqual(self.titles(store_dir), ["Made on z", "Ship the thing"])

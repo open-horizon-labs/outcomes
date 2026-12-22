@@ -72,7 +72,7 @@ A sub-step can be marked *selected* the moment it is chosen. What it does not ye
 
 ## Where the tree lives
 
-A project's outcomes live in its own repository, on a branch of their own called `outcomes`. They are committed there as you work and pushed and cloned with the repository, so they are as visible as the repository is: in a public repository, the tree and its notes are public once pushed.
+A project's outcomes live in its own repository at `refs/outcomes/tree`. Git keeps their commit history without adding a branch or tag to GitHub. The tree and its notes have the repository's visibility. A normal clone or code push doesn't transfer this ref; run `outcomes project init` after cloning and `outcomes project push` to share your changes.
 
 ```sh
 outcomes project            # where this repository's outcomes are kept
@@ -81,7 +81,9 @@ outcomes project push       # merge in what the remote has, then push
 outcomes project pull       # merge in what the remote has
 ```
 
-It is a separate branch, not files beside the code, so a step's state is the same whichever code branch is checked out and code commits stay free of status edits. Its working files are a linked worktree under `~/.outcomes/projects/NAME`; every checkout of the repository finds the same tree. Two machines that both changed the tree are merged step by step on `push` and `pull`, so neither loses what it recorded.
+Every checkout sees the same tree in a linked worktree under `~/.outcomes/projects/NAME`. Switching code branches doesn't change it. `push` and `pull` merge concurrent changes step by step.
+
+**Upgrading from the `outcomes` branch:** `init`, `push` and `pull` move an existing data worktree in place. Sync reads both histories during the transition and pushes only the new ref. Update each machine before retiring the old remote branch; an older client can recreate it. Verify the old tip is an ancestor of the published tree before deleting that branch. Never merge it into `main`.
 
 Run in a repository that keeps its own outcomes, the CLI uses that tree. Anywhere else it uses the computer's own tree at `~/.outcomes/store`. `outcomes project init --adopt` moves that tree into the repository you are in, history included, and leaves `~/.outcomes/store` as a link to it, so the pane, the `omp` plugin and `swarm continue` carry on unchanged.
 

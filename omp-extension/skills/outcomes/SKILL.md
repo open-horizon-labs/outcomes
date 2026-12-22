@@ -26,8 +26,9 @@ outcomes extension loaded you also have the `outcome_tree` tool (`list`,
 
 ## Where the tree lives
 
-Each project keeps its outcomes in its own repository, on a branch called
-`outcomes` (never on the code branches). `outcomes project` says where the tree
+Each project keeps its outcomes in its own repository at `refs/outcomes/tree`,
+outside branches and tags. After cloning, use `outcomes project init` to fetch
+the tree explicitly. `outcomes project` says where the tree
 for the repository you are in is kept. Run inside such a repository, every
 `outcomes` command uses that project's tree; elsewhere it uses the computer's
 own.
@@ -37,7 +38,7 @@ own.
 - The user says "push", "commit and push", or asks whether the outcomes are
   saved: the tree commits itself, so pushing is `outcomes project push` (it
   merges what the remote has first). Do it together with pushing the code.
-- The branch is as visible as the repository. Before the first push of a tree to
+- The tree is as visible as the repository. Before the first push of a tree to
   a public repository, tell the user its notes will be public and wait for
   their answer.
 

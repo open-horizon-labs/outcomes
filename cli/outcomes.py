@@ -49,8 +49,7 @@ from outcomes_core import flow  # noqa: E402
 from outcomes_core import record as step_record  # noqa: E402
 from outcomes_core.memory import earlier_decisions  # noqa: E402
 from outcomes_core.install import install  # noqa: E402
-from outcomes_core.project import BRANCH as PROJECT_BRANCH  # noqa: E402
-from outcomes_core.project import ProjectError, adopt_machine_store, project_store  # noqa: E402
+from outcomes_core.project import TREE_REF, ProjectError, adopt_machine_store, project_store  # noqa: E402
 from outcomes_core.project import share as share_project  # noqa: E402
 from outcomes_core.project import start as start_project  # noqa: E402
 from outcomes_core.remote import (  # noqa: E402
@@ -100,12 +99,12 @@ def _project_cmd(args: argparse.Namespace) -> int:
         how, store_dir = (adopt_machine_store(here, machine_store_dir()) if args.adopt else start_project(here))
         said = {
             "already": "This repository already keeps its own outcomes",
-            "attached": "This repository's outcomes branch is checked out again",
+            "attached": "This repository's outcomes tree is checked out again",
             "cloned": "Fetched this repository's outcomes from its remote",
             "adopted": f"Moved this computer's tree into this repository, history included; {machine_store_dir()} now leads here",
             "new": "This repository now keeps its own outcomes (none yet)",
         }[how]
-        print(f"{said}: branch {PROJECT_BRANCH}, files in {store_dir}")
+        print(f"{said}: {TREE_REF}, files in {store_dir}")
         return 0
     if store_dir is None:
         print(f"This folder's repository keeps no outcomes of its own; commands here use this computer's tree "
@@ -113,8 +112,8 @@ def _project_cmd(args: argparse.Namespace) -> int:
         return 0 if action == "status" else 1
     if action == "status":
         count = len(OutcomeStore(store_dir).list_nodes(include_archived=True))
-        print(f"This repository keeps its own outcomes: {count} step{'' if count == 1 else 's'} on branch "
-              f"{PROJECT_BRANCH}, files in {store_dir}. `outcomes project push` shares them through its remote.")
+        print(f"This repository keeps its own outcomes: {count} step{'' if count == 1 else 's'} in {store_dir}. "
+              f"`outcomes project push` shares them through {TREE_REF} on its remote.")
         return 0
     status, detail = share_project(store_dir, push=action == "push")
     print(f"{action}: {status} - {detail}")
@@ -1064,7 +1063,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_project = sub.add_parser("project", help="The outcomes of the repository you are in: where they are kept, start keeping them, push and pull them")
     project_sub = p_project.add_subparsers(dest="project_cmd")
     project_sub.add_parser("status", help="Say where this repository's outcomes are kept (the default)")
-    p_pinit = project_sub.add_parser("init", help="Keep this repository's outcomes in the repository, on a branch of their own")
+    p_pinit = project_sub.add_parser("init", help=f"Keep this repository's outcomes at {TREE_REF}, outside code branches")
     p_pinit.add_argument("--adopt", action="store_true", help="Move this computer's own tree into this repository, history included")
     project_sub.add_parser("push", help="Merge in what the repository's remote has of the outcomes, then push them")
     project_sub.add_parser("pull", help="Merge in what the repository's remote has of the outcomes")
