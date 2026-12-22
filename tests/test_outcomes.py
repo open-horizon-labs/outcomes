@@ -508,6 +508,100 @@ class OutcomeCoreTests(unittest.TestCase):
         self.assertFalse(new.exists())
         self.assertFalse(sessions.exists())
 
+    def test_worker_observation_keeps_detached_sightings_but_never_invents_idle(self) -> None:
+        from outcomes_core.observation import observe_workers, worker_scope
+
+        fake = self._fake_tern()
+        step = self.store.create_outcome("Shared work")["outcome"]["id"]
+        registry = SessionRegistry(self.root / "workers.json")
+        scope = worker_scope(self.store.root)
+        first = fake.with_name("inspect-first.json")
+        second = fake.with_name("inspect-2.json")
+        data = json.loads(first.read_text())
+        data["clients"] = [{"window": ""}]
+        first.write_text(json.dumps(data))
+        remote = json.loads(second.read_text())
+        remote["panes"][0]["working"] = True
+        second.write_text(json.dumps(remote))
+
+        def observe(*panes: str) -> dict:
+            payload = json.dumps({"request": scope, "panes": panes})
+            with mock.patch.dict(os.environ, TERN_BIN=str(fake)):
+                return observe_workers(self.store.root, registry.path, payload)
+
+        self.assertEqual(observe()["coverage"], "unavailable")
+        self.assertFalse(registry.path.exists())
+        for pid, key in ((102, ""), (201, "2")):
+            registry.record(step, pane_id=str(pid), session_id=self._pane_session_id(pid),
+                            store=self.store.root, window_key=key)
+        before = registry.path.read_bytes()
+        report = observe("102", "201")
+        self.assertEqual(report["coverage"], "complete")
+        self.assertEqual({w["paneId"] for w in report["workers"] if w["working"]}, {"102", "201"})
+        self.assertNotIn("/tmp/", json.dumps(report))
+        self.assertEqual(registry.path.read_bytes(), before)
+        remote["panes"][0]["working"] = False
+        second.write_text(json.dumps(remote))
+        self.assertIs(observe("201")["workers"][0]["working"], False)
+        del remote["panes"][0]["working"]
+        second.write_text(json.dumps(remote))
+        missing = observe("201")
+        self.assertEqual(missing["coverage"], "partial")
+        self.assertIsNone(missing["workers"][0]["working"])
+        second.unlink()
+        partial = observe("102", "201")
+        self.assertEqual(partial["coverage"], "partial")
+        self.assertEqual([w["paneId"] for w in partial["workers"]], ["102"])
+        self.assertEqual(observe()["workers"], [])
+        first.unlink()
+        self.assertEqual(observe("102")["coverage"], "unavailable")
+        self.assertFalse(fake.with_name("commands").exists())
+
+    def test_worker_observation_refuses_cross_project_and_reused_panes(self) -> None:
+        from outcomes_core.observation import observe_workers, worker_scope
+
+        fake = self._fake_tern()
+        step = self.store.create_outcome("Shared name")["outcome"]["id"]
+        other = OutcomeStore(self.root / "other")
+        other.create_outcome("Unrelated project", outcome_id=step)
+        scope = worker_scope(self.store.root)
+        registry = SessionRegistry(self.root / "sessions.json")
+
+        def observe(request: dict) -> dict:
+            payload = json.dumps({"request": request, "panes": ["102"]})
+            with mock.patch.dict(os.environ, TERN_BIN=str(fake)):
+                return observe_workers(self.store.root, registry.path, payload)
+
+        sid = self._pane_session_id(102)
+        registry.record(step, pane_id="102", session_id=sid, store=self.store.root, window_key="")
+        self.assertEqual(observe(scope)["workers"][0]["outcomeId"], step)
+        node = self.store.root / "nodes" / f"{step}.json"
+        original = node.read_bytes()
+        node.write_text(json.dumps({**json.loads(original), "createdAt": "2001-01-01T00:00:00Z"}))
+        self.assertEqual(observe(scope)["workers"], [])  # same project and id, different step
+        node.write_bytes(original)
+        for bad in (worker_scope(other.root), {**scope, "argv": ["focus", "102"]},
+                    {**scope, "op": "focus_worker"}, {**scope, "store": str(other.root)}):
+            self.assertEqual(observe(bad)["coverage"], "unavailable")
+        registry.record(step, pane_id="102", session_id=sid, store=other.root, window_key="")
+        self.assertEqual(observe(scope)["workers"], [])
+        registry.record(step, pane_id="102", session_id=self._pane_session_id(999),
+                        store=self.store.root, window_key="")
+        reused = observe(scope)
+        self.assertEqual(reused["coverage"], "partial")
+        self.assertEqual(reused["workers"], [])
+        new_step = self.store.create_outcome("Rebound")["outcome"]["id"]
+        registry.record(new_step, pane_id="102", session_id=sid, store=self.store.root, window_key="", exclusive=True)
+        self.assertEqual(observe(scope)["workers"], [])
+        self.assertEqual(observe(worker_scope(self.store.root))["workers"][0]["outcomeId"], new_step)
+        registry.record(step, pane_id="102", session_id=sid, store=self.store.root, window_key="")
+        ambiguous = observe(worker_scope(self.store.root))
+        self.assertEqual(ambiguous["coverage"], "partial")
+        self.assertEqual(ambiguous["workers"], [])
+        registry.path.write_text("not JSON")
+        self.assertEqual(observe(scope)["coverage"], "unavailable")
+        self.assertFalse(fake.with_name("commands").exists())
+
     def test_worker_activity_and_focus_follow_the_exact_bound_conversation(self) -> None:
         fake = self._fake_tern()
         a = self.store.create_outcome("Worker A")["outcome"]["id"]

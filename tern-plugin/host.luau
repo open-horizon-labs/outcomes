@@ -182,6 +182,35 @@ local function resolvePaths(): (string, string)
 	return cli, store
 end
 
+-- A connected window can ask for evidence, never supply a command or a store.
+tern.on("message", function(ev, _cx)
+	local request = ev.data
+	if type(request) ~= "table" or request.op ~= "observe_workers" then
+		return { coverage = "unavailable", reason = "unsupported request" }
+	end
+	local panes = tern.json.array()
+	for _, pane in tern.pane.list() do
+		table.insert(panes, tostring(pane.pane))
+	end
+	local cli, store = resolvePaths()
+	local input = tern.json.encode({ request = request, panes = panes })
+	if #input > 262144 then
+		return { coverage = "unavailable", reason = "request too large" }
+	end
+	tern.process.run({ "python3", "-B", cli, "--store", store, "--json", "worker-observation" },
+		{ stdin = input, timeout_ms = 2600 }, function(res)
+			if res.status == 0 then
+				local ok, report = pcall(tern.json.decode, res.stdout)
+				if ok and type(report) == "table" and type(report.coverage) == "string" then
+					ev:reply(report)
+					return
+				end
+			end
+			ev:reply({ coverage = "unavailable", reason = "worker check failed" })
+		end)
+	return nil
+end)
+
 local function friendlyError(stderr: string?, fallback: string): string
 	if string.find(stderr or "", "revision conflict", 1, true) then
 		return "Changed elsewhere; refreshed."

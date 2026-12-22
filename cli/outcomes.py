@@ -501,6 +501,8 @@ def _launch_omp(
             session_id=info.get("sessionId"),
             cwd=info["cwd"],
             exclusive=True,
+            store=store.root,
+            window_key=window_key,
         )
         store.request_assignment(outcome_id, pane_id=pane_id, session_id=info.get("sessionId") or "")
         payload = {
@@ -705,7 +707,8 @@ def _attach_agent_tab(store: OutcomeStore, outcome_id: str, pane_id: str, *, ack
             and (assignment.get("takenBy") or assignment.get("sessionId")) == tab["sessionId"]
             and not assignment.get("failedAt") and not assignment.get("unconfirmedAt")
         )
-        sess_reg.record(outcome_id, pane_id=pane_id, session_id=tab["sessionId"], cwd=tab["cwd"], exclusive=True)
+        sess_reg.record(outcome_id, pane_id=pane_id, session_id=tab["sessionId"], cwd=tab["cwd"],
+                        exclusive=True, store=store.root, window_key=pane.get("windowKey"))
         # An agent recording its own Build stage is not a user assigning work.
         if moved_from and _step_title(store, moved_from):
             store.cancel_assignment(moved_from, pane_id=pane_id)
@@ -1280,6 +1283,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_stabs.add_argument("--window", dest="window_key", default=None, help='Tern window key to look in ("" is the first window)')
 
     sub.add_parser("workers", help="Show live registered workers and whether they are working")
+    sub.add_parser("worker-scope", help="Identify the shared tree for a read-only worker check")
+    sub.add_parser("worker-observation", help="Check this host's registered workers for a scope on stdin")
     p_worker = sub.add_parser("focus-worker", help="Focus an exact existing worker without moving or starting it")
     p_worker.add_argument("id")
     p_worker.add_argument("pane_id")
@@ -1327,6 +1332,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_sw_move.add_argument("--chat-id", default="", help="Explicit Tether chat ID (auto-creates if omitted)")
 
     args = parser.parse_args(argv)
+    # Observation must not initialize a missing store or registry.
+    if args.cmd in ("worker-scope", "worker-observation"):
+        from outcomes_core.observation import observe_workers, worker_scope
+
+        root = Path(args.store).expanduser().resolve()
+        if args.cmd == "worker-scope":
+            result = worker_scope(root)
+        else:
+            result = observe_workers(root, default_sessions_path(), sys.stdin.read(262145))
+        print(json.dumps(result))
+        return 0
+
     store = OutcomeStore(args.store)
 
     try:
@@ -1468,6 +1485,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                     session_id=args.session_id or None,
                     cwd=args.cwd,
                     host_id=args.host_id,
+                    store=store.root,
                 )
             print(json.dumps(res, indent=2) if args.json else f"Checkpoint {res['checkpoint']['id']} (rev {res['revision']})")
             return 0
@@ -1482,6 +1500,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 tether_chat_id=args.tether_chat_id or None,
                 peer=args.peer or None,
                 exclusive=True,
+                store=store.root,
             )
             print(json.dumps(entry, indent=2) if args.json else f"Recorded session for {args.id}")
             return 0

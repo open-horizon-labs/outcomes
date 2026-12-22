@@ -176,6 +176,8 @@ class SessionRegistry:
         tether_chat_id: Optional[str] = None,
         peer: Optional[str] = None,
         exclusive: bool = False,
+        store: Optional[Path] = None,
+        window_key: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Record a pane, session or chat on a step.
 
@@ -244,6 +246,9 @@ class SessionRegistry:
                 "updatedAt": now,
             }
 
+        if pane_str and store is not None:
+            entry["store"] = str(store.resolve())
+            entry["windowKey"] = window_key if window_key is not None else os.environ.get("TERN_WINDOW_KEY", "")
         entries.insert(0, entry)
         sessions[outcome_id] = entries[:10]
         self._save(data)
@@ -441,29 +446,29 @@ def group_tabs_by_repo(tabs: List[Dict[str, Any]], repo_of: Any = repo_name_for_
     ]
 
 
+def inspect_tern_window(tbin: str, win_key: Optional[str], timeout: float) -> Optional[Dict[str, Any]]:
+    """Keep a failed inspection distinct from a successful empty window."""
+    cmd = [tbin, "inspect", "--json"]
+    if win_key is not None:
+        cmd.extend(["--window", win_key])
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+        if res.returncode == 0:
+            parsed = json.loads(res.stdout)
+            if isinstance(parsed, dict):
+                return parsed
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    return None
+
+
 def inspect_tern_panes(tern_bin: Optional[str] = None, timeout: float = 1.5) -> Dict[str, Dict[str, Any]]:
     """Query `tern inspect --json` across all connected windows and return pane_id -> metadata."""
     tbin = tern_bin or resolve_tern_bin()
     if not tbin:
         return {}
 
-    def _run_inspect(win_key: Optional[str] = None) -> Optional[Dict[str, Any]]:
-        cmd = [tbin, "inspect", "--json"]
-        if win_key is not None:
-            cmd.extend(["--window", win_key])
-        try:
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
-        except (OSError, subprocess.SubprocessError):
-            return None
-        if res.returncode != 0 or not res.stdout.strip():
-            return None
-        try:
-            parsed = json.loads(res.stdout)
-            return parsed if isinstance(parsed, dict) else None
-        except ValueError:
-            return None
-
-    first = _run_inspect(None)
+    first = inspect_tern_window(tbin, None, timeout)
     if not first:
         return {}
 
@@ -487,7 +492,7 @@ def inspect_tern_panes(tern_bin: Optional[str] = None, timeout: float = 1.5) -> 
             extra_windows.append(w)
 
     for w in extra_windows:
-        wdata = _run_inspect(w)
+        wdata = inspect_tern_window(tbin, w, timeout)
         if wdata:
             _parse_tern_inspect_payload(wdata, panes, w)
 

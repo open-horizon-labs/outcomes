@@ -120,6 +120,8 @@ Run it again any time; what is already there is left alone. `--dry-run` lists wh
 
 ## Install
 
+To check a connection, run **Check worker visibility** in Tern’s command palette. Each connected host with a compatible Outcomes plugin reports how many registered agents it can verify in this tree and how many are working. **Partial** means some bindings or activity could not be verified. **Unavailable** means the check failed, not that the host is idle. Sessions registered before this update may need to be bound again. The check does not switch tabs or start agents.
+
 From a checkout of this repository:
 
 ```sh
