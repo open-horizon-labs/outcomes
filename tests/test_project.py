@@ -1,6 +1,7 @@
 """Project trees share Git history without sharing the code branch namespace."""
 
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -63,6 +64,31 @@ class ProjectStoreTests(unittest.TestCase):
         self.assertEqual(sorted(p.name for p in self.repo.iterdir()), [".git", "code.txt"])
         self.assertEqual(start(self.repo, home=self.home), ("already", store_dir))
 
+    def test_missing_data_directory_can_be_reattached_with_unpublished_history(self) -> None:
+        _, data = start(self.repo, home=self.home)
+        OutcomeStore(data).create_outcome("Never pushed")
+        tip = git(data, "rev-parse", "HEAD")
+        shutil.rmtree(data)
+        git(self.repo, "worktree", "prune")
+        how, recovered = start(self.repo, home=self.home)
+        self.assertEqual(how, "attached")
+        self.assertEqual(git(recovered, "rev-parse", "HEAD"), tip)
+        self.assertEqual(self.titles(recovered), ["Never pushed"])
+        git(self.repo, "fsck", "--strict", "--no-dangling")
+
+    def test_intermediate_direct_head_is_repaired_without_rewriting_history(self) -> None:
+        data = self.root / "data"
+        git(self.repo, "worktree", "add", "--orphan", "-b", "outcomes", str(data))
+        OutcomeStore(data).create_outcome("Existing step")
+        tip = git(data, "rev-parse", "HEAD")
+        git(data, "update-ref", TREE_REF, tip)
+        git(data, "symbolic-ref", "HEAD", TREE_REF)
+        git(data, "update-ref", "-d", "refs/heads/outcomes", tip)
+        self.assertEqual(start(self.repo, home=self.home), ("already", data))
+        self.assertEqual(git(data, "rev-parse", "HEAD"), tip)
+        self.assertEqual(git(data, "branch", "--show-current"), "")
+        git(self.repo, "fsck", "--strict", "--no-dangling")
+
     def test_every_checkout_of_the_repository_has_the_same_tree(self) -> None:
         _, store_dir = start(self.repo, home=self.home)
         feature = self.root / "app-feature"
@@ -124,7 +150,9 @@ class ProjectStoreTests(unittest.TestCase):
         self.assertEqual(project_store(self.repo), old)
         self.assertEqual(start(self.repo, home=self.home), ("already", old))
         self.assertEqual(git(old, "rev-parse", "HEAD"), local)
-        self.assertEqual(git(old, "symbolic-ref", "HEAD"), TREE_REF)
+        self.assertEqual(git(old, "branch", "--show-current"), "")
+        self.assertEqual(git(self.repo, "rev-parse", TREE_REF), local)
+        git(self.repo, "fsck", "--strict", "--no-dangling")
         self.assertEqual(git(self.repo, "for-each-ref", "refs/heads/outcomes"), "")
         share(old)
         self.assertEqual(git(self.origin, "rev-parse", "refs/heads/outcomes"), last_old)
@@ -194,6 +222,7 @@ class ProjectStoreTests(unittest.TestCase):
         self.assertIn("From peer before note", self.titles(here))
         self.assertEqual(OutcomeStore(there).get_node(step)["notes"][-1]["text"], "Continued on z")
         self.assertEqual(git(there, "status", "--porcelain"), "")
+        git(repo, "fsck", "--strict", "--no-dangling")
         self.assertEqual(git(repo, "for-each-ref", "--format=%(refname)", "refs/heads"), "refs/heads/main")
 
     def test_this_machines_tree_moves_into_the_repository_with_its_history(self) -> None:

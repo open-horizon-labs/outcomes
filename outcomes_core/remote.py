@@ -707,7 +707,11 @@ git -C "$s" config receive.denyCurrentBranch updateInstead || exit 1
 if [ -n "$(git -C "$s" status --porcelain)" ]; then
   git -C "$s" add -A && git -C "$s" commit -q -m "outcomes: save before sync" || exit 1
 fi
-ref=$(git -C "$s" symbolic-ref -q HEAD) || exit 1
+if ! ref=$(git -C "$s" symbolic-ref -q HEAD); then
+  admin=$(git -C "$s" rev-parse --absolute-git-dir) || exit 1
+  ref=refs/outcomes/tree
+  test "$(git -C "$s" symbolic-ref -q "$ref")" = "worktrees/${admin##*/}/HEAD" || exit 1
+fi
 printf 'ref %s\n' "$ref"
 printf 'head %s\n' "$(git -C "$s" rev-parse -q --verify HEAD)"
 '''
@@ -889,7 +893,17 @@ def sync_store(store: OutcomeStore, transport: Transport, ctx: HostContext, *, a
         steps = f"{count} step{'' if count == 1 else 's'}"
         if local_head == host_head:
             return "skipped", f"the tree is the same on both machines ({steps})"
-        pushed = transport.push(root, [f"{local_head}:{target}"], STORE_REL)
+        # updateInstead updates a checked-out branch, but pushing straight to a
+        # symbolic data ref would move detached HEAD without updating the files.
+        incoming = f"refs/outcomes/incoming/{local_head}" if target == "refs/outcomes/tree" else target
+        pushed = transport.push(root, [f"{local_head}:{incoming}"], STORE_REL)
+        if pushed.ok and incoming != target:
+            pushed = transport.run(_PRELUDE + _GIT_IDENTITY + _vars(TIP=local_head, INCOMING=incoming) + r'''
+cd "$HOME/.outcomes/store" || exit 1
+trap 'git update-ref -d "$INCOMING" "$TIP"' EXIT
+test "$(git symbolic-ref -q HEAD)" = "" || exit 1
+git merge --ff-only -q "$TIP" || { echo "non-fast-forward" >&2; exit 1; }
+''', timeout=60)
         if pushed.ok:
             return "done", f"{what}; both machines now hold the same tree ({steps})"
         if attempt + 1 == attempts or not re.search(r"rejected|fetch first|non-fast-forward|stale", pushed.stderr):

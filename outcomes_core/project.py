@@ -1,8 +1,8 @@
 """The project's shared tree is a commit history, not a code branch.
 
-The linked data worktree's HEAD names refs/outcomes/tree directly. This keeps
-normal commits, merges and the store path intact without putting the tree in
-branch listings or `git push --all`. Ordinary clones need an explicit fetch.
+The local ref follows the data worktree's detached HEAD, not vice versa:
+Git requires a symbolic HEAD to point to a branch. The remote ref is an
+ordinary commit pointer. Ordinary clones need an explicit fetch.
 """
 
 from __future__ import annotations
@@ -27,16 +27,23 @@ def project_store(path: Path) -> Optional[Path]:
     """Find the shared data worktree, including installations awaiting migration."""
     if not path.is_dir():
         return None
-    listed = _git(path, "worktree", "list", "--porcelain", check=False)
-    folder: Optional[str] = None
-    for line in listed.splitlines():
-        if line.startswith("worktree "):
-            folder = line[len("worktree "):]
-        elif folder and line in (f"branch {TREE_REF}", f"branch {_LEGACY}"):
-            root = Path(folder)
-            if (root / ".revision").is_file() and (line == f"branch {TREE_REF}" or _is_tree(root, "HEAD")):
+    listed = _git(path, "worktree", "list", "--porcelain", "-z", check=False)
+    legacy = None
+    for record in listed.split("\0\0"):
+        fields = record.split("\0")
+        if not fields[0].startswith("worktree "):
+            continue
+        root = Path(fields[0][len("worktree "):])
+        if not (root / ".git").is_file() or not (root / ".revision").is_file():
+            continue
+        if "detached" in fields:
+            if _git(root, "symbolic-ref", "-q", TREE_REF, check=False) == _worktree_head(root):
                 return root
-    return None
+        elif f"branch {TREE_REF}" in fields:
+            return root
+        elif f"branch {_LEGACY}" in fields and _is_tree(root, "HEAD"):
+            legacy = root
+    return legacy
 
 
 def _repository(path: Path) -> Path:
@@ -78,22 +85,38 @@ def _fetch_trees(repo: Path, remote: str) -> Tuple[str, str]:
     return tree, legacy
 
 
+def _worktree_head(root: Path) -> str:
+    admin = Path(_git(root, "rev-parse", "--absolute-git-dir"))
+    if admin.parent.name != "worktrees":
+        raise ProjectError(f"{root} is not a linked Outcomes worktree.")
+    return f"worktrees/{admin.name}/HEAD"
+
+
+def _link(root: Path) -> None:
+    # The ref follows every commit, including those made by other processes.
+    # Keep Git from pruning its target if the data directory is temporarily absent.
+    target = _worktree_head(root)
+    if not Path(_git(root, "rev-parse", "--path-format=absolute", "--git-path", "locked")).exists():
+        _git(root, "worktree", "lock", "--reason", "Active Outcomes tree", str(root))
+    _git(root, "symbolic-ref", TREE_REF, target)
+
+
 def _migrate(store: OutcomeStore) -> None:
-    """Move the symbolic HEAD in place, without checking out files over local edits."""
+    """Detach the existing worktree without changing its index, files or history."""
     root = store.root
-    ref = _git(root, "symbolic-ref", "HEAD")
-    if ref == TREE_REF:
+    ref = _git(root, "symbolic-ref", "-q", "HEAD", check=False)
+    if not ref and _git(root, "symbolic-ref", "-q", TREE_REF, check=False) == _worktree_head(root):
         return
-    if ref != _LEGACY or not _is_tree(root, ref):
+    if ref not in (_LEGACY, TREE_REF) or not _is_tree(root, ref):
         raise ProjectError(f"{root} is not an Outcomes project worktree.")
     head = _git(root, "rev-parse", "HEAD")
     existing = _git(root, "rev-parse", "--verify", TREE_REF, check=False)
     if existing and existing != head:
         raise ProjectError(f"{TREE_REF} and {_LEGACY} differ locally. Reconcile the two histories before migrating.")
-    if not existing:
-        _git(root, "update-ref", TREE_REF, head, "")
-    _git(root, "symbolic-ref", "HEAD", TREE_REF)
-    _git(root, "update-ref", "-d", _LEGACY, head)
+    _git(root, "update-ref", "--no-deref", "HEAD", head)
+    _link(root)
+    if ref == _LEGACY:
+        _git(root, "update-ref", "-d", _LEGACY, head)
 
 
 def start(path: Path, *, home: Optional[Path] = None, adopt: Optional[Path] = None) -> Tuple[str, Path]:
@@ -116,6 +139,18 @@ def start(path: Path, *, home: Optional[Path] = None, adopt: Optional[Path] = No
         repo = _repository(path)
         dest = _new_folder(home, repo.name)
         dest.parent.mkdir(parents=True, exist_ok=True)
+        # If the data folder disappeared, first pin the last commit directly.
+        # Pruning the former worktree must not remove the only copy of its HEAD.
+        target = _git(repo, "symbolic-ref", "-q", "--no-recurse", TREE_REF, check=False)
+        if target:
+            if not target.startswith("worktrees/") or not target.endswith("/HEAD"):
+                raise ProjectError(f"Unexpected target for {TREE_REF}: {target}")
+            pointer = Path(_git(repo, "rev-parse", "--path-format=absolute", "--git-path", target[:-4] + "gitdir"))
+            old = Path(pointer.read_text(encoding="utf-8").rstrip("\n")).parent
+            if old.exists():
+                raise ProjectError(f"Inspect the existing Outcomes worktree in {old} before reattaching it.")
+            _git(repo, "update-ref", "--no-deref", TREE_REF, _git(repo, "rev-parse", TREE_REF))
+            _git(repo, "worktree", "unlock", str(old))
         _git(repo, "worktree", "prune")
         how = "attached"
         legacy = ""
@@ -134,17 +169,17 @@ def start(path: Path, *, home: Optional[Path] = None, adopt: Optional[Path] = No
             if _git_ok(repo, "remote", "get-url", "origin"):
                 tree, legacy = _fetch_trees(repo, "origin")
             if not tree and not legacy:
-                # Switch the unborn HEAD before the first commit: no branch is created.
                 _git(repo, "worktree", "add", "-q", "--orphan", "-b", "outcomes-init", str(dest))
-                _git(dest, "symbolic-ref", "HEAD", TREE_REF)
                 OutcomeStore(dest)
                 _git(dest, "add", "-A")
-                _git(dest, "commit", "-q", "-m", "Initialize outcomes store")
+                first = _git(dest, "commit-tree", _git(dest, "write-tree"), "-m", "Initialize outcomes store")
+                _git(dest, "update-ref", "--no-deref", "HEAD", first)
+                _link(dest)
                 return "new", dest
             _git(repo, "update-ref", TREE_REF, tree or legacy, "")
             how = "cloned"
         _git(repo, "worktree", "add", "-q", "--detach", str(dest), TREE_REF)
-        _git(dest, "symbolic-ref", "HEAD", TREE_REF)
+        _link(dest)
         if legacy and legacy != _git(repo, "rev-parse", TREE_REF):
             merge_store(OutcomeStore(dest), legacy, "the legacy branch")
     except StepFailed as exc:
