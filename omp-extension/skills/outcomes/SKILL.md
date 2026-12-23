@@ -214,66 +214,24 @@ outcomes archive STEP_ID                    # "drop", "remove", "archive": hidde
 
 ## 7. Keep going on another machine
 
-When the user says to keep going, continue, or move this work on or to another
-machine, find the step first: the bound step (`$OUTCOMES_ACTIVE_ID`), else
-`outcomes match-cwd "$PWD"`. Then run, with the machine name as they said it:
+Outcomes does not keep machines: Tether does. When the user says to keep going,
+continue, or move this work on or to another machine, find the step first: the
+bound step (`$OUTCOMES_ACTIVE_ID`), else `outcomes match-cwd "$PWD"`. Then:
 
 ```sh
-outcomes swarm continue STEP_ID --on MACHINE    # short form: outcomes continue STEP_ID --on MACHINE
+outcomes tether-swarm peers                  # the machines in the user's Tether Swarm
+outcomes tether-swarm move STEP_ID PEER      # ask Tether to move the step's chat there
 ```
 
-It prints one line per thing it does: reach the machine, set it up, bring over
-the tree, the work in progress and this conversation, and open the agent there
-in their Tern window. Pass those lines on as they are. It is safe to run again.
-When it prints a `tern remote attach` command instead of opening the agent,
-give the user that command to run in Tern.
+Both exist only where Tether is set up on this computer. Where `outcomes` does not
+know `tether-swarm`, say that moving a step to another machine needs Tether, and
+stop: do not copy the tree, the work or the conversation over by hand.
 
-An `ask:` line means the other machine needs the user, and you are the one who
-asks them. Nothing opened on their screen. Right away, say which machine it is
-for and what each approval does, and give them every address and code.
-
-Write each address out in full, exactly as the `ask:` line has it, on a line of
-its own. Never put it behind words such as "this link" or "open here", and never
-shorten it: where the user reads you, link text may show without its address,
-and then they have nothing to open. This holds in your reply and in any question
-or form tool you use to ask; in a form, put the address in its own preformatted
-block. Put a code next to the address it is entered at.
-
-    To sign MACHINE in to ChatGPT, open this address and approve:
-    https://auth.openai.com/oauth/authorize?client_id=...   (the whole address)
-
-    To let MACHINE use GitHub, open https://github.com/login/device
-    and enter the code AB12-CD34
-
-Any browser on any device works. The machine signs in by itself with logins of
-its own; nothing is copied. The rest of the move does not wait for this.
-
-A provider address is good for 5 minutes from the moment the command printed it,
-and an approval only counts for the address it was made at. So ask at once, say
-"within 5 minutes", and do nothing else first. If more than 5 minutes passed, or
-the user comes back to it later, run `outcomes swarm sign-in MACHINE` again and
-give them the new address; never send them back to an old one. A GitHub code is
-good for 15 minutes.
-
-When the user says they approved, run `outcomes swarm sign-in MACHINE` and pass
-on its line. If they give you an address or a code back (a provider's last page
-did not load, or showed a code), run
-`outcomes swarm sign-in MACHINE --answer WHAT=TEXT`, where WHAT is the name in
-the `ask:` line's `--answer` hint.
-
-If it says the other machine keeps a different tree, nothing was combined. Ask
-the user whether both are the same work; only then run it again with `--join`.
-
-If it stops at the first line because SSH was refused, tell the user that the
-one thing needed is for their SSH to get into that machine, and show the SSH
-error. For any other stop, relay the line that failed; it says what to do.
-
-To only get a machine ready, `outcomes swarm add MACHINE`. To use it from a
-phone, `outcomes swarm pair MACHINE` shows a code to scan (it works once, for
-10 minutes). `outcomes swarm machines` lists the machines a step can continue
-on: the ones that are ready, then the user's other computers, which are set up
-on first use. In Tern the same list is in each step's menu as "Continue on
-MACHINE".
+Tether moves the chat after its current turn, and the step then shows the peer it
+runs on. Setting a machine up, signing it in and adding it to the Swarm are
+Tether's: point the user there for those. The tree itself reaches another machine
+through the project's repository: `outcomes project push` here, `outcomes project
+init` there. In Tern the peers are in each step's menu as "Move to PEER with Tether".
 
 ## 8. Bring the tree up to date from this session
 

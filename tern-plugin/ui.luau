@@ -21,7 +21,7 @@ local st = {
 	composer = nil :: { mode: string, targetId: string, title: string, draft: string }?,
 	pendingMenuNode = nil :: any,
 	-- A step's agent button or menu waiting for the service to say which agent tabs
-	-- this window has and which machines there are (`model.agentChoice`, newer than `after`).
+	-- this window has and which Tether peers there are (`model.agentChoice`, newer than `after`).
 	agentAsk = nil :: { kind: string, node: any, anchor: string, coords: { x: number, y: number }?, after: number }?,
 	pendingConfirm = nil :: { act: string, id: string, title: string }?,
 	hoverCanvasId = "" :: string,
@@ -310,21 +310,15 @@ local function agentRows(n: any, tabs: { any }): { any }
 	return rows
 end
 
--- Menu rows for the machines a step can continue on (`machines`, from the service:
--- the ones that are ready, then new ones, then the ones that are off). One click does
--- the whole move, setting a new machine up on the way.
+-- Menu rows for the Tether peers a step's chat can move to (`machines`, from the
+-- service; none without Tether). One click asks Tether for the move.
 local function addMachineRows(rows: { any }, machines: { any })
 	if #machines == 0 then
 		return
 	end
 	table.insert(rows, "-")
 	for _, m in machines do
-		local label = "Continue on " .. m.name
-		if m.offline then
-			table.insert(rows, { id = "on:" .. m.target, label = label, keys = "offline", disabled = true })
-		else
-			table.insert(rows, { id = "on:" .. m.target, label = if m.new then label .. " (sets it up first)" else label })
-		end
+		table.insert(rows, { id = "on:" .. m.target, label = "Move to " .. m.name .. " with Tether" })
 	end
 end
 
@@ -362,10 +356,10 @@ local function openNodeMenu(
 end
 
 -- The agent button of a step that has an agent acts at once. Otherwise the service is
--- asked which agent tabs this window has (and, for the menu, which machines there
+-- asked which agent tabs this window has (and, for the menu, which Tether peers there
 -- are), and `answerAgentAsk` opens the menu when it answers:
 -- "pick" (the agent button) offers the tabs, or starts an agent when there are none;
--- "menu" is the step's whole menu with the tabs and the machines in it.
+-- "menu" is the step's whole menu with the tabs and the Tether peers in it.
 local function askAgent(ui: PaneUI, kind: "pick" | "menu", n: any, anchorKey: string, coords: { x: number, y: number }?)
 	if n.disposition == "rejected" or (kind == "pick" and isProposed(n)) then
 		return
@@ -412,7 +406,7 @@ local function handleMenuChoice(ui: PaneUI, choice: string)
 	elseif string.sub(choice, 1, 4) == "use:" then
 		ui.send("svc", "attach", n.id .. ":" .. string.sub(choice, 5))
 	elseif string.sub(choice, 1, 3) == "on:" then
-		ui.send("svc", "continue_on", n.id .. ":" .. string.sub(choice, 4))
+		ui.send("svc", "tether_move", n.id .. ":" .. string.sub(choice, 4))
 	elseif choice == "dissent" or choice == "review" or choice == "salvage" then
 		ui.send("svc", "advisory", choice .. ":" .. n.id)
 	elseif choice == "nest" then
@@ -1108,7 +1102,7 @@ local function renderFocusCard(parent: any, n: any, ui: PaneUI)
 		kit.el(card, "goal", "p", { class = "oc-card-goal", text = goal })
 	end
 
-	-- Where the step runs, once it has been continued on another machine
+	-- Where the step runs, once Tether moved its chat to another peer
 	if n.runningOn and n.runningOn ~= "" then
 		local where = kit.el(card, "where", "div", {})
 		kit.el(where, "on", "span", { class = "oc-pill oc-pill-muted", text = "Running on " .. n.runningOn })

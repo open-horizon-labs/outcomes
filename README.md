@@ -79,7 +79,7 @@ outcomes project pull
 
 **What readers see.** Anyone who can read the repository can read what you push: steps with their strategy, tactic, notes and verdicts. How your agents ran stays on your own machines: checkpoints, context packs, session and pane ids, local folders, and which machine a step continued on. Your own wording is not filtered, so read the preview.
 
-**Updating.** Installed through Tern: `tern plugin install github.com/open-horizon-labs/outcomes --force`. Running from a checkout: `git pull`, then `tern plugin reload outcomes`. For a machine Outcomes set up over SSH, update this computer, then run `outcomes swarm add HOST`; Tern refuses `--force` there because the plugin is linked.
+**Updating.** Installed through Tern: `tern plugin install github.com/open-horizon-labs/outcomes --force`. Running from a checkout: `git pull`, then `tern plugin reload outcomes`.
 
 **Upgrading from 0.6.1 or earlier.** Those versions published how your agents ran, too. If you pushed a tree with one, update every machine, then run `outcomes project push --replace-history` to leave only the current outcomes on the remote. GitHub can keep serving old commits to anyone who has their exact id.
 
@@ -87,7 +87,7 @@ outcomes project pull
 
 **Where trees live.** A project's tree is in its repository at `refs/outcomes/tree`, separate from code branches and tags. After every change it is also saved to `~/.outcomes/copies`: if you delete the checkout, run `outcomes project init` in a new one to bring its outcomes back, unpublished steps included.
 
-**Another machine.** To hand an active step to another machine over SSH, pick **Continue on …** in the step menu or run `outcomes continue STEP_ID --on studio`. Outcomes syncs the tree, uncommitted work, and conversation, then opens the agent on the remote host.
+**Another machine.** The tree travels with the repository: `outcomes project push` on one machine, `outcomes project init` on the other. Outcomes does not set machines up or move work between them; moving a step's conversation to another machine needs Tether (below).
 
 ## Custom integrations
 
@@ -102,7 +102,7 @@ The store is plain Git and every action is available through a headless JSON CLI
 Pairing Outcomes with our custom wm³ and Tether stack adds cross-machine memory, swarm orchestration, and a dedicated memory pane inside Tern:
 
 - **Prior decisions in context packs:** Tether and wm³ extract concepts, thoughts, and relationships across past sessions and machines. Linking a concept (`outcomes edit STEP_ID --concept KEY` via `wm-here`) pulls earlier decisions into the next agent’s context pack.
-- **Tether Swarm:** `outcomes tether-swarm peers` lists the machines in your Swarm, and `outcomes tether-swarm move STEP_ID PEER` moves a step’s Tether chat to one. The command appears only where Tether is set up: wm³ installed it on that computer, or `WMMM_TETHER` holds its address. `outcomes swarm` and **Continue on …** work over SSH and do not use Tether.
+- **Tether Swarm:** `outcomes tether-swarm peers` lists the machines in your Swarm, and `outcomes tether-swarm move STEP_ID PEER` moves a step’s Tether chat to one. The command appears only where Tether is set up: wm³ installed it on that computer, or `WMMM_TETHER` holds its address. In Tern the peers are in each step's menu as **Move to … with Tether**.
 - **Tether HTTP API:** Build custom clients, follow chats, and dispatch `omp`, Codex, or Pi turns across machines, or move idle neutral-workspace `omp` sessions between hosts.
 - **wm³ pane in Tern (requires Tether):** An example of the custom Tern integrations built on this stack, sitting beside Outcomes with **Map**, **Thoughts**, and **Named things** views.
 

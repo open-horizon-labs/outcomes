@@ -1,4 +1,4 @@
-"""Adversarial unit tests for N-level S&T Outcome Core, Hydration, Sessions, Tether, Dispatch, and CLI.
+"""Adversarial unit tests for N-level S&T Outcome Core, Hydration, Sessions, Tether, and CLI.
 
 Covers:
 - Arbitrary N-level S&T recursion (depth 0..N), ancestor spine, children_of, edit_step, recursive Context Packs
@@ -9,7 +9,6 @@ Covers:
 - SessionRegistry, live Tern pane resolution, and absolute `omp` binary discovery under restricted daemon PATH
 - Agent tabs of a Tern window from `tern inspect`, and handing one to a step (attach, move, checkpoint guard)
 - Direct Tether HTTP client (swarm peers, chat start, move) + graceful offline degradation
-- Local-first capability-tagged hardware dispatch + offline portable fallback
 """
 from __future__ import annotations
 
@@ -28,7 +27,6 @@ from typing import Any, Dict, List, Tuple
 from unittest import mock
 
 from outcomes_core import (
-    CapabilityHost,
     ConflictError,
     DirtyWorktreeError,
     OutcomeStore,
@@ -36,7 +34,6 @@ from outcomes_core import (
     TetherClient,
     ValidationError,
     WorktreeRegistry,
-    build_dispatch_plan,
     hydrate_outcome,
     inspect_tern_panes,
     step_showing,
@@ -1114,36 +1111,6 @@ class OutcomeCoreTests(unittest.TestCase):
         offline = TetherClient(base_url="http://127.0.0.1:1", timeout=0.3).status()
         self.assertFalse(offline["online"])
         self.assertEqual(offline["swarm"], [])
-
-    def test_capability_dispatch_local_first_remote_ssh_and_fallback(self) -> None:
-        hosts = [
-            CapabilityHost(
-                name="artium-vm",
-                ssh_target="artium@artium-codex-vm.ts.net",
-                capabilities=["macos-arm64", "xcode"],
-                single_slot_lock=True,
-                fallback_cmd="swift test --package-path app",
-                online=True,
-            ),
-            CapabilityHost(
-                name="gpu-box",
-                ssh_target="muness@9950x.ts.net",
-                capabilities=["linux-cuda"],
-                online=False,
-                fallback_cmd="pytest -m cpu",
-            ),
-        ]
-        p_local = build_dispatch_plan([], "pytest", hosts)
-        self.assertEqual(p_local.mode, "local")
-
-        p_mac = build_dispatch_plan(["macos-arm64", "xcode"], "xcodebuild test", hosts)
-        self.assertEqual(p_mac.mode, "remote-ssh")
-        self.assertEqual(p_mac.host.name, "artium-vm")
-        self.assertIn("Single-slot lock", p_mac.note)
-
-        p_gpu = build_dispatch_plan(["linux-cuda"], "python train.py", hosts)
-        self.assertEqual(p_gpu.mode, "local-fallback")
-        self.assertIn("pytest -m cpu", " ".join(p_gpu.command))
 
     def test_cli_repo_specs_keep_origins_that_contain_colons(self) -> None:
         cli = Path(__file__).resolve().parent.parent / "cli" / "outcomes.py"

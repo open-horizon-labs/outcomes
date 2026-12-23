@@ -24,21 +24,6 @@ from .hydration import (
     resolve_tern_bin,
     window_agent_tabs,
 )
-from .dispatch import (
-    CapabilityHost,
-    DispatchPlan,
-    build_dispatch_plan,
-    discover_hosts,
-)
-from .remote import (
-    LocalHomeTransport,
-    RunResult,
-    SshTransport,
-    StepFailed,
-    Transport,
-    add_host,
-    continue_on,
-)
 from .tether_client import (
     DEFAULT_TETHER_PORT,
     TetherClient,
@@ -48,32 +33,21 @@ from .tether_client import (
 )
 
 __all__ = [
-    "CapabilityHost",
     "ConflictError",
     "DEFAULT_TETHER_PORT",
     "DirtyWorktreeError",
-    "DispatchPlan",
     "HydrationError",
     "HydrationResult",
-    "LocalHomeTransport",
     "OutcomeError",
     "OutcomeStore",
-    "RunResult",
     "SessionRegistry",
-    "SshTransport",
-    "StepFailed",
     "TetherClient",
     "TetherError",
-    "Transport",
     "ValidationError",
     "VALID_DISPOSITIONS",
     "VALID_STANCES",
     "VALID_STATUSES",
     "WorktreeRegistry",
-    "add_host",
-    "build_dispatch_plan",
-    "continue_on",
-    "discover_hosts",
     "hydrate_outcome",
     "inspect_tern_panes",
     "step_showing",

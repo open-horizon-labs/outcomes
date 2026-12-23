@@ -15,7 +15,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
@@ -28,8 +28,6 @@ from outcomes_core import (  # noqa: E402
     TetherClient,
     TetherError,
     WorktreeRegistry,
-    build_dispatch_plan,
-    discover_hosts,
     hydrate_outcome,
     inspect_tern_panes,
     step_showing,
@@ -49,31 +47,12 @@ from outcomes_core import flow  # noqa: E402
 from outcomes_core import record as step_record  # noqa: E402
 from outcomes_core.hydration import OUTCOMES_PANE_PROGRAM  # noqa: E402
 from outcomes_core.memory import earlier_decisions  # noqa: E402
-from outcomes_core.install import install  # noqa: E402
+from outcomes_core.install import install, run_local  # noqa: E402
 from outcomes_core.copies import saved_copy  # noqa: E402
 from outcomes_core.project import TREE_REF, ProjectError, adopt_machine_store, project_store, repository_id  # noqa: E402
 from outcomes_core.project import preview as preview_project  # noqa: E402
 from outcomes_core.project import share as share_project  # noqa: E402
 from outcomes_core.project import start as start_project  # noqa: E402
-from outcomes_core.remote import (  # noqa: E402
-    HostContext,
-    SshTransport,
-    add_host,
-    continue_on,
-    list_machines,
-    list_tern_hosts,
-    pair_phone,
-    paired_phone_keys,
-    run_local,
-)
-from outcomes_core.signin import (  # noqa: E402
-    NAMES,
-    SignInState,
-    needed_sign_ins,
-    run_sign_ins,
-    summary,
-    waiting_on_user,
-)
 from outcomes_core.tether_client import local_peer_name, tether_enabled  # noqa: E402
 from outcomes_core.store import OH_ADVERSARIAL_KINDS, OH_STAGE_ORDER  # noqa: E402
 
@@ -92,7 +71,7 @@ def private_store_dir() -> Path:
 
 
 # Commands that work in a repository without a tree: they find or set up trees, or name a machine.
-_NEEDS_NO_TREE = {"project", "install", "match-cwd", "match-pane", "session-release", "showing", "swarm", "tether-swarm", "continue"}
+_NEEDS_NO_TREE = {"project", "install", "match-cwd", "match-pane", "session-release", "showing", "tether-swarm"}
 
 
 def store_for(folder: Path) -> Path:
@@ -203,10 +182,6 @@ def default_worktrees_root() -> Path:
 
 def default_repos_root() -> Path:
     return Path(os.environ.get("OUTCOMES_REPOS_ROOT", str(REPO_ROOT.parent))).expanduser().resolve()
-
-
-def default_hosts_config() -> Path:
-    return Path(os.environ.get("OUTCOMES_HOSTS", "~/.outcomes/hosts.json")).expanduser().resolve()
 
 
 def extension_path() -> Path:
@@ -842,178 +817,6 @@ def _enrich_snapshot(
     return snap
 
 
-def _step_printer(as_json: bool):
-    """One plain line per step as it happens; on stderr when stdout carries the JSON report."""
-    if as_json:
-        return lambda line: print(line, file=sys.stderr, flush=True)
-    return lambda line: print(line, flush=True)
-
-
-def _finish_report(report: Dict[str, Any], as_json: bool) -> int:
-    if as_json:
-        print(json.dumps(report, indent=2))
-    failed = report["failedStep"]
-    if failed:
-        print(f"Stopped at '{failed['step']}': {failed['detail']}", file=sys.stderr)
-        return 1
-    return 0
-
-
-def _continue_tab_cmd(store: OutcomeStore, step_id: str, host: str, *, tern_bin: str,
-                      window_key: Optional[str]) -> List[str]:
-    """The tern command that opens a tab running `swarm continue STEP --on HOST`: each
-    step shows there as it happens, the tab closes by itself when the move worked and
-    stays open with the reason when it did not. The tab does not run where the caller
-    does, so the interpreter, this file and the store are absolute."""
-    return [
-        tern_bin,
-        "new",
-        "tab",
-        *_tern_window_args(window_key),
-        "--",
-        sys.executable,
-        str(Path(__file__).resolve()),
-        "--store",
-        str(store.root),
-        "swarm",
-        "continue",
-        step_id,
-        "--on",
-        host,
-    ]
-
-
-def _continue_in_tern(store: OutcomeStore, args: argparse.Namespace, as_json: bool) -> int:
-    title = store.get_node(args.id)["title"]
-    tern_bin = resolve_tern_bin()
-    cmd = _continue_tab_cmd(store, args.id, args.host, tern_bin=tern_bin or "tern", window_key=args.window_key)
-    payload = {"outcomeId": args.id, "title": title, "host": args.host, "cmd": cmd}
-    if args.dry_run:
-        print(json.dumps(payload, indent=2))
-        return 0
-    if not tern_bin:
-        raise OutcomeError(
-            "Cannot open a Tern tab because `tern` was not found (checked TERN_BIN, PATH, ~/.local/bin/tern)."
-        )
-    res = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    if res.returncode != 0:
-        detail = res.stderr.strip() or res.stdout.strip() or f"exit {res.returncode}"
-        raise OutcomeError(f"Could not open a Tern tab to continue '{title}' on {args.host}: {detail}")
-    print(json.dumps(payload) if as_json else f"Continuing '{title}' on {args.host} in a new Tern tab")
-    return 0
-
-
-def _ssh_for(host: str) -> SshTransport:
-    """The connection to a machine named on the command line. A machine Tern knows is
-    reached at the address Tern stores for it (`user@fqdn`), so it needs no ssh config
-    entry; any other name is used as given."""
-    if "@" not in host:
-        for known in list_tern_hosts():
-            if known["name"] == host and known["address"]:
-                return SshTransport(known["address"])
-    return SshTransport(host)
-
-
-def _sign_in_state(host: str) -> SignInState:
-    return SignInState(Path(os.environ.get("OUTCOMES_SIGN_INS", "~/.outcomes/sign-in")).expanduser(), host)
-
-
-# How long a command a person watches waits for their approvals before it carries
-# on. The sign-ins keep waiting in the background either way.
-_WATCHED_WAIT = 180.0
-
-
-def _sign_ins(transport, ctx, emit, *, targets: Sequence[str] = (), wait: Optional[float] = None) -> Tuple[str, str]:
-    """The sign-in step: have the machine sign in by itself to what it lacks, say what
-    a person has to approve (`ask:` lines with the links), and report.
-
-    The sign-ins run in a process of their own, so this never waits on a person it
-    cannot reach. Run by an agent it returns as soon as the asks are known, for the
-    agent to pass them on in its reply; a later `swarm sign-in HOST` says how they
-    went. At a terminal the person is reading the lines, so it waits a while for them."""
-    host = ctx.host
-    state = _sign_in_state(host)
-    resumed = state.running()
-    if not resumed and not state.over():
-        needed, have = needed_sign_ins(transport, ctx, providers=targets)
-        if not needed:
-            state.clear()
-            return "skipped", have
-        state.begin(needed)
-        helper = subprocess.Popen(
-            [sys.executable, str(Path(__file__).resolve()), "swarm", "sign-in", host, "--run"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
-        )
-        state.set_pid(helper.pid)
-    if wait is None:
-        wait = _WATCHED_WAIT if sys.stdout.isatty() and not resumed else 0.0
-    if resumed and wait:
-        state.wait(state.over, wait)
-    state.wait(state.settled, 60)
-    asks = state.open_asks()
-    for ask in asks:
-        emit(f"ask: {ask.line()}")
-    if asks and wait and not resumed:
-        answered = waiting_on_user(f"Approve {len(asks)} sign-in{'s' if len(asks) != 1 else ''} for {host}: links in this tab")
-        try:
-            state.wait(state.over, wait)
-        finally:
-            answered()
-    if state.over() or not state.running():
-        results = state.results()
-        state.clear()
-        if not results:
-            return "skipped", f"warning: the sign-ins for {host} stopped before they could ask; run `outcomes swarm sign-in {host}`"
-        return summary(host, results)
-    waiting = ", ".join(NAMES.get(ask.id, ask.id) for ask in state.open_asks())
-    return "asked", (f"{host} waits for you to approve {waiting} at the links above, and carries on meanwhile; "
-                     f"`outcomes swarm sign-in {host}` says how it went")
-
-
-def _sign_in_cmd(args: argparse.Namespace) -> int:
-    """`outcomes swarm sign-in HOST [WHAT ...] [--answer WHAT=TEXT]`: begin what the
-    machine lacks, or pass an answer on and say how the ones under way went."""
-    state = _sign_in_state(args.host)
-    transport = _ssh_for(args.host)
-    ctx = HostContext(host=args.host)
-    if args.run:  # the process the sign-ins live in; started by `_sign_ins`
-        state.set_pid(os.getpid())
-        run_sign_ins(transport, ctx, state.needed(), announce=state.announce, pasted=state.pasted, finished=state.finished)
-        return 0
-    for item in args.answer or []:
-        what, given, text = item.partition("=")
-        if not given or not text.strip():
-            raise OutcomeError(f"--answer takes WHAT=TEXT, for example --answer {what or 'openai-codex'}=THE_ADDRESS")
-        if not state.running():
-            raise OutcomeError(f"No sign-in is under way for {args.host}. Run `outcomes swarm sign-in {args.host}` for new links.")
-        state.answer(what, text)
-    wait = args.wait if args.wait is not None else (90.0 if args.answer else None)
-    status, detail = _sign_ins(transport, ctx, _step_printer(False), targets=args.targets, wait=wait)
-    print(f"sign-in: {status} - {detail}", flush=True)
-    return 1 if detail.startswith("warning:") else 0
-
-
-def _continue_cmd(store: OutcomeStore, args: argparse.Namespace) -> int:
-    as_json = args.json or args.cmd_json
-    if args.tern:
-        return _continue_in_tern(store, args, as_json)
-    report = continue_on(
-        store,
-        args.id,
-        args.host,
-        _ssh_for(args.host),
-        source_repo=REPO_ROOT,
-        worktrees=WorktreeRegistry(default_registry_path()),
-        sessions=SessionRegistry(default_sessions_path()),
-        phone_keys=paired_phone_keys(),
-        sign_in=lambda transport, ctx: _sign_ins(transport, ctx, _step_printer(as_json)),
-        join_trees=args.join,
-        dry_run=args.dry_run,
-        emit=_step_printer(as_json),
-    )
-    return _finish_report(report, as_json)
-
-
 def _step_agent(store: OutcomeStore, outcome_id: str) -> Dict[str, Any]:
     """The agent working on a step now, as `resolve_session_state` sees it through Tern."""
     sess_reg = SessionRegistry(default_sessions_path())
@@ -1294,22 +1097,6 @@ def main(argv: Optional[List[str]] = None) -> int:
         help="With --tern: open the agent in a new Tern session of this name instead of a tab",
     )
 
-    def add_continue_args(p: argparse.ArgumentParser) -> None:
-        p.add_argument("id")
-        p.add_argument("--on", dest="host", required=True, help="[user@]HOST[:PORT] as your ssh knows it")
-        p.add_argument("--join", action="store_true", help="Combine this tree with the one that machine started on its own")
-        p.add_argument("--dry-run", action="store_true", help="Print the steps it would take; change nothing")
-        p.add_argument("--json", dest="cmd_json", action="store_true", help="Print the report as JSON")
-        p.add_argument("--tern", action="store_true", help="Run it in a new Tern tab that shows each step as it happens")
-        p.add_argument(
-            "--window",
-            dest="window_key",
-            default=None,
-            help='With --tern: Tern window key to open the tab in (the window that asked; "" is the first window)',
-        )
-
-    add_continue_args(sub.add_parser("continue", help="Short for `swarm continue`: keep going on a step on another machine"))
-
     p_stage = sub.add_parser("stage", help="Set or advance a step's Open Horizons workflow stage (aim -> ... -> ship)")
     p_stage.add_argument("id")
     p_stage.add_argument("stage", choices=[*OH_STAGE_ORDER, "next"])
@@ -1398,29 +1185,6 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     p_match = sub.add_parser("match-cwd", help="Resolve bound outcome id for a cwd (orphan detection)")
     p_match.add_argument("cwd", nargs="?", default=os.getcwd())
-
-    p_disp = sub.add_parser("dispatch-plan", help="Plan local vs Tailnet SSH execution for capability tags")
-    p_disp.add_argument("id")
-    p_disp.add_argument("remote_cmd")
-    p_disp.add_argument("--local-cap", action="append", default=[])
-    p_disp.add_argument("--fallback", default=None)
-
-    p_swarm = sub.add_parser("swarm", help="Your machines: list them, add one, continue a step on one, pair a phone")
-    swarm_sub = p_swarm.add_subparsers(dest="swarm_cmd")
-    swarm_sub.add_parser("machines", help="List the machines a step can continue on: ready ones, then your other computers")
-    p_sw_add = swarm_sub.add_parser("add", help="Make a machine your ssh reaches ready to continue steps on")
-    p_sw_add.add_argument("host", help="[user@]HOST[:PORT] as your ssh knows it")
-    p_sw_add.add_argument("--dry-run", action="store_true", help="Print the steps it would take; change nothing")
-    p_sw_add.add_argument("--json", dest="cmd_json", action="store_true", help="Print the report as JSON")
-    add_continue_args(swarm_sub.add_parser("continue", help="Keep going on a step on another machine: add it, then move the step there"))
-    p_sw_signin = swarm_sub.add_parser("sign-in", help="Have a machine sign in by itself to what this computer uses (omp's providers, GitHub) and say which links to open to approve; nothing is copied")
-    p_sw_signin.add_argument("host", help="[user@]HOST[:PORT] as your ssh knows it")
-    p_sw_signin.add_argument("targets", nargs="*", metavar="WHAT", help="Only these providers (default: everything this computer is signed in to and the machine is not)")
-    p_sw_signin.add_argument("--answer", action="append", metavar="WHAT=TEXT", help="Pass on what a sign-in's last page gave you: its address, or the code it showed")
-    p_sw_signin.add_argument("--wait", type=float, metavar="SECONDS", help="Wait this long for the approvals before reporting")
-    p_sw_signin.add_argument("--run", action="store_true", help=argparse.SUPPRESS)
-    p_sw_pair = swarm_sub.add_parser("pair", help="Show a code that pairs a phone with a machine (works once, for 10 minutes)")
-    p_sw_pair.add_argument("host", help="[user@]HOST[:PORT] as your ssh knows it")
 
     if tether_enabled():
         p_tether = sub.add_parser("tether-swarm", help="Tether Swarm: list its peers, move a step's Tether chat to one")
@@ -1698,9 +1462,6 @@ def main(argv: Optional[List[str]] = None) -> int:
                 session_name=args.session_name,
             )
 
-        if args.cmd == "continue":
-            return _continue_cmd(store, args)
-
         if args.cmd == "stage":
             res = store.set_oh_stage(
                 args.id,
@@ -1951,50 +1712,6 @@ def main(argv: Optional[List[str]] = None) -> int:
             reg = WorktreeRegistry(default_registry_path())
             oid = reg.match_outcome_for_cwd(args.cwd)
             print(json.dumps({"outcomeId": oid}) if args.json else (oid or ""))
-            return 0
-
-        if args.cmd == "dispatch-plan":
-            node = store.get_node(args.id)
-            hosts = discover_hosts(default_hosts_config())
-            plan = build_dispatch_plan(
-                node.get("capabilityTags", []),
-                args.remote_cmd,
-                hosts,
-                local_capabilities=args.local_cap,
-                fallback_cmd=args.fallback,
-            )
-            payload = {
-                "mode": plan.mode,
-                "requiredTags": plan.required_tags,
-                "host": plan.host.name if plan.host else None,
-                "command": plan.command,
-                "note": plan.note,
-            }
-            print(json.dumps(payload, indent=2) if args.json else f"[{plan.mode}] {plan.note}")
-            return 0
-
-        if args.cmd == "swarm":
-            if args.swarm_cmd == "continue":
-                return _continue_cmd(store, args)
-            if args.swarm_cmd == "add":
-                as_json = args.json or args.cmd_json
-                report = add_host(args.host, _ssh_for(args.host), source_repo=REPO_ROOT,
-                                  phone_keys=paired_phone_keys(),
-                                  sign_in=lambda transport, ctx: _sign_ins(transport, ctx, _step_printer(as_json)),
-                                  dry_run=args.dry_run, emit=_step_printer(as_json))
-                return _finish_report(report, as_json)
-            if args.swarm_cmd == "sign-in":
-                return _sign_in_cmd(args)
-            if args.swarm_cmd == "pair":
-                return pair_phone(_ssh_for(args.host))
-            machines = list_machines()
-            if args.json:
-                print(json.dumps({"machines": machines}, indent=2))
-                return 0
-            for m in machines:
-                state = "ready" if m["state"] == "ready" else "new, set up on first use"
-                reach = {True: "online", False: "offline", None: ""}[m["online"]]
-                print(f"{m['name']:28s} {state:25s} {reach:8s} {m['os'] or ''}".rstrip())
             return 0
 
         if args.cmd == "tether-swarm":

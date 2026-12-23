@@ -100,6 +100,7 @@ type State = {
 	revision: number,
 	here: string,
 	tetherOnline: boolean,
+	swarmPeers: { any },
 	nodes: { OutcomeNode },
 	byId: { [string]: OutcomeNode },
 	childrenByParent: { [string]: { OutcomeNode } },
@@ -109,7 +110,7 @@ type State = {
 	expanded: { [string]: boolean },
 	busyId: string?,
 	-- The latest answer to a pane asking which agent a step can use and, for its menu,
-	-- which machines it can continue on (see `offerAgentTabs`).
+	-- which Tether peers its chat can move to (see `offerAgentTabs`).
 	agentChoice: { seq: number, id: string, kind: string, tabs: { any }, machines: { any } }?,
 	choiceSeq: number,
 	-- The Tern window that last sent an event, and the open agent tabs serving the zoomed
@@ -636,15 +637,10 @@ local function requestNote(n: OutcomeNode): string
 	return ""
 end
 
--- `outcomes continue` leaves the note "Continued on <machine>"; while that is the
--- step's newest note, that machine is where the step runs.
-local function runningOn(n: OutcomeNode): string
-	local notes = n.notes
-	local last = if notes then notes[#notes] else nil
-	if type(last) == "table" and type(last.text) == "string" then
-		return string.match(last.text, "^Continued on (.+)$") or ""
-	end
-	return ""
+-- A step whose Tether chat was moved runs on that peer, not on this computer.
+local function runningOn(state: State, n: OutcomeNode): string
+	local peer = n.tetherPeer or n.peer or ""
+	return if peer ~= "" and peer ~= state.here then peer else ""
 end
 
 local function serializeNode(state: State, n: OutcomeNode, includeChildren: boolean, depth: number): any
@@ -712,7 +708,7 @@ local function serializeNode(state: State, n: OutcomeNode, includeChildren: bool
 		preferredHost = n.preferredHost or "",
 		subject = table.concat(n.conceptRefs or {}, ", "),
 		tetherPeer = n.tetherPeer or n.peer or "",
-		runningOn = runningOn(n),
+		runningOn = runningOn(state, n),
 		requestNote = requestNote(n),
 		countdown = n.request and n.request.countdown,
 		assignment = n.assignment,
@@ -959,6 +955,7 @@ refresh = function(state: State, cx: BlockCx, preferredZoomId: string?)
 			startCountdown(state, cx, decoded.now or 0)
 			state.here = type(decoded.here) == "string" and decoded.here or ""
 			state.tetherOnline = decoded.tetherOnline == true
+			state.swarmPeers = type(decoded.swarmPeers) == "table" and decoded.swarmPeers or {}
 			state.copyProblem = type(decoded.copyProblem) == "string" and decoded.copyProblem or ""
 			rebuildIndex(state)
 			rollUpWorkers(state)
@@ -1072,49 +1069,26 @@ local function answerAgentAsk(state: State, node: OutcomeNode, kind: "pick" | "m
 	state.agentChoice = { seq = state.choiceSeq, id = node.id, kind = kind, tabs = tabs, machines = machines }
 end
 
--- The machines a step can continue on, in the order its menu lists them: the ones Tern
--- knows, then the user's other computers that are on (set up on first use), then the
--- ones that are off. Read fresh for each menu; when the list does not come, or not
--- soon enough to keep a menu waiting, there are none.
+-- The Tether peers a step's chat can move to, as the last reading of the tree listed
+-- them. Without Tether there are none.
 local MACHINE_ROWS = 12
-local function readMachines(state: State, done: (machines: { any }) -> ())
-	tern.process.run(
-		{ "python3", state.cliPath, "--store", state.storePath, "--json", "swarm", "machines" },
-		{ timeout_ms = 1500 },
-		function(res)
-			local groups: { { any } } = { {}, {}, {} }
-			local ok, decoded = pcall(tern.json.decode, res.stdout)
-			if res.status == 0 and ok and type(decoded) == "table" and type(decoded.machines) == "table" then
-				for _, m in decoded.machines do
-					if type(m) == "table" and type(m.name) == "string" and type(m.target) == "string" and m.target ~= "" then
-						local offline = m.online == false
-						local new = m.state ~= "ready"
-						table.insert(groups[if offline then 3 elseif new then 2 else 1], {
-							name = clip(m.name, 44),
-							target = m.target,
-							new = new,
-							offline = offline,
-						})
-					end
-				end
-			end
-			local machines = tern.json.array()
-			for _, group in groups do
-				for _, m in group do
-					if #machines < MACHINE_ROWS then
-						table.insert(machines, m)
-					end
-				end
-			end
-			done(machines)
+local function tetherPeers(state: State): { any }
+	local machines = tern.json.array()
+	for _, p in state.swarmPeers do
+		if #machines == MACHINE_ROWS then
+			break
 		end
-	)
+		if type(p) == "table" and type(p.name) == "string" and p.name ~= "" and p.name ~= state.here then
+			table.insert(machines, { name = clip(p.name, 44), target = p.name })
+		end
+	end
+	return machines
 end
 
 -- A step with no agent of its own can take over an agent tab that is already open
 -- in the window that asked; the tabs are read fresh for each ask.
 -- "pick" is the agent button: with nothing to choose from it starts an agent at once.
--- "menu" is the step's menu, which only lists them, and the machines after them.
+-- "menu" is the step's menu, which only lists them, and the Tether peers after them.
 local function offerAgentTabs(state: State, node: OutcomeNode, kind: "pick" | "menu", cx: BlockCx, windowKey: string?)
 	if kind == "pick" then
 		if state.busyId == node.id then
@@ -1124,15 +1098,10 @@ local function offerAgentTabs(state: State, node: OutcomeNode, kind: "pick" | "m
 		cx:render()
 	end
 	local tabs = tern.json.array()
-	local machines = tern.json.array()
+	local machines = if kind == "menu" then tetherPeers(state) else tern.json.array()
 	-- The menu of a step with an agent of its own has no use for another tab's.
 	local wantTabs = kind == "pick" or not (node.session and node.session.hasLivePane)
-	local waiting = (if wantTabs then 1 else 0) + (if kind == "menu" then 1 else 0)
 	local function answered()
-		waiting -= 1
-		if waiting > 0 then
-			return
-		end
 		answerAgentAsk(state, node, kind, tabs, machines)
 		if kind == "pick" then
 			state.busyId = nil
@@ -1143,13 +1112,8 @@ local function offerAgentTabs(state: State, node: OutcomeNode, kind: "pick" | "m
 		end
 		cx:render()
 	end
-	if kind == "menu" then
-		readMachines(state, function(found)
-			machines = found
-			answered()
-		end)
-	end
 	if not wantTabs then
+		answered()
 		return
 	end
 	local argv = {
@@ -1186,36 +1150,21 @@ local function offerAgentTabs(state: State, node: OutcomeNode, kind: "pick" | "m
 	end)
 end
 
--- One click moves a step to another machine: a tab opens in the window that asked and
--- runs `outcomes swarm continue`, which sets the machine up if it is new, sends the
--- tree and the work, and starts the step's agent there. Each step shows in the tab as
--- it happens. When it worked the tab closes by itself and the machine's own window
--- opens with the agent; when it did not, the tab stays with the reason.
-local function continueOn(state: State, node: OutcomeNode, target: string, cx: BlockCx, windowKey: string?)
-	local argv = {
-		"python3",
-		state.cliPath,
-		"--store",
-		state.storePath,
-		"--json",
-		"swarm",
-		"continue",
-		node.id,
-		"--on",
-		target,
-		"--tern",
-	}
-	if windowKey then
-		table.insert(argv, "--window")
-		table.insert(argv, windowKey)
-	end
-	tern.process.run(argv, nil, function(res)
-		if res.status ~= 0 then
-			cx:toast("error", "Could not continue on " .. target, friendlyError(res.stderr, node.title))
-		else
-			cx:toast("info", "Continuing on " .. target .. "…", node.title)
+-- One click asks Tether to move the step's chat to another peer (`outcomes tether-swarm
+-- move`). Tether does the move itself, after the chat's current turn.
+local function moveWithTether(state: State, node: OutcomeNode, target: string, cx: BlockCx)
+	tern.process.run(
+		{ "python3", state.cliPath, "--store", state.storePath, "tether-swarm", "move", node.id, target },
+		nil,
+		function(res)
+			if res.status ~= 0 then
+				cx:toast("error", "Could not move to " .. target, friendlyError(res.stderr, node.title))
+				return
+			end
+			cx:toast("info", "Tether is moving this to " .. target, node.title)
+			refresh(state, cx, state.zoomId)
 		end
-	end)
+	)
 end
 
 -- Writes the step's whole story (`outcomes record --write`) to a file outside the tree
@@ -1736,6 +1685,7 @@ tern.block.define("tree", {
 			revision = -1,
 			here = "",
 			tetherOnline = false,
+			swarmPeers = {},
 			nodes = {},
 			byId = {},
 			childrenByParent = {},
@@ -1883,11 +1833,11 @@ tern.block.define("tree", {
 			if n then
 				launchSession(state, n, "new", cx, windowKey)
 			end
-		elseif action == "continue_on" then
+		elseif action == "tether_move" then
 			local id, target = string.match(val, "^([^:]+):(.+)$")
 			local n = id and state.byId[id] or nil
 			if n and target then
-				continueOn(state, n, target, cx, windowKey)
+				moveWithTether(state, n, target, cx)
 			end
 		elseif action == "attach" then
 			local id, paneId = string.match(val, "^([^:]+):(.+)$")

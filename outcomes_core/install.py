@@ -1,17 +1,50 @@
 """Install Outcomes from a checkout: the omp plugin, the Tern pane, the outcomes skill,
 and any missing Open Horizons workflow skills.
 
-One call sets up everything needed locally. The same outcomes skill link is made on
-every machine `outcomes swarm add` sets up.
+One call sets up everything needed on this computer.
 """
 
 from __future__ import annotations
 
+import subprocess
+from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Callable, List, Optional, Sequence, Tuple
 
 from .hydration import is_omp_plugin_linked
-from .remote import Runner
+
+
+@dataclass
+class RunResult:
+    status: int
+    stdout: str = ""
+    stderr: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return self.status == 0
+
+    @property
+    def error(self) -> str:
+        """The most telling line of what went wrong."""
+        text = (self.stderr or "").strip() or (self.stdout or "").strip()
+        lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+        return lines[-1] if lines else f"exit status {self.status}"
+
+
+Runner = Callable[[Sequence[str], float], RunResult]
+
+
+def run_local(argv: Sequence[str], timeout: float) -> RunResult:
+    """The default runner for the `tern`, `omp` and `git` calls an install makes."""
+    try:
+        res = subprocess.run(list(argv), capture_output=True, text=True, timeout=timeout,
+                             stdin=subprocess.DEVNULL, check=False)
+    except FileNotFoundError as exc:
+        return RunResult(127, "", f"{argv[0]}: not found ({exc})")
+    except subprocess.TimeoutExpired:
+        return RunResult(124, "", f"{argv[0]}: no answer within {int(timeout)}s")
+    return RunResult(res.returncode, res.stdout, res.stderr)
 
 SKILL_REL = Path("omp-extension") / "skills" / "outcomes"
 WORKFLOW_SKILLS = (

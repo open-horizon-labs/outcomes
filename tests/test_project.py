@@ -15,7 +15,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from outcomes_core.copies import saved_copy  # noqa: E402
 from outcomes_core.project import TREE_REF, ProjectError, adopt_machine_store, preview, project_store, share, start  # noqa: E402
 from outcomes_core.hydration import default_host_id  # noqa: E402
-from outcomes_core.remote import HostContext, LocalHomeTransport, record_note, sync_store  # noqa: E402
 from outcomes_core.store import OutcomeStore  # noqa: E402
 
 GIT_ENV = {
@@ -402,28 +401,6 @@ class ProjectStoreTests(unittest.TestCase):
         with self.assertRaises(ProjectError):
             share(data)
 
-    def test_swarm_updates_a_project_backed_receiver_without_creating_branches(self) -> None:
-        _, here = start(self.repo, home=self.home)
-        store = OutcomeStore(here)
-        step = store.create_outcome("Shared")["outcome"]["id"]
-        share(here, publish=True)
-        home = self.root / "peer-home"
-        repo = self.clone("peer")
-        _, there = start(repo, home=home)
-        (home / ".outcomes" / "store").symlink_to(there)
-        transport = LocalHomeTransport(home, host="z")
-        ctx = HostContext("z", home=str(home))
-        store.create_outcome("From laptop")
-        sync_store(store, transport, ctx)
-        self.assertEqual(self.titles(there), ["From laptop", "Shared"])
-        OutcomeStore(there).create_outcome("From peer before note")
-        record_note(store, step, transport, ctx)
-        self.assertIn("From peer before note", self.titles(here))
-        self.assertEqual(OutcomeStore(there).get_node(step)["notes"][-1]["text"], "Continued on z")
-        self.assertEqual(git(there, "status", "--porcelain"), "")
-        git(repo, "fsck", "--strict", "--no-dangling")
-        self.assertEqual(git(repo, "for-each-ref", "--format=%(refname)", "refs/heads"), "refs/heads/main")
-
     def test_this_machines_tree_moves_into_the_repository_with_its_history(self) -> None:
         machine = self.home / ".outcomes" / "store"
         old = OutcomeStore(machine)
@@ -450,21 +427,6 @@ class ProjectStoreTests(unittest.TestCase):
         with self.assertRaises(ProjectError):
             adopt_machine_store(self.repo, machine, home=self.home)
         self.assertFalse(machine.is_symlink())
-
-    def test_a_project_tree_still_reaches_other_machines_through_swarm(self) -> None:
-        _, store_dir = start(self.repo, home=self.home)
-        store = OutcomeStore(store_dir)
-        store.create_outcome("Ship the thing")
-        host_home = self.root / "host-home"
-        transport = LocalHomeTransport(host_home, host="z")
-        status, detail = sync_store(store, transport, HostContext("z", home=str(host_home)))
-        self.assertEqual(status, "done", detail)
-        self.assertEqual(self.titles(host_home / ".outcomes" / "store"), ["Ship the thing"])
-        # A step made on the other machine comes back into the project tree.
-        OutcomeStore(host_home / ".outcomes" / "store").create_outcome("Made on z")
-        sync_store(store, transport, HostContext("z", home=str(host_home)))
-        self.assertEqual(self.titles(store_dir), ["Made on z", "Ship the thing"])
-        self.assertEqual(git(self.repo, "status", "--porcelain"), "")
 
 
 if __name__ == "__main__":

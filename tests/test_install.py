@@ -9,8 +9,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from outcomes_core.install import WORKFLOW_SKILLS, WORKFLOW_SKILLS_REPO, install, link_skill  # noqa: E402
-from outcomes_core.remote import RunResult  # noqa: E402
+from outcomes_core.install import WORKFLOW_SKILLS, WORKFLOW_SKILLS_REPO, RunResult, install, link_skill  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 

@@ -14,8 +14,8 @@ from typing import Dict, List, Optional, Tuple
 
 from .copies import TREE_REF, origin_address, saved_copy
 from .public import new_text, public_file
-from .remote import StepFailed, _blob, _different_work, _git, _git_env, _git_ok, _save_uncommitted, merge_store
 from .store import OutcomeStore
+from .treemerge import StepFailed, _blob, _different_work, _git, _git_env, _git_ok, _save_uncommitted, merge_store
 
 _LEGACY = "refs/heads/outcomes"
 _REMOTE_REF = "refs/outcomes/remote"
