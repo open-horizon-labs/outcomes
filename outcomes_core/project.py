@@ -8,11 +8,13 @@ ordinary commit pointer. Ordinary clones need an explicit fetch.
 from __future__ import annotations
 
 import os
+import tempfile
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from .copies import TREE_REF, origin_address, saved_copy
-from .remote import StepFailed, _different_work, _git, _git_ok, _save_uncommitted, merge_store
+from .public import new_text, public_file
+from .remote import StepFailed, _blob, _different_work, _git, _git_env, _git_ok, _save_uncommitted, merge_store
 from .store import OutcomeStore
 
 _LEGACY = "refs/heads/outcomes"
@@ -257,20 +259,62 @@ def adopt_machine_store(path: Path, machine_store: Path, *, home: Optional[Path]
     return "adopted", dest
 
 
-def share(store_dir: Path, *, push: bool = True, publish: bool = False, remote: str = "origin") -> Tuple[str, str]:
-    """Bring in what the repository's remote has of the tree, merging step by step so
-    nothing either side recorded is lost, and (with `push`) send the result. A remote
-    without a tree gets its first one only with `publish`: it may be someone else's
-    repository. Returns a status (`done`, `skipped`) and a line."""
+def _public_files(store_dir: Path) -> Dict[str, bytes]:
+    listed = _git(store_dir, "ls-files", "-z").split("\0")
+    seen = ((path, public_file(path, (store_dir / path).read_bytes())) for path in listed if path)
+    return {path: content for path, content in seen if content is not None}
+
+
+def _public_tree(store_dir: Path) -> str:
+    """Write what readers get of the tree as a git tree and return its id."""
+    with tempfile.TemporaryDirectory() as tmp:
+        files = Path(tmp) / "files"
+        for path, content in _public_files(store_dir).items():
+            (files / path).parent.mkdir(parents=True, exist_ok=True)
+            (files / path).write_bytes(content)
+        env = {**_git_env(), "GIT_INDEX_FILE": str(Path(tmp) / "index")}
+        _git(store_dir, f"--work-tree={files}", "add", "-A", "-f", ".", env=env)
+        return _git(store_dir, "write-tree", env=env)
+
+
+def _remote_url(store_dir: Path, remote: str) -> str:
+    url = _git(store_dir, "remote", "get-url", remote, check=False)
+    if not url:
+        raise ProjectError(f"The repository has no remote called {remote} to share its outcomes with.")
+    return url
+
+
+def preview(store_dir: Path, *, remote: str = "origin") -> str:
+    """The text a push would show to readers of the remote who do not see it now."""
     try:
-        url = _git(store_dir, "remote", "get-url", remote, check=False)
-        if not url:
-            raise ProjectError(f"The repository has no remote called {remote} to share its outcomes with.")
+        url = _remote_url(store_dir, remote)
+        theirs, legacy = _fetch_trees(store_dir, remote)
+        found = [new_text(public_file(path, _blob(store_dir, theirs or legacy, path)), content)
+                 for path, content in _public_files(store_dir).items() if path.startswith("nodes/")]
+    except StepFailed as exc:
+        raise ProjectError(str(exc)) from exc
+    steps = [lines for lines in found if lines]
+    if not steps:
+        return f"A push would show readers of {url} nothing new."
+    body = "\n".join(line for lines in steps for line in lines)
+    return f"A push would show everyone who can read {url} this, in {len(steps)} step{'' if len(steps) == 1 else 's'}:\n{body}"
+
+
+def share(store_dir: Path, *, push: bool = True, publish: bool = False, replace_history: bool = False,
+          remote: str = "origin") -> Tuple[str, str]:
+    """Bring in what the repository's remote has of the tree, merging step by step so
+    nothing either side recorded is lost, and (with `push`) publish the result: what
+    `public_file` lets readers have, in a history of its own. A remote without a tree gets
+    its first one only with `publish`: it may be someone else's repository. With
+    `replace_history` the remote keeps no earlier version. Returns a status (`done`,
+    `skipped`) and a line."""
+    try:
+        url = _remote_url(store_dir, remote)
         theirs, legacy = _fetch_trees(store_dir, remote)
         if push and not publish and not theirs and not legacy:
             raise ProjectError(f"{url} has no outcomes yet, so nothing was pushed. Pushing shows these notes to everyone "
-                               "who can read that repository. If it is yours to publish in, run "
-                               "`outcomes project push --publish` once; otherwise keep them on this computer.")
+                               "who can read that repository; `outcomes project push --preview` prints them. If it is yours "
+                               "to publish in, run `outcomes project push --publish` once; otherwise keep them on this computer.")
         store = OutcomeStore(store_dir)
         with store.exclusive():
             _migrate(store)
@@ -278,20 +322,29 @@ def share(store_dir: Path, *, push: bool = True, publish: bool = False, remote: 
             store.keep_copy()
             before = _git(store_dir, "rev-parse", "HEAD")
             if theirs:
-                merge_store(store, theirs, "the remote")
+                merge_store(store, theirs, "the remote", public_file)
             if legacy and legacy != theirs:
-                merge_store(store, legacy, "the legacy branch")
+                merge_store(store, legacy, "the legacy branch", public_file)
             head = _git(store_dir, "rev-parse", "HEAD")
             count = len(store.list_nodes(include_archived=True))
+            tree = _public_tree(store_dir) if push else ""
         steps = f"{count} step{'' if count == 1 else 's'}"
         took = "brought in what the remote had; " if head != before else ""
         if not push:
             return ("done" if head != before else "skipped"), (f"{took}{steps} here" if theirs or legacy else f"the remote has no outcomes yet; {steps} here")
-        if head == theirs:
+        # The revision also counts changes readers do not get, so it alone is no news to them.
+        if theirs and not replace_history and _git_ok(store_dir, "diff", "--quiet", theirs, tree, "--", ".", ":(exclude).revision"):
             return ("done" if head != before else "skipped"), f"{took}the remote has the same {steps}"
-        pushed = _git_ok(store_dir, "push", "-q", remote, f"{head}:{TREE_REF}")
-        if not pushed:
+        parent = ["-p", theirs] if theirs and not replace_history else []
+        published = _git(store_dir, "commit-tree", tree, *parent, "-m", f"Publish {steps}")
+        # The lease is on what was merged above: a push made in between is never overwritten.
+        if not _git_ok(store_dir, "push", "-q", f"--force-with-lease={TREE_REF}:{theirs}", remote, f"{published}:{TREE_REF}"):
             raise ProjectError(f"Could not push the outcomes to {remote}. If someone pushed in between, run this again.")
-        return "done", f"{took}pushed {steps} to {remote} at {TREE_REF}"
+        with store.exclusive():
+            # The next merge compares with what was published here.
+            _git(store_dir, "merge", "-q", "-s", "ours", "--no-ff", "--allow-unrelated-histories",
+                 "-m", "outcomes: published", published)
+            store.keep_copy()
+        return "done", f"{took}pushed {steps} to {remote} at {TREE_REF}" + (", replacing its history" if replace_history else "")
     except StepFailed as exc:
         raise ProjectError(str(exc)) from exc

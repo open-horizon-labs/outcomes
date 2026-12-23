@@ -13,7 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from outcomes_core.copies import saved_copy  # noqa: E402
-from outcomes_core.project import TREE_REF, ProjectError, adopt_machine_store, project_store, share, start  # noqa: E402
+from outcomes_core.project import TREE_REF, ProjectError, adopt_machine_store, preview, project_store, share, start  # noqa: E402
 from outcomes_core.hydration import default_host_id  # noqa: E402
 from outcomes_core.remote import HostContext, LocalHomeTransport, record_note, sync_store  # noqa: E402
 from outcomes_core.store import OutcomeStore  # noqa: E402
@@ -242,13 +242,77 @@ class ProjectStoreTests(unittest.TestCase):
         self.assertEqual(share(store_dir, publish=True)[0], "done")
         self.assertEqual(share(store_dir)[0], "skipped")  # nothing new: nothing to push
 
-        self.assertEqual(git(self.origin, "rev-parse", "refs/outcomes/tree"), git(store_dir, "rev-parse", "HEAD"))
         self.assertEqual(git(self.origin, "for-each-ref", "--format=%(refname)", "refs/heads"), "refs/heads/main")
         elsewhere = self.clone("app-on-another-machine")
         other_home = self.root / "other-home"
         how, other_store = start(elsewhere, home=other_home)
         self.assertEqual(how, "cloned")
         self.assertEqual(self.titles(other_store), ["Ship the thing"])
+
+    def with_traces(self, store_dir: Path) -> str:
+        store = OutcomeStore(store_dir)
+        step = store.create_outcome("Ship it", strategy="Written for readers",
+                                    repos=[{"name": "app", "origin": str(self.origin), "localPath": "/secret/folder"}])["outcome"]["id"]
+        store.capture_or_steer(step, "note", "A note for readers", source="pc-plugin")
+        store.capture_or_steer(step, "note", "Continued on secret-host", source="outcomes-continue")
+        store.record_checkpoint(step, session_id="secret-session", host_id="secret-host", cwd="/secret/folder",
+                                last_decision="secret reply line")
+        store.request_assignment(step, pane_id="secret-pane", session_id="secret-session")
+        return step
+
+    def published(self) -> str:
+        """Everything reachable on the remote: every version of every file, and the commit messages."""
+        revs = git(self.origin, "rev-list", "--objects", TREE_REF).split("\n")
+        return "\n".join(git(self.origin, "cat-file", "-p", line.split(" ")[0]) for line in revs)
+
+    def test_readers_get_what_was_written_and_no_traces_of_how_agents_ran(self) -> None:
+        _, here = start(self.repo, home=self.home)
+        step = self.with_traces(here)
+        shown = preview(here)
+        self.assertIn("A note for readers", shown)
+        self.assertNotIn("secret", shown)
+        self.assertEqual(git(self.origin, "for-each-ref", "refs/outcomes"), "")
+        share(here, publish=True)
+        self.assertIn("A note for readers", self.published())
+        self.assertNotIn("secret", self.published())
+        self.assertIn("nothing new", preview(here))
+        # A checkpoint is no news to readers.
+        OutcomeStore(here).record_checkpoint(step, session_id="secret-session", host_id="secret-host")
+        self.assertEqual(share(here)[0], "skipped")
+
+        _, there = start(self.clone("app-there"), home=self.root / "there-home")
+        OutcomeStore(there).capture_or_steer(step, "note", "Added there", source="pc-plugin")
+        self.assertIn("Added there", preview(there))
+        share(there)
+        share(here)
+        mine = OutcomeStore(here)
+        self.assertEqual([n["text"] for n in mine.get_node(step)["notes"]],
+                         ["A note for readers", "Continued on secret-host", "Added there"])
+        self.assertEqual(mine.get_node(step)["repos"][0]["localPath"], "/secret/folder")
+        self.assertEqual(mine.get_node(step)["assignment"]["paneId"], "secret-pane")
+        self.assertEqual(len(mine.list_checkpoints(step)), 2)
+        self.assertNotIn("secret", self.published())
+
+    def test_traces_published_before_can_be_retired_without_losing_them_here(self) -> None:
+        _, here = start(self.repo, home=self.home)
+        step = self.with_traces(here)
+        git(here, "push", "-q", "origin", f"HEAD:{TREE_REF}")  # as version 0.6.1 did
+        _, there = start(self.clone("app-there"), home=self.root / "there-home")
+        self.assertEqual(len(OutcomeStore(there).list_checkpoints(step)), 1)
+        share(here)
+        self.assertIn("secret", self.published())  # the earlier versions still have them
+        share(there, push=False)
+        self.assertEqual(share(here, replace_history=True)[0], "done")
+        self.assertNotIn("secret", self.published())
+        OutcomeStore(there).capture_or_steer(step, "note", "Added there", source="pc-plugin")
+        share(there)
+        share(here, push=False)
+        for tree in (here, there):
+            store = OutcomeStore(tree)
+            self.assertEqual(len(store.list_checkpoints(step)), 1)
+            self.assertEqual(store.get_node(step)["repos"][0]["localPath"], "/secret/folder")
+            self.assertEqual(store.get_node(step)["notes"][-1]["text"], "Added there")
+        self.assertNotIn("secret", self.published())
 
     def test_two_machines_changing_the_tree_both_keep_their_steps(self) -> None:
         _, here = start(self.repo, home=self.home)
@@ -293,7 +357,6 @@ class ProjectStoreTests(unittest.TestCase):
         share(old)
         self.assertEqual(git(self.origin, "rev-parse", "refs/heads/outcomes"), last_old)
         self.assertEqual(self.titles(old), ["New client", "Old client", "Shared", "Unpublished"])
-        git(self.origin, "merge-base", "--is-ancestor", local, TREE_REF)
         git(self.origin, "update-ref", "-d", "refs/heads/outcomes", last_old)
         share(other, push=False)
         self.assertEqual(self.titles(other), self.titles(old))

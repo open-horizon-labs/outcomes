@@ -820,8 +820,12 @@ def _save_uncommitted(root: Path) -> None:
         _git(root, "commit", "-q", "-m", "outcomes: save before sync")
 
 
-def merge_store(store: OutcomeStore, theirs_ref: str, host: str) -> str:
-    """Bring the host's store history (`theirs_ref`) into the local store. Returns what happened."""
+def merge_store(store: OutcomeStore, theirs_ref: str, host: str,
+                view: Optional[Callable[[str, Optional[bytes]], Optional[bytes]]] = None) -> str:
+    """Bring the host's store history (`theirs_ref`) into the local store. Returns what happened.
+
+    `view` gives the part of a file the other side is known to hold, None for nothing. What
+    it leaves out is missing there by design, so its absence removes nothing here."""
     root = store.root
     ours = _git(root, "rev-parse", "HEAD")
     theirs = _git(root, "rev-parse", theirs_ref)
@@ -829,7 +833,7 @@ def merge_store(store: OutcomeStore, theirs_ref: str, host: str) -> str:
         return "same"
     if _git_ok(root, "merge-base", "--is-ancestor", theirs, ours):
         return "nothing new there"
-    if _git_ok(root, "merge-base", "--is-ancestor", ours, theirs):
+    if view is None and _git_ok(root, "merge-base", "--is-ancestor", ours, theirs):
         _git(root, "merge", "-q", "--ff-only", theirs)
         store.keep_copy()
         return f"brought in {host}'s changes"
@@ -837,15 +841,21 @@ def merge_store(store: OutcomeStore, theirs_ref: str, host: str) -> str:
     changed_ours = set(_changed(root, base, ours))
     changed_theirs = _changed(root, base, theirs)
     with store.exclusive():
-        _git(root, "merge", "-q", "-s", "ours", "--no-commit", "--allow-unrelated-histories", theirs)
+        _git(root, "merge", "-q", "-s", "ours", "--no-ff", "--no-commit", "--allow-unrelated-histories", theirs)
         try:
             for path in changed_theirs:
                 if path == ".revision" or path.startswith("packs/"):
                     continue
                 tv = _blob(root, theirs, path)
-                content = tv if path not in changed_ours else _merge_file(
-                    path, _blob(root, base, path), _blob(root, ours, path), tv
-                )
+                if view is not None:
+                    tv = view(path, tv)
+                    if tv is None:
+                        continue
+                    content = _merge_file(path, view(path, _blob(root, base, path)), _blob(root, ours, path), tv)
+                else:
+                    content = tv if path not in changed_ours else _merge_file(
+                        path, _blob(root, base, path), _blob(root, ours, path), tv
+                    )
                 target = root / path
                 if content is None:
                     if target.exists():
@@ -874,12 +884,13 @@ def merge_store(store: OutcomeStore, theirs_ref: str, host: str) -> str:
 
 
 def _different_work(root: Path, theirs: str) -> bool:
-    """Two trees that both hold steps and never had one in common belong to different work.
-    The empty first commit proves nothing: started in the same second, it is identical."""
-    def has_steps(rev: str) -> bool:
-        return bool(rev and _git(root, "ls-tree", "--name-only", rev, "nodes/", check=False))
+    """Two trees that both hold steps and share none belong to different work. Their commits
+    do not tell: a tree cloned from what was published has a history of its own."""
+    def steps(rev: str) -> set:
+        return set(_git(root, "ls-tree", "--name-only", rev, "nodes/", check=False).splitlines())
 
-    return has_steps("HEAD") and has_steps(theirs) and not has_steps(_git(root, "merge-base", "HEAD", theirs, check=False))
+    mine, other = steps("HEAD"), steps(theirs)
+    return bool(mine and other) and not mine & other
 
 
 def sync_store(store: OutcomeStore, transport: Transport, ctx: HostContext, *, attempts: int = 3) -> Tuple[str, str]:

@@ -52,6 +52,7 @@ from outcomes_core.memory import earlier_decisions  # noqa: E402
 from outcomes_core.install import install  # noqa: E402
 from outcomes_core.copies import saved_copy  # noqa: E402
 from outcomes_core.project import TREE_REF, ProjectError, adopt_machine_store, project_store, repository_id  # noqa: E402
+from outcomes_core.project import preview as preview_project  # noqa: E402
 from outcomes_core.project import share as share_project  # noqa: E402
 from outcomes_core.project import start as start_project  # noqa: E402
 from outcomes_core.remote import (  # noqa: E402
@@ -179,7 +180,11 @@ def _project_cmd(args: argparse.Namespace) -> int:
         problem = store.save_copy()
         print(problem or f"A second copy is up to date in {saved_copy(store_dir, store_dir.parent.parent)}.")
         return 1 if problem else 0
-    status, detail = share_project(store_dir, push=action == "push", publish=getattr(args, "publish", False))
+    if getattr(args, "preview", False):
+        print(preview_project(store_dir))
+        return 0
+    status, detail = share_project(store_dir, push=action == "push", publish=getattr(args, "publish", False),
+                                   replace_history=getattr(args, "replace_history", False))
     print(f"{action}: {status} - {detail}")
     return 0
 
@@ -1142,7 +1147,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_pwhere.add_argument("path", nargs="?", default=".")
     p_pwhere.add_argument("--beside", default="", metavar="PANE", help="Prefer the folder of the agent sharing a tab with this Tern pane")
     p_ppush = project_sub.add_parser("push", help="Merge in what the repository's remote has of the outcomes, then push them")
+    p_ppush.add_argument("--preview", action="store_true", help="Print the text a push would newly show to readers, and push nothing")
     p_ppush.add_argument("--publish", action="store_true", help="Allow the first push to a remote that has no outcomes yet")
+    p_ppush.add_argument("--replace-history", action="store_true",
+                         help="Leave only the current outcomes on the remote, without their earlier versions")
     project_sub.add_parser("pull", help="Merge in what the repository's remote has of the outcomes")
     p_list = sub.add_parser("list", help="List S&T steps")
     p_list.add_argument("--all", action="store_true", help="Include archived steps")

@@ -47,7 +47,10 @@ only in the repository: tell the user.
   where the remote already has the tree.
 - The tree is as visible as the repository. The first push to a remote is refused
   without `--publish`. Pass it only after telling the user who will be able to
-  read the notes and getting their yes. In a repository that is not theirs, keep
+  read the notes and getting their yes. `outcomes project push --preview` prints
+  what readers would newly see: read it before every push, and ask first when it
+  names people, clients, machines, addresses or anything else private. Run
+  `--replace-history` only when the user asks for it. In a repository that is not theirs, keep
   the tree on this computer, and keep outcomes out of commits and pull requests.
 
 ## 1. Is this repository on the tree?

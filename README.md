@@ -66,6 +66,7 @@ Each repository keeps its own tree. `init` starts one on your computer (or fetch
 
 ```sh
 outcomes project init
+outcomes project push --preview   # print what readers would newly see; pushes nothing
 outcomes project push --publish   # the first time; afterwards: outcomes project push
 outcomes project pull
 ```
@@ -74,7 +75,7 @@ Work outside any repository goes to a private tree on this computer: `~/.outcome
 
 After every change, a project's tree is also saved to `~/.outcomes/copies`, outside the repository. If you delete the checkout, run `outcomes project init` in a new one to bring its outcomes back, unpublished steps included. If a copy cannot be updated, the command, the pane and `outcomes project` say so.
 
-Project trees live at `refs/outcomes/tree`, separate from code branches and tags. Anyone who can read the repository can read the notes you push. `omp` follows the repository you are in, and each Outcomes pane shows the tree of the folder it was opened from, so panes for different repositories can sit side by side. Set `OUTCOMES_STORE` to use one tree everywhere instead.
+Project trees live at `refs/outcomes/tree`, separate from code branches and tags. Anyone who can read the repository can read what you push: steps with their strategy, tactic, notes and verdicts. How your agents ran stays on your own machines: checkpoints, context packs, session and pane ids, local folders, and which machine a step continued on. Version 0.6.1 and earlier published those too; update every machine, then run `outcomes project push --replace-history` to leave only the current outcomes on the remote. `omp` follows the repository you are in, and each Outcomes pane shows the tree of the folder it was opened from, so panes for different repositories can sit side by side. Set `OUTCOMES_STORE` to use one tree everywhere instead.
 
 To hand an active step to another machine over SSH, pick **Continue on …** in the step menu or run `outcomes continue STEP_ID --on studio`. Outcomes syncs the tree, uncommitted work, and conversation, then opens the agent on the remote host.
 
