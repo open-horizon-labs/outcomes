@@ -74,6 +74,20 @@
       "source": "pc-plugin",
       "stance": "note",
       "text": "Released as v0.9.0 (cb081c2), CI passed. The pane on this computer was reloaded and reports 0.9.0. Still open: the two other machines run 0.8.0 and are updated by hand now; the release notes say how."
+    },
+    {
+      "at": "2026-12-23T21:39:41Z",
+      "id": "66cd006436",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "yes, update both machines."
+    },
+    {
+      "at": "2026-12-23T21:39:41Z",
+      "id": "bbf670d890",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Both other machines updated to v0.9.0 over SSH with the commands from the release notes: plugin reloaded and ready, the swarm commands are gone, their trees still read. One of them has no Tether, so it offers no tether-swarm and a step cannot be moved to it until Tether runs there."
     }
   ],
   "ohStage": "ship",
@@ -82,11 +96,11 @@
   "parentId": "outcome-driven-ui-a911b5",
   "repos": [],
   "reviewTrigger": "",
-  "status": "active",
+  "status": "done",
   "strategy": "Outcomes answers what we intend and why; Tether answers where it is running. Someone who wants to keep going on a step on another machine uses Tether, and Outcomes stops keeping its own list of machines, its own way of setting them up, signing them in and carrying work to them. One place to look for machines, and a tree tool about 40% smaller.",
   "sufficiency": "",
   "sufficiencyGroup": "",
   "tactic": "Remove the swarm commands (machines, add, continue, sign-in, pair), the SSH carrying code and the sign-in code from Outcomes. Keep what the tree itself needs (merging two copies of a tree). Moving a step's conversation goes through Tether's move and says so when Tether is not there.",
   "title": "Outcomes leaves machines to Tether",
-  "updatedAt": "2026-12-23T21:28:07Z"
+  "updatedAt": "2026-12-23T21:39:41Z"
 }
