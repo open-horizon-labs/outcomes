@@ -6,7 +6,7 @@
   "disposition": "candidate",
   "id": "tether-does-for-another-machine-what-5d27bb",
   "invalidationSignal": "Weeks pass without anyone missing them: then they were not needed and the step is dropped.",
-  "necessity": "These worked before the removal and now have no owner.",
+  "necessity": "Moving a step that works in a repository worked over SSH before the removal and has no working path now; the other two have no owner.",
   "notes": [],
   "ohStage": "aim",
   "owner": "muness",
@@ -25,7 +25,7 @@
   "strategy": "When Outcomes stopped setting machines up, a few things lost their home: signing a machine in to GitHub, bringing work that is not committed yet along with a moved chat, and installing or updating Outcomes on a peer. Someone moving a step to another machine should get these from Tether, without going back to doing them by hand over SSH.",
   "sufficiency": "",
   "sufficiencyGroup": "",
-  "tactic": "Add them to Tether one by one, starting with whichever is missed first: GitHub sign-in beside the provider sign-in it already has, carrying uncommitted work with a move, and setting Outcomes up on a peer when it joins. Outcomes keeps calling Tether; it does not grow these back.",
+  "tactic": "First, let Tether move a chat that works in a repository: today it refuses anything outside its neutral folder, so a step with a repository cannot move at all. That needs the checkout and the work that is not committed yet to arrive with the chat. Then GitHub sign-in beside the provider sign-in Tether already has, and setting Outcomes up on a peer when it joins. Outcomes keeps calling Tether; it does not grow these back.",
   "title": "Tether does for another machine what Outcomes used to",
-  "updatedAt": "2026-12-23T21:23:01Z"
+  "updatedAt": "2026-12-23T21:42:18Z"
 }

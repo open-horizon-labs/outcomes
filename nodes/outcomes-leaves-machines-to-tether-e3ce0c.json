@@ -88,6 +88,13 @@
       "source": "pc-plugin",
       "stance": "note",
       "text": "Both other machines updated to v0.9.0 over SSH with the commands from the release notes: plugin reloaded and ready, the swarm commands are gone, their trees still read. One of them has no Tether, so it offers no tether-swarm and a step cannot be moved to it until Tether runs there."
+    },
+    {
+      "at": "2026-12-23T21:42:17Z",
+      "id": "d8d229805e",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Found after release: Tether refuses to move a chat that works in a project folder (\"Move needs a neutral omp chat; project workspaces and Codex threads are local\"). Checked on the running Tether with a throwaway folder chat. tether-swarm move starts exactly such a chat for a step with a folder, so a step that works in a repository cannot be moved to another machine at all right now. The v0.9.0 notes now say so."
     }
   ],
   "ohStage": "ship",
@@ -102,5 +109,5 @@
   "sufficiencyGroup": "",
   "tactic": "Remove the swarm commands (machines, add, continue, sign-in, pair), the SSH carrying code and the sign-in code from Outcomes. Keep what the tree itself needs (merging two copies of a tree). Moving a step's conversation goes through Tether's move and says so when Tether is not there.",
   "title": "Outcomes leaves machines to Tether",
-  "updatedAt": "2026-12-23T21:39:41Z"
+  "updatedAt": "2026-12-23T21:42:17Z"
 }
