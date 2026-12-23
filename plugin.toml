@@ -1,7 +1,7 @@
 schema = 1
 id = "outcomes"
 name = "Outcomes"
-version = "0.7.1"
+version = "0.8.0"
 description = "Spatial Strategy & Tactic tree and agent workspace for Tern."
 icon = "outcomes"
 service = "tern-plugin/host.luau"
