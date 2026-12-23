@@ -60,6 +60,20 @@
       "source": "pc-plugin",
       "stance": "note",
       "text": "Pushed to main as bd29cab, CI passed; tree pushed. Still open: no release yet (plugin.toml says 0.8.0), the pane on this computer has not been reloaded, and the two other machines still run the old version and now have to be updated by hand."
+    },
+    {
+      "at": "2026-12-23T21:28:07Z",
+      "id": "e0a8f1a198",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "yes! (cut the release and reload the pane here)"
+    },
+    {
+      "at": "2026-12-23T21:28:07Z",
+      "id": "b1e9e609b3",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Released as v0.9.0 (cb081c2), CI passed. The pane on this computer was reloaded and reports 0.9.0. Still open: the two other machines run 0.8.0 and are updated by hand now; the release notes say how."
     }
   ],
   "ohStage": "ship",
@@ -74,5 +88,5 @@
   "sufficiencyGroup": "",
   "tactic": "Remove the swarm commands (machines, add, continue, sign-in, pair), the SSH carrying code and the sign-in code from Outcomes. Keep what the tree itself needs (merging two copies of a tree). Moving a step's conversation goes through Tether's move and says so when Tether is not there.",
   "title": "Outcomes leaves machines to Tether",
-  "updatedAt": "2026-12-23T21:24:40Z"
+  "updatedAt": "2026-12-23T21:28:07Z"
 }
