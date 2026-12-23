@@ -1,14 +1,75 @@
 {
+  "adversarialChecks": [
+    {
+      "at": "2026-12-23T22:31:27Z",
+      "id": "849a6052",
+      "kind": "review",
+      "stage": "aim",
+      "summary": "A second reviewer found one way the move can delete a checkout it does not own on the target, after an interrupted move is retried, and four ways work is silently dropped. The source side never changes. Fixes are being built; nothing is landed.",
+      "verdict": "not ready"
+    },
+    {
+      "at": "2026-12-23T22:52:15Z",
+      "id": "def43349",
+      "kind": "review",
+      "stage": "aim",
+      "summary": "After the fixes, a second reviewer could no longer make the move delete a checkout it does not own in any of the earlier ways. One narrow case is left: a folder swapped in at the target while a move is still building. That and a misleading message are being fixed.",
+      "verdict": "safe to land, not yet for real use"
+    }
+  ],
   "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space"
+  ],
   "conceptRefs": [],
   "createdAt": "2026-12-23T21:23:01Z",
   "depth": 1,
-  "disposition": "candidate",
+  "disposition": "selected",
   "id": "tether-does-for-another-machine-what-5d27bb",
   "invalidationSignal": "Weeks pass without anyone missing them: then they were not needed and the step is dropped.",
   "necessity": "Moving a step that works in a repository worked over SSH before the removal and has no working path now; the other two have no owner.",
-  "notes": [],
-  "ohStage": "aim",
+  "notes": [
+    {
+      "at": "2026-12-23T21:47:25Z",
+      "id": "b941b90e1e",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "y, spawn a Sonnet 5.6 to get through it. (start on both: fix the move in Tether first, build the pane read-only alongside)"
+    },
+    {
+      "at": "2026-12-23T22:12:07Z",
+      "id": "a8fad0adc8",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Move of a chat that works in a git checkout is built in an isolated copy of wm3 (commit 02842d8), not landed and not installed. The helper reports 29 tests passing on the touched files and 350 of 351 on the whole suite, the one failure being there before the change. Lands at the same path under home; a checkout of the same repository elsewhere on the target is not looked for. Not proven: a real move between two machines, Mac to Linux, a large repository. Not checked by me yet."
+    },
+    {
+      "at": "2026-12-23T22:31:27Z",
+      "id": "828058994a",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Checked by me: the whole Tether suite ran twice, 352 of 353 passing both times; the one failure is a CarPlay prompt test in code the change does not touch. Still not proven: a real move between two machines."
+    },
+    {
+      "at": "2026-12-23T22:52:15Z",
+      "id": "0461f99c0a",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Checked by me on the fixed code: full Tether suite 364 of 366. Both failures are also there on untouched main: one CarPlay prompt test fails every time, one CarPlay search test fails about four runs in ten (run ten times on main). The pane test passes."
+    },
+    {
+      "at": "2026-12-23T23:01:01Z",
+      "id": "5fd6204a6a",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Landed on wm3 main on this computer as seven commits ending 6e2bc41; not pushed, not installed. The second review's remaining items are fixed. Checked by me on the final code: compiles with warnings as errors, 371 of 373 tests; the two failures are a CarPlay prompt test that also fails on main and a clean-up race in a chat test the change does not touch, seen once in four full runs. Still not proven: any move between two real machines. Next: install the new Tether on two machines and move one chat with nothing unpushed at stake."
+    }
+  ],
+  "ohStage": "execute",
   "owner": "muness",
   "parallelAssumption": "",
   "parentId": "outcome-driven-ui-a911b5",
@@ -27,5 +88,5 @@
   "sufficiencyGroup": "",
   "tactic": "First, let Tether move a chat that works in a repository: today it refuses anything outside its neutral folder, so a step with a repository cannot move at all. That needs the checkout and the work that is not committed yet to arrive with the chat. Then GitHub sign-in beside the provider sign-in Tether already has, and setting Outcomes up on a peer when it joins. Outcomes keeps calling Tether; it does not grow these back.",
   "title": "Tether does for another machine what Outcomes used to",
-  "updatedAt": "2026-12-23T21:42:18Z"
+  "updatedAt": "2026-12-23T23:01:01Z"
 }

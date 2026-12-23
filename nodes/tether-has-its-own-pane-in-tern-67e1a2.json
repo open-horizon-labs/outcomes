@@ -1,14 +1,50 @@
 {
   "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space"
+  ],
   "conceptRefs": [],
   "createdAt": "2026-12-23T21:23:01Z",
   "depth": 1,
-  "disposition": "candidate",
+  "disposition": "selected",
   "id": "tether-has-its-own-pane-in-tern-67e1a2",
   "invalidationSignal": "The step menu row turns out to be all anyone uses.",
   "necessity": "",
-  "notes": [],
-  "ohStage": "aim",
+  "notes": [
+    {
+      "at": "2026-12-23T21:47:25Z",
+      "id": "d31a5aaf61",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "y, spawn a Sonnet 5.6 to get through it. (start on both: fix the move in Tether first, build the pane read-only alongside)"
+    },
+    {
+      "at": "2026-12-23T22:15:55Z",
+      "id": "f6a5020f2d",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "The route the pane reads machines from is built in the isolated copy of wm3 (commit 0f80e46): each other member with connected or not, and the last successful sync and last error per kind of data. Helper reports 351 of 352 tests passing, the one failure being there before; two other tests failed once in an earlier run and may be flaky. Not landed, not checked by me yet."
+    },
+    {
+      "at": "2026-12-23T22:31:27Z",
+      "id": "60a3de4aff",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Pane built in the isolated copy of wm3 (commit 91dd6fc). Checked by me: its headless test passes against a stand-in Tether, and the screenshots show machines, chats by machine, sign-ins, usage and a refused move with Tether's reason. Not tried against an updated real Tether. Not landed."
+    },
+    {
+      "at": "2026-12-23T23:01:01Z",
+      "id": "aa48df6969",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Landed on wm3 main on this computer with the move (commit 91dd6fc and a test fix); not pushed, not linked into Tern here. Its test passes on the final code. It needs the new Tether to show other machines and offer moves."
+    }
+  ],
+  "ohStage": "execute",
   "owner": "muness",
   "parallelAssumption": "",
   "parentId": "outcome-driven-ui-a911b5",
@@ -27,5 +63,5 @@
   "sufficiencyGroup": "",
   "tactic": "A Tether plugin for Tern, built like the wm\u00b3 pane: peers and their state, chats by machine, move and sign-in as actions. The Outcomes pane keeps only the link from a step to its chat's machine.",
   "title": "Tether has its own pane in Tern",
-  "updatedAt": "2026-12-23T21:23:01Z"
+  "updatedAt": "2026-12-23T23:01:02Z"
 }
