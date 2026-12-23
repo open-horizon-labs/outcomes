@@ -253,6 +253,9 @@ did not load, or showed a code), run
 `outcomes swarm sign-in MACHINE --answer WHAT=TEXT`, where WHAT is the name in
 the `ask:` line's `--answer` hint.
 
+If it says the other machine keeps a different tree, nothing was combined. Ask
+the user whether both are the same work; only then run it again with `--join`.
+
 If it stops at the first line because SSH was refused, tell the user that the
 one thing needed is for their SSH to get into that machine, and show the SSH
 error. For any other stop, relay the line that failed; it says what to do.

@@ -130,6 +130,19 @@ class ProjectStoreTests(unittest.TestCase):
         # A worktree opened for a step stays with the tree that holds the step.
         self.assertEqual(cli(self.repo, "project", "where", str(bound)).stdout.strip(), str(machine))
 
+    def test_a_separate_clone_finds_the_projects_tree(self) -> None:
+        _, store_dir = start(self.repo, home=self.home)
+        other = self.clone("app-second-checkout")
+        self.assertEqual(project_store(other, self.home), store_dir)
+        self.assertEqual(start(other, home=self.home), ("already", store_dir))  # never a second tree
+        # The same project under its SSH and HTTPS addresses; another project is not matched.
+        git(self.repo, "remote", "set-url", "origin", "https://github.com/Acme/App.git")
+        for url in ("git@github.com:acme/app", "ssh://git@github.com:22/acme/app.git"):
+            git(other, "remote", "set-url", "origin", url)
+            self.assertEqual(project_store(other, self.home), store_dir, url)
+        git(other, "remote", "set-url", "origin", "git@github.com:acme/app-two.git")
+        self.assertIsNone(project_store(other, self.home))
+
     def test_a_clone_gets_the_outcomes_from_the_remote(self) -> None:
         _, store_dir = start(self.repo, home=self.home)
         OutcomeStore(store_dir).create_outcome("Ship the thing")

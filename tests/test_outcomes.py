@@ -79,6 +79,22 @@ class OutcomeCoreTests(unittest.TestCase):
         self.store.archive_outcome(ids[0])
         self.assertEqual(len(self.store.active_roots()), 5)
 
+    def test_a_step_stays_with_its_conversation_not_its_tab(self) -> None:
+        reg = SessionRegistry(self.store.root.parent / "conversations.json")
+        reg.record("step-a", pane_id="7", session_id="first", exclusive=True, store=self.store.root)
+        tree = str(self.store.root.resolve())
+        self.assertEqual(reg.conversation_step("7", "first"), ("step-a", tree))
+        self.assertEqual(reg.conversation_step("7", "second"), (None, ""))  # a new one in the reused tab
+        self.assertEqual(reg.conversation_step("9", "first"), ("step-a", tree))  # resumed in another tab
+        self.assertEqual(reg.conversation_step("7"), ("step-a", tree))  # a helper asks for its tab
+
+        reg.release_pane("7", "second")
+        self.assertEqual(reg.pane_owners(), {})
+        self.assertEqual(reg.conversation_step("7", "first"), ("step-a", tree))
+        # A step handed to the tab before its conversation is known belongs to whoever is there.
+        reg.record("step-b", pane_id="7", exclusive=True, store=self.store.root)
+        self.assertEqual(reg.conversation_step("7", "second")[0], "step-b")
+
     def test_moving_a_step_takes_its_branch_and_leaves_its_old_group(self) -> None:
         def add(title: str, parent: str | None = None) -> str:
             return self.store.create_outcome(title, parent_id=parent)["outcome"]["id"]

@@ -257,7 +257,8 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 	 * carries that step's Context Pack and the next checkpoint goes to it.
 	 */
 	function followAttachedStep() {
-		if (!ternPane) return;
+		const conversation = conversationId();
+		if (!ternPane && !conversation) return;
 		let stamp: number;
 		try {
 			stamp = fs.statSync(sessionsPath).mtimeMs;
@@ -266,13 +267,39 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		}
 		if (stamp === sessionsStamp) return;
 		sessionsStamp = stamp;
-		const res = runPython(["--json", "match-pane", ternPane]);
+		const res = runPython(["--json", "match-pane", ternPane, "--session-id", conversation]);
 		if (!res.ok || !res.stdout) return;
 		const owner = JSON.parse(res.stdout) as { outcomeId: string | null; store: string };
 		if (!owner.outcomeId || owner.outcomeId === activeOutcomeId) return;
 		// A step can be in another tree than this folder's: the pane says which.
 		if (owner.store) useStore(owner.store);
 		bindStep(owner.outcomeId);
+	}
+
+	// A helper works for the conversation in its tab, so it has none of its own to go by.
+	function conversationId(): string {
+		if (!lastCtx || lastCtx.agent?.kind === "sub") return "";
+		return String(lastCtx.sessionManager?.getSessionId?.() || "");
+	}
+
+	// The step stays with the conversation, not with the tab or the process it ran in.
+	function leaveStep() {
+		activeOutcomeId = "";
+		packPath = "";
+		storeCwd = "";
+		useStore("");
+	}
+
+	function enterConversation(ctx: ExtensionContext): string {
+		lastCtx = ctx;
+		// Nothing is recorded on a tab while an earlier conversation still holds it. A helper
+		// can report a UI, but the tab stays its parent's.
+		const conversation = conversationId();
+		if (ctx.hasUI && ternPane && conversation) runPython(["session-release", ternPane, "--session-id", conversation]);
+		sessionsStamp = -1;
+		const oid = resolveOutcomeForCwd(ctx.cwd);
+		if (oid) recordLiveSession(oid, ctx);
+		return oid;
 	}
 
 	function sessionRecordArgs(outcomeId: string, ctx: ExtensionContext): string[] {
@@ -914,11 +941,7 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 	}
 
 	pi.on("session_start", async (_event, ctx) => {
-		lastCtx = ctx;
-		const oid = resolveOutcomeForCwd(ctx.cwd);
-		if (oid) {
-			recordLiveSession(oid, ctx);
-		}
+		const oid = enterConversation(ctx);
 		updateWidget(ctx);
 		deliverDue(ctx, false);
 		if (!oid && ctx.mode === "tui") {
@@ -926,14 +949,11 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		}
 	});
 
-	pi.on("session_switch", async (_event, ctx) => {
+	pi.on("session_switch", async (event, ctx) => {
 		finishAcknowledgement(ctx, false);
 		packSentFor = "";
-		lastCtx = ctx;
-		const oid = resolveOutcomeForCwd(ctx.cwd);
-		if (oid) {
-			recordLiveSession(oid, ctx);
-		}
+		if (event.reason !== "fork") leaveStep(); // a fork carries on the same work
+		enterConversation(ctx);
 		updateWidget(ctx);
 	});
 

@@ -83,7 +83,7 @@ def machine_store_dir() -> Path:
 
 
 # Commands that work in a repository without a tree: they find or set up trees, or name a machine.
-_NEEDS_NO_TREE = {"project", "install", "match-cwd", "match-pane", "showing", "swarm", "continue"}
+_NEEDS_NO_TREE = {"project", "install", "match-cwd", "match-pane", "session-release", "showing", "swarm", "continue"}
 
 
 def store_for(folder: Path) -> Path:
@@ -981,6 +981,7 @@ def _continue_cmd(store: OutcomeStore, args: argparse.Namespace) -> int:
         sessions=SessionRegistry(default_sessions_path()),
         phone_keys=paired_phone_keys(),
         sign_in=lambda transport, ctx: _sign_ins(transport, ctx, _step_printer(as_json)),
+        join_trees=args.join,
         dry_run=args.dry_run,
         emit=_step_printer(as_json),
     )
@@ -1267,6 +1268,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     def add_continue_args(p: argparse.ArgumentParser) -> None:
         p.add_argument("id")
         p.add_argument("--on", dest="host", required=True, help="[user@]HOST[:PORT] as your ssh knows it")
+        p.add_argument("--join", action="store_true", help="Combine this tree with the one that machine started on its own")
         p.add_argument("--dry-run", action="store_true", help="Print the steps it would take; change nothing")
         p.add_argument("--json", dest="cmd_json", action="store_true", help="Print the report as JSON")
         p.add_argument("--tern", action="store_true", help="Run it in a new Tern tab that shows each step as it happens")
@@ -1359,6 +1361,11 @@ def main(argv: Optional[List[str]] = None) -> int:
                         help="The asking agent's own Tern pane (default: $TERN_PANE); the Outcomes pane nearest to it is read")
     p_mpane = sub.add_parser("match-pane", help="Resolve the step a Tern pane's agent serves")
     p_mpane.add_argument("pane_id", nargs="?", default=os.environ.get("TERN_PANE", ""))
+    p_mpane.add_argument("--session-id", default="", help="The conversation asking: a step an earlier one in this tab served is not its step")
+
+    p_srel = sub.add_parser("session-release", help="Take a tab away from the earlier conversations recorded in it")
+    p_srel.add_argument("pane_id")
+    p_srel.add_argument("--session-id", required=True, help="The conversation running there now")
 
     p_match = sub.add_parser("match-cwd", help="Resolve bound outcome id for a cwd (orphan detection)")
     p_match.add_argument("cwd", nargs="?", default=os.getcwd())
@@ -1461,7 +1468,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                 concept_refs=args.concept,
                 expected_revision=args.expected_revision,
             )
-            print(json.dumps(res, indent=2) if args.json else f"Created {res['outcome']['id']} (rev {res['revision']})")
+            res["tree"] = str(store.root)
+            print(json.dumps(res, indent=2) if args.json
+                  else f"Created {res['outcome']['id']} in the tree at {store.root} (rev {res['revision']})")
             return 0
 
         if args.cmd == "edit":
@@ -1895,11 +1904,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0
 
         if args.cmd == "match-pane":
-            registry = SessionRegistry(default_sessions_path())
-            sessions, pane = registry.all(), args.pane_id.strip()
-            oid = registry.pane_owners(sessions).get(pane)
-            tree = next((e.get("store") or "" for e in sessions.get(oid, []) if str(e.get("paneId")) == pane), "")
+            oid, tree = SessionRegistry(default_sessions_path()).conversation_step(args.pane_id.strip(), args.session_id.strip())
             print(json.dumps({"outcomeId": oid, "store": tree}) if args.json else (oid or ""))
+            return 0
+
+        if args.cmd == "session-release":
+            SessionRegistry(default_sessions_path()).release_pane(args.pane_id.strip(), args.session_id.strip())
             return 0
 
         if args.cmd == "match-cwd":

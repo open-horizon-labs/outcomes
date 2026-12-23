@@ -273,6 +273,31 @@ class SessionRegistry:
                     stamps[str(pid)] = stamp
         return owners
 
+    def conversation_step(self, pane_id: str, session_id: str = "") -> Tuple[Optional[str], str]:
+        """The step a conversation serves and the tree it is in ("" when not recorded).
+
+        A tab is only where a conversation happens to be: what an earlier conversation in
+        it served says nothing about this one. Without `session_id` the tab decides.
+        """
+        found = [(str(e.get("updatedAt") or ""), oid, e) for oid, entries in self.all().items() for e in entries]
+        found.sort(key=lambda f: f[0], reverse=True)
+        here = next((f for f in found if pane_id and str(f[2].get("paneId") or "") == pane_id), None)
+        if session_id and (here is None or here[2].get("sessionId") not in (None, "", session_id)):
+            here = next((f for f in found if f[2].get("sessionId") == session_id), None)
+        return (here[1], str(here[2].get("store") or "")) if here else (None, "")
+
+    def release_pane(self, pane_id: str, session_id: str) -> None:
+        """Another conversation runs in this tab now: earlier ones keep their step, not the tab."""
+        data = self._load()
+        changed = False
+        for entries in (data.get("sessions") or {}).values():
+            for e in entries:
+                if str(e.get("paneId") or "") == pane_id and e.get("sessionId") not in (None, "", session_id):
+                    e["paneId"] = None
+                    changed = True
+        if changed:
+            self._save(data)
+
     def for_outcome(self, outcome_id: str) -> List[Dict[str, Any]]:
         data = self._load()
         return list(data.get("sessions", {}).get(outcome_id) or [])

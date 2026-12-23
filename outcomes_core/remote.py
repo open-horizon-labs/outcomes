@@ -281,6 +281,7 @@ class HostContext:
 
     host: str
     home: str = ""
+    join_trees: bool = False  # the user said that machine's own tree and this one are the same work
     worktrees: Dict[str, str] = field(default_factory=dict)  # repo name -> path relative to home
     cwd_rel: str = ""  # the agent's working directory, relative to home ("" is home)
 
@@ -870,6 +871,15 @@ def merge_store(store: OutcomeStore, theirs_ref: str, host: str) -> str:
     return f"merged {host}'s changes with this machine's"
 
 
+def _different_work(root: Path, theirs: str) -> bool:
+    """Two trees that both hold steps and never had one in common belong to different work.
+    The empty first commit proves nothing: started in the same second, it is identical."""
+    def has_steps(rev: str) -> bool:
+        return bool(rev and _git(root, "ls-tree", "--name-only", rev, "nodes/", check=False))
+
+    return has_steps("HEAD") and has_steps(theirs) and not has_steps(_git(root, "merge-base", "HEAD", theirs, check=False))
+
+
 def sync_store(store: OutcomeStore, transport: Transport, ctx: HostContext, *, attempts: int = 3) -> Tuple[str, str]:
     root = store.root
     if not (root / ".git").exists():
@@ -887,6 +897,10 @@ def sync_store(store: OutcomeStore, transport: Transport, ctx: HostContext, *, a
             got = transport.fetch(root, [f"+{target}:{ref}"], STORE_REL)
             if not got.ok:
                 raise StepFailed(f"Could not read the tree on {ctx.host}: {got.error}")
+            if not ctx.join_trees and _different_work(root, ref):
+                _git(root, "update-ref", "-d", ref)
+                raise StepFailed(f"{ctx.host} keeps a different outcomes tree in ~/{STORE_REL}, so nothing was combined. "
+                                 "If both are the same work, run `outcomes swarm continue` once with --join.")
             what = merge_store(store, ref, ctx.host)
         local_head = _git(root, "rev-parse", "HEAD")
         count = len(store.list_nodes(include_archived=True))
@@ -1626,6 +1640,7 @@ def continue_on(
     omp_release: Optional[OmpRelease] = None,
     phone_keys: Sequence[str] = (),
     sign_in: Optional[SignIn] = None,
+    join_trees: bool = False,
     dry_run: bool = False,
     emit: Callable[[str], None] = print,
 ) -> Dict[str, Any]:
@@ -1643,7 +1658,7 @@ def continue_on(
         return report
 
     tern = tern_bin or resolve_tern_bin() or "tern"
-    ctx = HostContext(host=host)
+    ctx = HostContext(host=host, join_trees=join_trees)
     actions = _add_actions(
         host, transport, ctx, source_repo=source_repo, runner=runner, tern=tern,
         omp=omp_bin or resolve_omp_bin(), release=omp_release or (lambda v: fetch_omp_release(v, runner=runner)),

@@ -8,6 +8,7 @@ ordinary commit pointer. Ordinary clones need an explicit fetch.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -23,8 +24,21 @@ class ProjectError(Exception):
     """The repository's outcomes could not be set up or shared; the message says why."""
 
 
-def project_store(path: Path) -> Optional[Path]:
-    """Find the shared data worktree, including installations awaiting migration."""
+def _origin(path: Path) -> str:
+    """Where a checkout's project lives, the same for its SSH and HTTPS addresses."""
+    url = _git(path, "remote", "get-url", "origin", check=False)
+    if not url or url.startswith("."):
+        return ""  # a relative address means something else in every checkout
+    if url.startswith("/"):
+        return url.rstrip("/")
+    address = re.sub(r"^([a-z+]+://)?([^@/]+@)?", "", url, flags=re.IGNORECASE)
+    return re.sub(r"[:/](\d+/)?", "/", address, count=1).casefold().rstrip("/").removesuffix(".git")
+
+
+def project_store(path: Path, home: Optional[Path] = None) -> Optional[Path]:
+    """Find the project's tree: the shared data worktree of this checkout's repository,
+    including installations awaiting migration, else the tree another checkout of the
+    same project keeps on this computer."""
     if not path.is_dir():
         return None
     listed = _git(path, "worktree", "list", "--porcelain", "-z", check=False)
@@ -43,7 +57,15 @@ def project_store(path: Path) -> Optional[Path]:
             return root
         elif f"branch {_LEGACY}" in fields and _is_tree(root, "HEAD"):
             legacy = root
-    return legacy
+    origin = "" if legacy else _origin(path)
+    if not origin:
+        return legacy
+    trees = sorted(((home or Path.home()) / ".outcomes" / "projects").glob("*"))
+    found = [tree for tree in trees if (tree / ".revision").is_file() and _origin(tree) == origin]
+    if len(found) > 1:
+        raise ProjectError(f"{origin} has more than one outcomes tree on this computer: {', '.join(map(str, found))}. "
+                           "Set OUTCOMES_STORE to the one you mean.")
+    return found[0] if found else None
 
 
 def repository_id(path: Path) -> str:
@@ -136,7 +158,7 @@ def start(path: Path, *, home: Optional[Path] = None, adopt: Optional[Path] = No
     - `new`: an empty tree was started.
     """
     home = home or Path.home()
-    existing = project_store(path)
+    existing = project_store(path, home)
     try:
         if existing:
             store = OutcomeStore(existing)
@@ -199,7 +221,7 @@ def adopt_machine_store(path: Path, machine_store: Path, *, home: Optional[Path]
     is in, history included. `machine_store` then becomes a link to the repository's
     tree, so everything that knew the old place (the pane, the omp plugin, other
     machines) keeps working; the old folder is kept beside it, untouched."""
-    store = project_store(path)
+    store = project_store(path, home)
     if machine_store.is_symlink():
         if store and machine_store.resolve() == store.resolve():
             return "already", store

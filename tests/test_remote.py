@@ -400,7 +400,13 @@ class ContinueTests(unittest.TestCase):
     def test_store_sync_joins_a_tree_the_host_started_on_its_own(self) -> None:
         own = OutcomeStore(self.home / ".outcomes" / "store")
         theirs = own.create_outcome("Started on z")["outcome"]["id"]
-        status, detail = sync_store(self.store, self.transport, HostContext("z", home=str(self.home)))
+        # It may be other work: neither side takes the other's steps until the user says so.
+        with self.assertRaisesRegex(StepFailed, "--join"):
+            sync_store(self.store, self.transport, HostContext("z", home=str(self.home)))
+        self.assertEqual([n["id"] for n in self.store.list_nodes()], [self.step])
+        self.assertEqual([n["id"] for n in own.list_nodes()], [theirs])
+
+        status, detail = sync_store(self.store, self.transport, HostContext("z", home=str(self.home), join_trees=True))
         self.assertEqual(status, "done", detail)
         for side in (self.store, OutcomeStore(self.home / ".outcomes" / "store")):
             self.assertEqual({n["id"] for n in side.list_nodes()}, {self.step, theirs})
