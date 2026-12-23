@@ -22,7 +22,13 @@ Open Tern’s command palette and run **Open Outcomes S&T Tree** (or start a fre
 
 ## Create your first step
 
-Open a Git repo in Tern and start `omp`. Ask it to add a goal to the tree:
+Open a Git repo in Tern and start its tree. It stays on your computer until you publish it:
+
+```sh
+outcomes project init
+```
+
+Then start `omp` and ask it to add a goal:
 
 ```text
 /outcomes Add a goal to keep search filters when sharing a link, storing the filters in the URL.
@@ -38,13 +44,13 @@ To sketch ideas without starting them, ask the agent to propose a step:
 /outcomes Propose a Copy link button under the shared-link goal. Don’t build it yet.
 ```
 
-**Proposed** steps stay out of your progress count until you pick **Accept**, **For later**, or **No**.
+**Proposed** steps stay out of your progress count until you pick **Accept**, **For later**, or **No**. If a step ends up in the wrong place, ask the agent to move it; its sub-steps and notes go with it.
 
 ## Work with agents
 
 - **Launch or attach:** Click **Open agent** to start an `omp` tab in its own worktree with the step’s context pack, or pick an existing tab from **Use …** in the agent menu. Click any agent’s name in the tree to jump to its tab.
 - **Run the workflow:** Click **Solution**, **Build**, or **Next** to advance stages, or **Play** for autopilot (pauses whenever the agent needs you, and always stops before **Ship**). Run **Dissent**, **Review**, or **Salvage** at any stage.
-- **Close it out:** Click **Wrap up** to have the agent record what it learned, commit and push its changes, sync the project tree, and mark the step done.
+- **Close it out:** Click **Wrap up** to have the agent record what it learned, commit and push its changes, update the shared tree if you have published it, and mark the step done.
 
 Questions from nested steps surface at the top of the tree:
 
@@ -62,7 +68,7 @@ In any Tern shell pane, running `outcomes` or `outcomes list` renders through a 
 
 ## Share with your team
 
-Each repository keeps its own tree. `init` starts one on your computer (or fetches the one its remote has); nothing is shared until you publish it:
+Each repository keeps its own tree, and nothing is shared until you publish it. `init` starts a tree, or fetches the one the remote already has:
 
 ```sh
 outcomes project init
@@ -71,13 +77,15 @@ outcomes project push --publish   # the first time; afterwards: outcomes project
 outcomes project pull
 ```
 
-Work outside any repository goes to a private tree on this computer: `~/.outcomes/store`, or `~/.outcomes/private` once a project has taken over the first with `outcomes project init --adopt`.
+**What readers see.** Anyone who can read the repository can read what you push: steps with their strategy, tactic, notes and verdicts. How your agents ran stays on your own machines: checkpoints, context packs, session and pane ids, local folders, and which machine a step continued on. Your own wording is not filtered, so read the preview.
 
-After every change, a project's tree is also saved to `~/.outcomes/copies`, outside the repository. If you delete the checkout, run `outcomes project init` in a new one to bring its outcomes back, unpublished steps included. If a copy cannot be updated, the command, the pane and `outcomes project` say so.
+**Upgrading from 0.6.1 or earlier.** Those versions published how your agents ran, too. If you pushed a tree with one, update every machine, then run `outcomes project push --replace-history` to leave only the current outcomes on the remote. GitHub can keep serving old commits to anyone who has their exact id.
 
-Project trees live at `refs/outcomes/tree`, separate from code branches and tags. Anyone who can read the repository can read what you push: steps with their strategy, tactic, notes and verdicts. How your agents ran stays on your own machines: checkpoints, context packs, session and pane ids, local folders, and which machine a step continued on. Version 0.6.1 and earlier published those too; update every machine, then run `outcomes project push --replace-history` to leave only the current outcomes on the remote. `omp` follows the repository you are in, and each Outcomes pane shows the tree of the folder it was opened from, so panes for different repositories can sit side by side. Set `OUTCOMES_STORE` to use one tree everywhere instead.
+**Several repositories.** `omp` follows the repository you are in, and each Outcomes pane shows the tree of the folder it was opened from, so panes for different repositories can sit side by side. Work outside any repository goes to a private tree on this computer. Set `OUTCOMES_STORE` to use one tree everywhere instead.
 
-To hand an active step to another machine over SSH, pick **Continue on …** in the step menu or run `outcomes continue STEP_ID --on studio`. Outcomes syncs the tree, uncommitted work, and conversation, then opens the agent on the remote host.
+**Where trees live.** A project's tree is in its repository at `refs/outcomes/tree`, separate from code branches and tags. After every change it is also saved to `~/.outcomes/copies`: if you delete the checkout, run `outcomes project init` in a new one to bring its outcomes back, unpublished steps included.
+
+**Another machine.** To hand an active step to another machine over SSH, pick **Continue on …** in the step menu or run `outcomes continue STEP_ID --on studio`. Outcomes syncs the tree, uncommitted work, and conversation, then opens the agent on the remote host.
 
 ## Custom integrations
 

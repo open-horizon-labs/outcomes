@@ -313,8 +313,8 @@ def share(store_dir: Path, *, push: bool = True, publish: bool = False, replace_
         theirs, legacy = _fetch_trees(store_dir, remote)
         if push and not publish and not theirs and not legacy:
             raise ProjectError(f"{url} has no outcomes yet, so nothing was pushed. Pushing shows these notes to everyone "
-                               "who can read that repository; `outcomes project push --preview` prints them. If it is yours "
-                               "to publish in, run `outcomes project push --publish` once; otherwise keep them on this computer.")
+                               "who can read that repository; `outcomes project push --preview` prints them. If its owner "
+                               "decides to publish them, run `outcomes project push --publish` once; otherwise keep them on this computer.")
         store = OutcomeStore(store_dir)
         with store.exclusive():
             _migrate(store)
