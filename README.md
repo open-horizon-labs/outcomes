@@ -102,7 +102,8 @@ The store is plain Git and every action is available through a headless JSON CLI
 Pairing Outcomes with our custom wm³ and Tether stack adds cross-machine memory, swarm orchestration, and a dedicated memory pane inside Tern:
 
 - **Prior decisions in context packs:** Tether and wm³ extract concepts, thoughts, and relationships across past sessions and machines. Linking a concept (`outcomes edit STEP_ID --concept KEY` via `wm-here`) pulls earlier decisions into the next agent’s context pack.
-- **Swarm HTTP API:** Build custom clients, follow chats, and dispatch `omp`, Codex, or Pi turns across machines, or move idle neutral-workspace `omp` sessions between hosts.
+- **Tether Swarm:** `outcomes tether-swarm peers` lists the machines in your Swarm, and `outcomes tether-swarm move STEP_ID PEER` moves a step’s Tether chat to one. The command appears only where Tether is set up: wm³ installed it on that computer, or `WMMM_TETHER` holds its address. `outcomes swarm` and **Continue on …** work over SSH and do not use Tether.
+- **Tether HTTP API:** Build custom clients, follow chats, and dispatch `omp`, Codex, or Pi turns across machines, or move idle neutral-workspace `omp` sessions between hosts.
 - **wm³ pane in Tern (requires Tether):** An example of the custom Tern integrations built on this stack, sitting beside Outcomes with **Map**, **Thoughts**, and **Named things** views.
 
 ![wm³ Map view in Tern showing concept cards, solid relationship links, dashed Dreams associations, and the Price range validation detail card with related concepts, dream associations, earlier work, and Start a session.](docs/tern-wm3-map.png)

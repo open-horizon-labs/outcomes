@@ -11,9 +11,15 @@ import socket
 import subprocess
 import urllib.error
 import urllib.request
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 DEFAULT_TETHER_PORT = 8733
+# What wm³'s setup writes to keep Tether running: a systemd unit, or a launchd agent on macOS.
+_TETHER_SERVICES = (
+    ".config/systemd/user/wmmm-tether.service",
+    "Library/LaunchAgents/me.wmmm.tether.plist",
+)
 
 
 class TetherError(Exception):
@@ -39,6 +45,14 @@ def _tailscale_ipv4(timeout: float = 0.8) -> Optional[str]:
         if ip:
             return ip
     return None
+
+
+def tether_enabled() -> bool:
+    """Whether this computer is set up to use Tether: WMMM_TETHER names one, or wm³
+    installed its service here. Tether being down for a moment does not change this."""
+    if os.environ.get("WMMM_TETHER", "").strip():
+        return True
+    return any((Path.home() / service).is_file() for service in _TETHER_SERVICES)
 
 
 def resolve_tether_url(env: Optional[Dict[str, str]] = None) -> str:
@@ -92,7 +106,7 @@ class TetherClient:
         except (OSError, ValueError) as exc:
             raise TetherError(
                 f"Tether is offline at {self.base_url} ({exc}). "
-                "Start wm3/tether or set WMMM_TETHER to use Swarm peer moves."
+                "Start wm3/tether or set WMMM_TETHER to use `outcomes tether-swarm`."
             ) from exc
 
     def status(self, *, timeout: Optional[float] = None) -> Dict[str, Any]:

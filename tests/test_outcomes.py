@@ -17,6 +17,7 @@ import json
 import os
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -1082,6 +1083,34 @@ class OutcomeCoreTests(unittest.TestCase):
         )
 
         # Offline Tether degrades cleanly without raising on status()
+        # The commands exist only where Tether is set up; elsewhere nothing asks for it.
+        cli = Path(__file__).resolve().parent.parent / "cli" / "outcomes.py"
+        home = self.root / "tether-home"
+        home.mkdir()
+        env = {k: v for k, v in os.environ.items() if k not in ("WMMM_TETHER", "OUTCOMES_SKIP_TETHER")}
+        env.update({"HOME": str(home), "OUTCOMES_STORE": str(self.root / "tether-store"), "OUTCOMES_SKIP_TERN": "1"})
+
+        def run(*argv: str, **extra: str) -> subprocess.CompletedProcess:
+            return subprocess.run([sys.executable, str(cli), *argv], capture_output=True, text=True, env={**env, **extra})
+
+        there = {"WMMM_TETHER": f"http://127.0.0.1:{port}"}
+        step = json.loads(run("--json", "add", "Moves with its chat").stdout)["outcome"]["id"]
+        self.assertNotIn("tether", run("--help").stdout.lower())
+        self.assertEqual(run("tether-swarm", "peers").returncode, 2)
+        self.assertEqual(json.loads(run("--json", "list").stdout)["tetherUrl"], "")
+
+        self.assertIn("9950x-columbus", run("tether-swarm", "peers", **there).stdout)
+        self.assertTrue(json.loads(run("--json", "list", **there).stdout)["tetherOnline"])
+        moved_step = run("tether-swarm", "move", step, "9950x-columbus", "--chat-id", "c-202", **there)
+        self.assertIn("-> 9950x-columbus", moved_step.stdout, moved_step.stderr)
+        self.assertEqual(run("swarm", "peers", **there).returncode, 2)
+
+        for service in (".config/systemd/user/wmmm-tether.service", "Library/LaunchAgents/me.wmmm.tether.plist"):
+            (home / service).parent.mkdir(parents=True)
+            (home / service).touch()
+            self.assertIn("tether-swarm", run("--help").stdout)
+            (home / service).unlink()
+
         offline = TetherClient(base_url="http://127.0.0.1:1", timeout=0.3).status()
         self.assertFalse(offline["online"])
         self.assertEqual(offline["swarm"], [])

@@ -44,6 +44,7 @@ from .tether_client import (
     TetherClient,
     TetherError,
     resolve_tether_url,
+    tether_enabled,
 )
 
 __all__ = [
@@ -81,4 +82,5 @@ __all__ = [
     "resolve_tern_bin",
     "window_agent_tabs",
     "resolve_tether_url",
+    "tether_enabled",
 ]

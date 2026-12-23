@@ -74,7 +74,7 @@ from outcomes_core.signin import (  # noqa: E402
     summary,
     waiting_on_user,
 )
-from outcomes_core.tether_client import local_peer_name  # noqa: E402
+from outcomes_core.tether_client import local_peer_name, tether_enabled  # noqa: E402
 from outcomes_core.store import OH_ADVERSARIAL_KINDS, OH_STAGE_ORDER  # noqa: E402
 
 
@@ -92,7 +92,7 @@ def private_store_dir() -> Path:
 
 
 # Commands that work in a repository without a tree: they find or set up trees, or name a machine.
-_NEEDS_NO_TREE = {"project", "install", "match-cwd", "match-pane", "session-release", "showing", "swarm", "continue"}
+_NEEDS_NO_TREE = {"project", "install", "match-cwd", "match-pane", "session-release", "showing", "swarm", "tether-swarm", "continue"}
 
 
 def store_for(folder: Path) -> Path:
@@ -806,7 +806,11 @@ def _enrich_snapshot(
     pane_owners = sess_reg.pane_owners(all_sessions)
 
     skip_tern = fast or os.environ.get("OUTCOMES_SKIP_TERN", "").strip() in ("1", "true", "yes")
-    skip_tether = fast or os.environ.get("OUTCOMES_SKIP_TETHER", "").strip() in ("1", "true", "yes")
+    skip_tether = (
+        fast
+        or os.environ.get("OUTCOMES_SKIP_TETHER", "").strip() in ("1", "true", "yes")
+        or not tether_enabled()
+    )
 
     live_panes = {} if skip_tern else inspect_tern_panes(timeout=1.0)
     tether_st = (
@@ -1154,7 +1158,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     project_sub.add_parser("pull", help="Merge in what the repository's remote has of the outcomes")
     p_list = sub.add_parser("list", help="List S&T steps")
     p_list.add_argument("--all", action="store_true", help="Include archived steps")
-    p_list.add_argument("--fast", action="store_true", help="Skip live Tern/Tether probes")
+    p_list.add_argument("--fast", action="store_true", help="Skip asking what is running now")
 
     p_detail = sub.add_parser("detail", help="Show one S&T step with ancestor spine, children, notes, and pack")
     p_detail.add_argument("id")
@@ -1403,7 +1407,6 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     p_swarm = sub.add_parser("swarm", help="Your machines: list them, add one, continue a step on one, pair a phone")
     swarm_sub = p_swarm.add_subparsers(dest="swarm_cmd")
-    swarm_sub.add_parser("peers", help="List Tether Swarm peers and the machines Tern knows")
     swarm_sub.add_parser("machines", help="List the machines a step can continue on: ready ones, then your other computers")
     p_sw_add = swarm_sub.add_parser("add", help="Make a machine your ssh reaches ready to continue steps on")
     p_sw_add.add_argument("host", help="[user@]HOST[:PORT] as your ssh knows it")
@@ -1418,10 +1421,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_sw_signin.add_argument("--run", action="store_true", help=argparse.SUPPRESS)
     p_sw_pair = swarm_sub.add_parser("pair", help="Show a code that pairs a phone with a machine (works once, for 10 minutes)")
     p_sw_pair.add_argument("host", help="[user@]HOST[:PORT] as your ssh knows it")
-    p_sw_move = swarm_sub.add_parser("move", help="Move an outcome's Tether chat to another Swarm peer")
-    p_sw_move.add_argument("id")
-    p_sw_move.add_argument("to", help="Target Tether Swarm peer name")
-    p_sw_move.add_argument("--chat-id", default="", help="Explicit Tether chat ID (auto-creates if omitted)")
+
+    if tether_enabled():
+        p_tether = sub.add_parser("tether-swarm", help="Tether Swarm: list its peers, move a step's Tether chat to one")
+        tether_sub = p_tether.add_subparsers(dest="tether_cmd")
+        tether_sub.add_parser("peers", help="List Tether Swarm peers")
+        p_ts_move = tether_sub.add_parser("move", help="Move a step's Tether chat to another Tether Swarm peer")
+        p_ts_move.add_argument("id")
+        p_ts_move.add_argument("to", help="Target Tether Swarm peer name")
+        p_ts_move.add_argument("--chat-id", default="", help="Explicit Tether chat ID (auto-creates if omitted)")
 
     args = parser.parse_args(argv)
     if args.store is None:
@@ -1979,25 +1987,25 @@ def main(argv: Optional[List[str]] = None) -> int:
                 return _sign_in_cmd(args)
             if args.swarm_cmd == "pair":
                 return pair_phone(_ssh_for(args.host))
-            if args.swarm_cmd == "machines":
-                machines = list_machines()
-                if args.json:
-                    print(json.dumps({"machines": machines}, indent=2))
-                    return 0
-                for m in machines:
-                    state = "ready" if m["state"] == "ready" else "new, set up on first use"
-                    reach = {True: "online", False: "offline", None: ""}[m["online"]]
-                    print(f"{m['name']:28s} {state:25s} {reach:8s} {m['os'] or ''}".rstrip())
+            machines = list_machines()
+            if args.json:
+                print(json.dumps({"machines": machines}, indent=2))
                 return 0
+            for m in machines:
+                state = "ready" if m["state"] == "ready" else "new, set up on first use"
+                reach = {True: "online", False: "offline", None: ""}[m["online"]]
+                print(f"{m['name']:28s} {state:25s} {reach:8s} {m['os'] or ''}".rstrip())
+            return 0
+
+        if args.cmd == "tether-swarm":
             client = TetherClient()
-            if args.swarm_cmd == "peers" or args.swarm_cmd is None:
+            if args.tether_cmd != "move":
                 info = client.list_peers()
-                tern_hosts = list_tern_hosts()
                 if args.json:
-                    print(json.dumps({**info, "ternHosts": tern_hosts}, indent=2))
+                    print(json.dumps(info, indent=2))
                     return 0
                 if not info["online"]:
-                    print(f"Tether offline ({info['url']}). Local sessions still work; start wm3/tether for Swarm peers.")
+                    print(f"Tether offline ({info['url']}). Start wm3/tether to see its Swarm peers.")
                 elif not info["peers"]:
                     print(f"Tether online at {info['url']} (here: {info['here']}), no remote Swarm peers configured.")
                 else:
@@ -2006,38 +2014,33 @@ def main(argv: Optional[List[str]] = None) -> int:
                         addr = p.get("address") or ""
                         port = p.get("port") or ""
                         print(f"{name:28s} {addr}:{port}")
-                if tern_hosts:
-                    print("Machines Tern knows:")
-                    for h in tern_hosts:
-                        print(f"{h['name'] or h['address']:28s} {h['address']}")
                 return 0
 
-            if args.swarm_cmd == "move":
-                node = store.get_node(args.id)
-                st = client.status(timeout=2.0)
-                if not st["online"]:
-                    raise OutcomeError(
-                        f"Tether is offline at {st['url']}. Start wm3/tether or set WMMM_TETHER before moving a session."
-                    )
-                sess_reg = SessionRegistry(default_sessions_path())
-                chat_id = (args.chat_id or "").strip()
-                if not chat_id:
-                    for entry in sess_reg.for_outcome(args.id):
-                        if entry.get("tetherChatId"):
-                            chat_id = str(entry["tetherChatId"])
-                            break
-                if not chat_id:
-                    # Start a Tether chat scoped to this step's folder so the move carries real context
-                    prep = _prepare_launch(store, args.id, mode="new", skip_tern_inspect=True)
-                    chat = client.start_chat(node["title"], folder=prep["cwd"])
-                    chat_id = str(chat["id"])
-                moved = client.move_chat(chat_id, args.to)
-                sess_reg.record(args.id, tether_chat_id=chat_id, peer=args.to)
-                if args.json:
-                    print(json.dumps({"outcomeId": args.id, **moved}, indent=2))
-                else:
-                    print(f"Queued Tether Swarm move for '{node['title']}' (chat {chat_id}) -> {args.to}")
-                return 0
+            node = store.get_node(args.id)
+            st = client.status(timeout=2.0)
+            if not st["online"]:
+                raise OutcomeError(
+                    f"Tether is offline at {st['url']}. Start wm3/tether or set WMMM_TETHER before moving a session."
+                )
+            sess_reg = SessionRegistry(default_sessions_path())
+            chat_id = (args.chat_id or "").strip()
+            if not chat_id:
+                for entry in sess_reg.for_outcome(args.id):
+                    if entry.get("tetherChatId"):
+                        chat_id = str(entry["tetherChatId"])
+                        break
+            if not chat_id:
+                # Start a Tether chat scoped to this step's folder so the move carries real context
+                prep = _prepare_launch(store, args.id, mode="new", skip_tern_inspect=True)
+                chat = client.start_chat(node["title"], folder=prep["cwd"])
+                chat_id = str(chat["id"])
+            moved = client.move_chat(chat_id, args.to)
+            sess_reg.record(args.id, tether_chat_id=chat_id, peer=args.to)
+            if args.json:
+                print(json.dumps({"outcomeId": args.id, **moved}, indent=2))
+            else:
+                print(f"Queued Tether Swarm move for '{node['title']}' (chat {chat_id}) -> {args.to}")
+            return 0
 
     except (OutcomeError, HydrationError, TetherError) as e:
         print(f"error: {e}", file=sys.stderr)
