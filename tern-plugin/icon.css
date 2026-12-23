@@ -1,0 +1,18 @@
+/* Tern (1.0.2) draws every plugin block's icon as a plain shell's. This sheet reaches every
+   window attached to this computer, phones included, where window.luau does not run. */
+:root {
+	/* icon.svg in white; as a mask only its shape counts. */
+	--outcomes-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='5' r='3'/%3E%3Ccircle cx='5' cy='19' r='3'/%3E%3Ccircle cx='19' cy='19' r='3'/%3E%3Cpath d='M12 8v4M5 16v-2a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v2'/%3E%3C/svg%3E");
+}
+
+/* The phone's session list and header name the pane in their label, always "Outcomes",
+   "Outcomes: PROJECT" or "Outcomes · STEP" for ours. The front tile (d0) is that pane's. */
+:is(.dw-tab, .dw-pane):is([aria-label^="Outcomes · "], [aria-label^="Outcomes: "], [aria-label^="Outcomes, "]) .tn-dk-c.d0,
+#tn-ph-top:has(#tn-ph-head:is([aria-label^="Outcomes · "], [aria-label^="Outcomes: "], [aria-label^="Outcomes, "])) .tn-dk-c.d0 {
+	background: var(--outcomes-mark) center / 68% no-repeat #17191e;
+	border-radius: 24%;
+}
+:is(.dw-tab, .dw-pane):is([aria-label^="Outcomes · "], [aria-label^="Outcomes: "], [aria-label^="Outcomes, "]) .tn-dk-c.d0 svg.ico,
+#tn-ph-top:has(#tn-ph-head:is([aria-label^="Outcomes · "], [aria-label^="Outcomes: "], [aria-label^="Outcomes, "])) .tn-dk-c.d0 svg.ico {
+	visibility: hidden;
+}

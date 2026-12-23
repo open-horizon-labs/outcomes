@@ -6,6 +6,7 @@ description = "Spatial Strategy & Tactic tree and agent workspace for Tern."
 icon = "outcomes"
 service = "tern-plugin/host.luau"
 window = "tern-plugin/window.luau"
+styles = ["tern-plugin/icon.css"]
 
 [icons]
 outcomes = "tern-plugin/icon.svg"

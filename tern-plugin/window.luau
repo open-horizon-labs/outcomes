@@ -32,8 +32,8 @@ tern.command({
 	end,
 })
 
--- Tern (1.0.2) draws every plugin block on tabs as a plain shell and offers no icon for
--- one block, so the panes that show Outcomes are given the plugin's icon by their ids.
+-- Desktop tabs name only their focused pane, so icon.css cannot tell which of a tab's icons
+-- are ours. The window can: it gives the panes that show Outcomes the icon by their ids.
 local marked = ""
 local function markTabs(cx)
 	local ids = {}
@@ -45,15 +45,9 @@ local function markTabs(cx)
 	table.sort(ids)
 	local now = table.concat(ids, " ")
 	if now == marked then return end
-	local ok, svg = pcall(tern.fs.read, tern.plugin.dir .. "/tern-plugin/icon.svg")
-	if not ok then return end
 	marked = now
-	local function image(source: string): string
-		local data = string.gsub(source, "[^%w ]", function(c) return string.format("%%%02X", string.byte(c)) end)
-		return "url(\"data:image/svg+xml," .. data .. "\")"
-	end
-	local mask = image(svg) .. " center / contain no-repeat"
-	local tile = image((string.gsub(svg, "currentColor", "white"))) .. " center / 68% no-repeat #17191e"
+	local mask = "var(--outcomes-mark) center / contain no-repeat"
+	local tile = "var(--outcomes-mark) center / 68% no-repeat #17191e"
 	local rules = {}
 	for _, id in ids do
 		-- Text-only tabs draw a flat symbol in the text's color, the others an app tile.

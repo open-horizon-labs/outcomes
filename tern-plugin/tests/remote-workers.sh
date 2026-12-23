@@ -26,7 +26,7 @@ else:
 PY
 mkdir -p "$sandbox/plugin/tern-plugin"
 cp "$plugin/plugin.toml" "$sandbox/plugin/"
-cp "$plugin/tern-plugin"/{host.luau,ui.luau,pane.css,window.luau} "$sandbox/plugin/tern-plugin/"
+cp "$plugin/tern-plugin"/{host.luau,ui.luau,pane.css,window.luau,icon.css,icon.svg} "$sandbox/plugin/tern-plugin/"
 cat >> "$sandbox/plugin/tern-plugin/window.luau" <<'LUA'
 tern.command({id="test-peers",title="Test peers",run=function(cx)
     local peers={{id=1,name="alpha"},{id=2,name="beta"}}
