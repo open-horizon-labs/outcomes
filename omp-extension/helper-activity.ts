@@ -5,7 +5,7 @@ import * as path from "node:path";
 
 // A task can be queued before a child exists, and viewing a parked child can revive
 // its session. Neither is a build. Only observe the explicitly assigned turn.
-export function observeHelperActivity(pi: ExtensionAPI, sessionsPath: string, storeDir: string) {
+export function observeHelperActivity(pi: ExtensionAPI, sessionsPath: string, storeFor: (cwd: string) => string) {
 	const dir = `${sessionsPath}.helpers`;
 	let pending = "";
 	let stop: (() => void) | undefined;
@@ -21,7 +21,8 @@ export function observeHelperActivity(pi: ExtensionAPI, sessionsPath: string, st
 		const step = pending;
 		pending = "";
 		stop?.();
-		stop = observeTurn(ctx, dir, storeDir, step);
+		const storeDir = storeFor(ctx.cwd);
+		stop = storeDir ? observeTurn(ctx, dir, storeDir, step) : undefined;
 	});
 	const clear = () => {
 		pending = "";

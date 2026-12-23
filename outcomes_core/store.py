@@ -673,10 +673,12 @@ class OutcomeStore:
         repos: Optional[List[Dict[str, Any]]] = None,
         capability_tags: Optional[List[str]] = None,
         concept_refs: Optional[List[str]] = None,
+        parent_id: Optional[str] = None,
         expected_revision: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Update S&T fields or set the disposition. Nothing is refused for missing reasons:
-        what a step still lacks is reported as `coherence.stGaps`."""
+        what a step still lacks is reported as `coherence.stGaps`. `parent_id` moves the step
+        with everything below it ("" makes it a top-level step)."""
         with self._lock:
             current_rev = self._check_cas(expected_revision)
             node = self._read_node(outcome_id)
@@ -728,10 +730,25 @@ class OutcomeStore:
                     raise ValidationError(f"Invalid disposition '{disposition}'.")
                 node["disposition"] = disposition
 
+            old_parent = node.get("parentId")
+            moved = parent_id is not None and (parent_id or None) != old_parent
+            if moved:
+                depth = 0
+                if parent_id:
+                    depth = int(self._read_node(parent_id).get("depth", 0)) + 1
+                    if parent_id == outcome_id or any(a["id"] == outcome_id for a in self.ancestors(parent_id)):
+                        raise ValidationError("A step cannot be moved under itself or a step below it.")
+                shift = depth - int(node.get("depth", 0))
+                node.update(parentId=parent_id or None, depth=depth)
+                if sufficiency_group is None:
+                    node["sufficiencyGroup"] = ""  # it named a group of the old parent
+
             node["updatedAt"] = utc_now()
             path = self._node_path(outcome_id)
             _atomic_write(path, json.dumps(node, indent=2, sort_keys=True) + "\n")
             written = [path]
+            if moved:
+                written += self._finish_move(node, old_parent, shift)
             # Accepting a step accepts the proposals it sits under: work cannot be
             # chosen inside something still waiting for a yes.
             if disposition == "selected":
@@ -745,6 +762,27 @@ class OutcomeStore:
             written.append(self._write_pack(outcome_id))
             rev = self._bump_revision(current_rev, f"outcome: update {outcome_id}", written)
             return {"revision": rev, "outcome": node}
+
+    def _finish_move(self, node: Dict[str, Any], old_parent: Optional[str], shift: int) -> List[Path]:
+        """Bring what depended on a step's old place in line; the step itself is already written."""
+        written: List[Path] = []
+        groups = self.get_sufficiency_groups(old_parent) if old_parent else []
+        if any(node["id"] in g["childIds"] for g in groups):
+            for g in groups:
+                g["childIds"] = [c for c in g["childIds"] if c != node["id"]]
+            path = self.root / "sufficiency" / f"{old_parent}.json"
+            _atomic_write(path, json.dumps([g for g in groups if g["childIds"]], indent=2, sort_keys=True) + "\n")
+            written.append(path)
+        below = self.descendants_of(node["id"], include_archived=True)
+        for child in below if shift else []:
+            child["depth"] = int(child.get("depth", 0)) + shift
+            path = self._node_path(child["id"])
+            _atomic_write(path, json.dumps(child, indent=2, sort_keys=True) + "\n")
+            written.append(path)
+        for oid in [old_parent, node.get("parentId"), *(c["id"] for c in below)]:
+            if oid:
+                written.append(self._write_pack(oid))
+        return written
 
     def edit_step(
         self,
@@ -764,6 +802,7 @@ class OutcomeStore:
         oh_stage: Optional[str] = None,
         repos: Optional[List[Dict[str, Any]]] = None,
         concept_refs: Optional[List[str]] = None,
+        parent_id: Optional[str] = None,
         expected_revision: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Edit any S&T Step fields (S, T, N, Tactic Justification, Sufficiency, OH stage, repos) at any depth."""
@@ -783,6 +822,7 @@ class OutcomeStore:
             oh_stage=oh_stage,
             repos=repos,
             concept_refs=concept_refs,
+            parent_id=parent_id,
             expected_revision=expected_revision,
         )
 

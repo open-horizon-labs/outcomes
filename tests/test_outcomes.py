@@ -44,6 +44,7 @@ from outcomes_core import (
     window_agent_tabs,
 )
 from outcomes_core.hydration import dirty_worktrees_for_outcome
+from outcomes_core.store import OutcomeError
 
 
 def _init_git_repo(path: Path, *, commit: bool = True) -> None:
@@ -77,6 +78,36 @@ class OutcomeCoreTests(unittest.TestCase):
         self.assertEqual(len(self.store.active_roots()), 6)
         self.store.archive_outcome(ids[0])
         self.assertEqual(len(self.store.active_roots()), 5)
+
+    def test_moving_a_step_takes_its_branch_and_leaves_its_old_group(self) -> None:
+        def add(title: str, parent: str | None = None) -> str:
+            return self.store.create_outcome(title, parent_id=parent)["outcome"]["id"]
+
+        wrong, right = add("Wrong place"), add("Right place")
+        home = add("Home", right)
+        step, stays = add("Step", wrong), add("Stays", wrong)
+        below = add("Below", step)
+        hidden = add("Hidden", below)
+        self.store.archive_outcome(hidden)
+        self.store.set_sufficiency_group(wrong, "both", [step, stays], "Together they cover it")
+
+        self.store.edit_step(step, parent_id=home)
+        self.assertEqual([a["id"] for a in self.store.ancestors(hidden)], [right, home, step, below])
+        self.assertEqual([self.store.get_node(i)["depth"] for i in (step, below, hidden)], [2, 3, 4])
+        self.assertEqual(self.store.get_node(step)["sufficiencyGroup"], "")
+        self.assertEqual(self.store.get_sufficiency_groups(wrong)[0]["childIds"], [stays])
+        self.assertIn("Right place", (self.store.root / "packs" / below / "general.md").read_text(encoding="utf-8"))
+
+        for target in (step, hidden, "no-such-step"):
+            with self.assertRaises(OutcomeError):
+                self.store.edit_step(step, parent_id=target)
+        self.assertEqual(self.store.get_node(step)["parentId"], home)
+
+        self.store.edit_step(step, parent_id="")
+        self.assertIsNone(self.store.get_node(step)["parentId"])
+        self.assertEqual([self.store.get_node(i)["depth"] for i in (step, below, hidden)], [0, 1, 2])
+        self.store.edit_step(step, title="Renamed")  # an ordinary edit leaves the place alone
+        self.assertIsNone(self.store.get_node(step)["parentId"])
 
     def test_n_level_st_hierarchy_ancestor_spine_and_edit_step(self) -> None:
         # Build a 4-level S&T tree (depth 0 -> 1 -> 2 -> 3) plus a sibling at depth 1
@@ -898,7 +929,8 @@ class OutcomeCoreTests(unittest.TestCase):
         self.assertEqual(attached["sessionId"], self._pane_session_id(102))
         self.assertTrue(attached["working"])
         self.assertEqual(attached["movedFromId"], "")
-        self.assertEqual(cli("match-pane", "102"), {"outcomeId": step_a})
+        tree = str(self.store.root.resolve())
+        self.assertEqual(cli("match-pane", "102"), {"outcomeId": step_a, "store": tree})
         self.assertTrue(cli("agent-tabs", step_a, "--window", "")["hasLivePane"])
 
         # Selection is a distinct request. A stage click while the agent is busy
@@ -957,18 +989,18 @@ class OutcomeCoreTests(unittest.TestCase):
         self.assertEqual((moved["movedFromId"], moved["movedFromTitle"]), (step_a, "Step A"))
         self.assertFalse(cli("due", step_a, *owner)["due"])
         self.assertEqual(cli("due", step_b, *owner)["kind"], "ack")
-        self.assertEqual(cli("match-pane", "102"), {"outcomeId": step_b})
+        self.assertEqual(cli("match-pane", "102"), {"outcomeId": step_b, "store": tree})
         self.assertFalse(cli("agent-tabs", step_a, "--window", "")["hasLivePane"])
         self.assertTrue(cli("agent-tabs", step_b, "--window", "")["hasLivePane"])
 
         # A checkpoint from a session that still reports to Step A does not take the tab back.
         cli("checkpoint", step_a, "--session-id", attached["sessionId"], "--pane-id", "102", "--cwd", "/tmp/pane-102")
-        self.assertEqual(cli("match-pane", "102"), {"outcomeId": step_b})
+        self.assertEqual(cli("match-pane", "102"), {"outcomeId": step_b, "store": tree})
 
         self.assertIn("That tab is closed", cli("attach", step_b, "--pane-id", "106", ok=False))
         self.assertIn("That tab is closed", cli("attach", step_b, "--pane-id", "999", ok=False))
         self.assertIn("No agent is running in that tab", cli("attach", step_b, "--pane-id", "105", ok=False))
-        self.assertEqual(cli("match-pane", "105"), {"outcomeId": None})
+        self.assertEqual(cli("match-pane", "105"), {"outcomeId": None, "store": ""})
 
     def test_tether_client_live_http_and_offline_degradation(self) -> None:
         recorded: List[Tuple[str, str, Any]] = []

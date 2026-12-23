@@ -30,17 +30,20 @@ Each project keeps its outcomes in its own repository at `refs/outcomes/tree`,
 outside branches and tags. After cloning, use `outcomes project init` to fetch
 the tree explicitly. `outcomes project` says where the tree
 for the repository you are in is kept. Run inside such a repository, every
-`outcomes` command uses that project's tree; elsewhere it uses the computer's
-own.
+`outcomes` command uses that project's tree. In a repository without a tree the
+commands stop and say so; never point them at another project's tree instead.
+The computer's own tree is only for work in no repository.
 
 - A repository with work of its own and no tree: `outcomes project init`, then
   add its top-level step.
 - The user says "push", "commit and push", or asks whether the outcomes are
   saved: the tree commits itself, so pushing is `outcomes project push` (it
-  merges what the remote has first). Do it together with pushing the code.
-- The tree is as visible as the repository. Before the first push of a tree to
-  a public repository, tell the user its notes will be public and wait for
-  their answer.
+  merges what the remote has first). Do it together with pushing the code only
+  where the remote already has the tree.
+- The tree is as visible as the repository. The first push to a remote is refused
+  without `--publish`. Pass it only after telling the user who will be able to
+  read the notes and getting their yes. In a repository that is not theirs, keep
+  the tree on this computer, and keep outcomes out of commits and pull requests.
 
 ## 1. Is this repository on the tree?
 
@@ -296,6 +299,9 @@ step or bind anything first, and do not open a tree browser.
 
 ## Rules
 
+- A step in the wrong place is moved, never archived and recreated:
+  `outcomes edit STEP_ID --parent OTHER_ID` takes everything below it along
+  (`--parent ""` makes it top-level). In omp: `outcome_tree` `edit` with `parentId`.
 - One step per piece of work that could be finished or dropped on its own.
   Tasks and to-dos are not steps.
 - A step you suggest and the user has not said yes to is added with

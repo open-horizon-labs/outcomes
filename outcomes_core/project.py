@@ -46,6 +46,13 @@ def project_store(path: Path) -> Optional[Path]:
     return legacy
 
 
+def repository_id(path: Path) -> str:
+    """The same for every checkout of a repository; "" outside one."""
+    if not path.is_dir():
+        return ""
+    return _git(path, "rev-parse", "--path-format=absolute", "--git-common-dir", check=False)
+
+
 def _repository(path: Path) -> Path:
     common = _git(path, "rev-parse", "--path-format=absolute", "--git-common-dir", check=False)
     if not common:
@@ -216,14 +223,20 @@ def adopt_machine_store(path: Path, machine_store: Path, *, home: Optional[Path]
     return "adopted", dest
 
 
-def share(store_dir: Path, *, push: bool = True, remote: str = "origin") -> Tuple[str, str]:
+def share(store_dir: Path, *, push: bool = True, publish: bool = False, remote: str = "origin") -> Tuple[str, str]:
     """Bring in what the repository's remote has of the tree, merging step by step so
-    nothing either side recorded is lost, and (with `push`) send the result. Returns a
-    status (`done`, `skipped`) and a line."""
+    nothing either side recorded is lost, and (with `push`) send the result. A remote
+    without a tree gets its first one only with `publish`: it may be someone else's
+    repository. Returns a status (`done`, `skipped`) and a line."""
     try:
-        if not _git(store_dir, "remote", "get-url", remote, check=False):
+        url = _git(store_dir, "remote", "get-url", remote, check=False)
+        if not url:
             raise ProjectError(f"The repository has no remote called {remote} to share its outcomes with.")
         theirs, legacy = _fetch_trees(store_dir, remote)
+        if push and not publish and not theirs and not legacy:
+            raise ProjectError(f"{url} has no outcomes yet, so nothing was pushed. Pushing shows these notes to everyone "
+                               "who can read that repository. If it is yours to publish in, run "
+                               "`outcomes project push --publish` once; otherwise keep them on this computer.")
         store = OutcomeStore(store_dir)
         with store.exclusive():
             _migrate(store)

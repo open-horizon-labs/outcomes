@@ -180,11 +180,19 @@ function ancestorChain(byId: Map<string, OutcomeNode>, id: string): OutcomeNode[
 }
 
 export default function outcomesPlugin(pi: ExtensionAPI) {
-	const storeDir = process.env.OUTCOMES_STORE || path.join(os.homedir(), ".outcomes", "store");
+	// The tree this session works on: its step's when bound, else its repository's.
+	// "" while the repository has none; `storeError` then says how to start one.
+	let storeDir = "";
+	let storeCwd = "";
+	let storeError = "";
+	const watchOptions = { interval: 500, persistent: false };
 	const cliPath = process.env.OUTCOMES_CLI || path.resolve(__dirname, "..", "cli", "outcomes.py");
 	const hostId = process.env.OUTCOMES_HOST_ID || os.hostname();
 	const sessionsPath = process.env.OUTCOMES_SESSIONS || path.join(os.homedir(), ".outcomes", "sessions.json");
-	observeHelperActivity(pi, sessionsPath, storeDir);
+	observeHelperActivity(pi, sessionsPath, cwd => {
+		resolveOutcomeForCwd(cwd);
+		return storeDir;
+	});
 	const ternPane = (process.env.TERN_PANE || "").trim();
 	let activeOutcomeId = (process.env.OUTCOMES_ACTIVE_ID || "").trim();
 	let packPath = (process.env.OUTCOMES_PACK_PATH || "").trim();
@@ -193,7 +201,27 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 	let sessionsStamp = -1;
 
 	function runCli(args: string[]): { ok: boolean; stdout: string; stderr: string } {
-		const res = spawnSync("python3", [cliPath, "--store", storeDir, ...args], {
+		if (!storeDir) return { ok: false, stdout: "", stderr: storeError };
+		return runPython(["--store", storeDir, ...args]);
+	}
+
+	function useStore(dir: string) {
+		if (dir === storeDir) return;
+		if (storeDir) fs.unwatchFile(path.join(storeDir, ".revision"), onStoreChange);
+		storeDir = dir;
+		if (dir) fs.watchFile(path.join(dir, ".revision"), watchOptions, onStoreChange);
+	}
+
+	function followCwd(cwd: string) {
+		if (storeDir && (activeOutcomeId || cwd === storeCwd)) return;
+		const res = runPython(["project", "where", cwd]);
+		storeCwd = cwd;
+		storeError = res.ok ? "" : res.stderr.replace(/^error:\s*/, "") || "Could not find this folder's outcomes.";
+		useStore(res.ok ? res.stdout : "");
+	}
+
+	function runPython(args: string[]): { ok: boolean; stdout: string; stderr: string } {
+		const res = spawnSync("python3", [cliPath, ...args], {
 			encoding: "utf8",
 			timeout: 6000,
 			stdio: ["ignore", "pipe", "pipe"],
@@ -238,8 +266,13 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		}
 		if (stamp === sessionsStamp) return;
 		sessionsStamp = stamp;
-		const res = runCli(["match-pane", ternPane]);
-		if (res.ok && res.stdout && res.stdout !== activeOutcomeId) bindStep(res.stdout);
+		const res = runPython(["--json", "match-pane", ternPane]);
+		if (!res.ok || !res.stdout) return;
+		const owner = JSON.parse(res.stdout) as { outcomeId: string | null; store: string };
+		if (!owner.outcomeId || owner.outcomeId === activeOutcomeId) return;
+		// A step can be in another tree than this folder's: the pane says which.
+		if (owner.store) useStore(owner.store);
+		bindStep(owner.outcomeId);
 	}
 
 	function sessionRecordArgs(outcomeId: string, ctx: ExtensionContext): string[] {
@@ -276,6 +309,7 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 
 	function resolveOutcomeForCwd(cwd: string): string {
 		followAttachedStep();
+		followCwd(cwd);
 		if (activeOutcomeId) return activeOutcomeId;
 		const res = runCli(["match-cwd", cwd]);
 		if (res.ok && res.stdout) {
@@ -435,7 +469,6 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 
 	// Attach writes only the pane registry; Next writes only the tree. Either can
 	// arrive first. Show a changed binding even when there's no request to send.
-	const revisionPath = path.join(storeDir, ".revision");
 	function onStoreChange() {
 		const ctx = lastCtx;
 		if (!ctx?.hasUI) return;
@@ -449,13 +482,11 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 			// Never take the session down for a request
 		}
 	}
-	const watchOptions = { interval: 500, persistent: false };
-	fs.watchFile(revisionPath, watchOptions, onStoreChange);
 	if (ternPane) fs.watchFile(sessionsPath, watchOptions, onStoreChange);
 	pi.on("session_shutdown", (_event, ctx) => {
 		finishAcknowledgement(ctx, false);
 		lastCtx = null;
-		fs.unwatchFile(revisionPath, onStoreChange);
+		useStore("");
 		if (ternPane) fs.unwatchFile(sessionsPath, onStoreChange);
 	});
 
@@ -481,6 +512,11 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 	}
 
 	async function openOutcomesOverlay(ctx: ExtensionContext): Promise<void> {
+		resolveOutcomeForCwd(ctx.cwd);
+		if (!storeDir) {
+			ctx.ui.notify(storeError, "warning");
+			return;
+		}
 		if (!ctx.hasUI) {
 			const snap = loadSnapshot(false);
 			ctx.ui.notify(snap ? `Outcomes: ${snap.nodes.length}` : "Outcome store unavailable", "info");
@@ -1041,6 +1077,11 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 				await openOutcomesOverlay(ctx);
 				return;
 			}
+			resolveOutcomeForCwd(ctx.cwd);
+			if (!storeDir) {
+				ctx.ui.notify(storeError, "warning");
+				return;
+			}
 			bindSession(oid, ctx);
 			updateWidget(ctx);
 			ctx.ui.notify(`Bound session to S&T step ${oid}`, "info");
@@ -1057,7 +1098,7 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 			action: z.enum(["list", "detail", "add", "edit", "steer", "stage", "done", "archive", "bind"]),
 			id: z.string().optional().describe("Step id (defaults to active bound step for detail/edit/steer/stage/done/archive, or parent id for add)"),
 			title: z.string().optional().describe("Step title (for add or edit)"),
-			parentId: z.string().optional().describe("Parent step id when adding a nested sub-step"),
+			parentId: z.string().optional().describe("Parent step id when adding a nested sub-step; with edit, moves the step and everything below it there (\"\" makes it top-level)"),
 			strategy: z.string().optional().describe("Goal (Strategy: what & why)"),
 			tactic: z.string().optional().describe("Approach (Tactic: how)"),
 			necessity: z.string().optional().describe("Why needed (Necessity)"),
@@ -1079,7 +1120,14 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 			return renderOutcomeResult(result as { content?: Array<{ type: string; text?: string }>; details?: OutcomeToolDetails }, options);
 		},
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-			const targetId = params.id || resolveOutcomeForCwd(ctx.cwd) || "";
+			const boundId = resolveOutcomeForCwd(ctx.cwd);
+			if (!storeDir) {
+				return {
+					content: [{ type: "text", text: storeError }],
+					details: { ok: false, action: params.action, error: storeError },
+				};
+			}
+			const targetId = params.id || boundId;
 			let argv: string[] = [];
 			if (params.action === "list") {
 				argv = ["list"];
@@ -1145,6 +1193,7 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 					};
 				}
 				argv = ["--json", "edit", targetId];
+				if (params.parentId !== undefined) argv.push("--parent", params.parentId);
 				if (params.title) argv.push("--title", params.title);
 				if (params.strategy) argv.push("--strategy", params.strategy);
 				if (params.tactic) argv.push("--tactic", params.tactic);

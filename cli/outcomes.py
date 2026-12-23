@@ -47,9 +47,10 @@ from outcomes_core.hydration import (  # noqa: E402
 )
 from outcomes_core import flow  # noqa: E402
 from outcomes_core import record as step_record  # noqa: E402
+from outcomes_core.hydration import OUTCOMES_PANE_PROGRAM  # noqa: E402
 from outcomes_core.memory import earlier_decisions  # noqa: E402
 from outcomes_core.install import install  # noqa: E402
-from outcomes_core.project import TREE_REF, ProjectError, adopt_machine_store, project_store  # noqa: E402
+from outcomes_core.project import TREE_REF, ProjectError, adopt_machine_store, project_store, repository_id  # noqa: E402
 from outcomes_core.project import share as share_project  # noqa: E402
 from outcomes_core.project import start as start_project  # noqa: E402
 from outcomes_core.remote import (  # noqa: E402
@@ -81,19 +82,63 @@ def machine_store_dir() -> Path:
     return Path("~/.outcomes/store").expanduser()
 
 
-def default_store_dir() -> Path:
-    """Where the tree is: the place OUTCOMES_STORE names, else the outcomes of the
-    project this is run in (its repository keeps them), else this machine's own."""
+# Commands that work in a repository without a tree: they find or set up trees, or name a machine.
+_NEEDS_NO_TREE = {"project", "install", "match-cwd", "match-pane", "showing", "swarm", "continue"}
+
+
+def store_for(folder: Path) -> Path:
+    """The tree for work in `folder`: the place OUTCOMES_STORE names, else the tree
+    holding the step this worktree is bound to, else the repository's own. This
+    machine's tree is for work in no repository: a repository without a tree is an
+    error, because this machine's tree may be a link to another project's."""
     named = os.environ.get("OUTCOMES_STORE")
     if named:
         return Path(named).expanduser().resolve()
-    return (project_store(Path.cwd()) or machine_store_dir()).resolve()
+    project, machine = project_store(folder), machine_store_dir()
+    bound = WorktreeRegistry(default_registry_path()).match_outcome_for_cwd(folder)
+    if bound:
+        for store in (project, machine):
+            if store and (store / "nodes" / f"{bound}.json").is_file():
+                return store.resolve()
+    if project:
+        return project.resolve()
+    if repository_id(folder):
+        raise ProjectError(f"The repository at {folder} keeps no outcomes yet. `outcomes project init` starts a tree for it, "
+                           "kept on this computer until you publish it.")
+    return machine.resolve()
+
+
+def folder_beside(pane_id: str) -> Optional[Path]:
+    """The folder of the agent that shares a tab with this Outcomes pane, else of the
+    shells there. None when they are in different repositories: then nothing is meant."""
+    panes = inspect_tern_panes()
+    mine = panes.get(pane_id)
+    if not mine or mine.get("tabNumber") is None:
+        return None
+    place = ("windowKey", "ternSession", "tabNumber")
+    near = [p for p in panes.values() if p is not mine and p.get("live") and p.get("cwd")
+            and p.get("program") != OUTCOMES_PANE_PROGRAM and all(p.get(k) == mine.get(k) for k in place)]
+    for group in ([p for p in near if p.get("sessionId")], near):
+        folders = {repository_id(Path(p["cwd"])) or p["cwd"]: Path(p["cwd"]) for p in group}
+        if group:
+            return next(iter(folders.values())) if len(folders) == 1 else None
+    return None
 
 
 def _project_cmd(args: argparse.Namespace) -> int:
     """`outcomes project [status|init|push|pull]`: the outcomes of the repository this is run in."""
     here = Path.cwd()
     action = args.project_cmd or "status"
+    if action == "where":
+        folder = (args.beside and folder_beside(args.beside)) or Path(args.path).expanduser().resolve()
+        path = store_for(folder)
+        if args.json:
+            machine = Path(os.environ.get("OUTCOMES_STORE") or machine_store_dir()).expanduser().resolve()
+            print(json.dumps({"path": str(path), "folder": str(folder), "computer": path == machine,
+                              "name": path.name if path.parent.name == "projects" else ""}))
+        else:
+            print(path)
+        return 0
     store_dir = project_store(here)
     if action == "init":
         how, store_dir = (adopt_machine_store(here, machine_store_dir()) if args.adopt else start_project(here))
@@ -107,15 +152,17 @@ def _project_cmd(args: argparse.Namespace) -> int:
         print(f"{said}: {TREE_REF}, files in {store_dir}")
         return 0
     if store_dir is None:
-        print(f"This folder's repository keeps no outcomes of its own; commands here use this computer's tree "
-              f"({machine_store_dir().resolve()}). `outcomes project init` starts one in the repository.")
+        try:
+            print(f"This folder's repository keeps no outcomes of its own; commands here use {store_for(here)}.")
+        except ProjectError as exc:
+            print(exc)
         return 0 if action == "status" else 1
     if action == "status":
         count = len(OutcomeStore(store_dir).list_nodes(include_archived=True))
         print(f"This repository keeps its own outcomes: {count} step{'' if count == 1 else 's'} in {store_dir}. "
               f"`outcomes project push` shares them through {TREE_REF} on its remote.")
         return 0
-    status, detail = share_project(store_dir, push=action == "push")
+    status, detail = share_project(store_dir, push=action == "push", publish=getattr(args, "publish", False))
     print(f"{action}: {status} - {detail}")
     return 0
 
@@ -1055,7 +1102,7 @@ def _wake_workers_at(store: OutcomeStore, deadline: float) -> None:
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="outcomes", description="Headless Outcome S&T tree CLI")
-    parser.add_argument("--store", default=str(default_store_dir()), help="Path to Git-backed Outcome Store")
+    parser.add_argument("--store", help="Path to Git-backed Outcome Store (default: the tree of the repository you are in)")
     parser.add_argument("--json", action="store_true", help="Emit JSON output")
     sub = parser.add_subparsers(dest="cmd")
 
@@ -1073,7 +1120,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     project_sub.add_parser("status", help="Say where this repository's outcomes are kept (the default)")
     p_pinit = project_sub.add_parser("init", help=f"Keep this repository's outcomes at {TREE_REF}, outside code branches")
     p_pinit.add_argument("--adopt", action="store_true", help="Move this computer's own tree into this repository, history included")
-    project_sub.add_parser("push", help="Merge in what the repository's remote has of the outcomes, then push them")
+    p_pwhere = project_sub.add_parser("where", help="Print the path of the tree that work in a folder uses")
+    p_pwhere.add_argument("path", nargs="?", default=".")
+    p_pwhere.add_argument("--beside", default="", metavar="PANE", help="Prefer the folder of the agent sharing a tab with this Tern pane")
+    p_ppush = project_sub.add_parser("push", help="Merge in what the repository's remote has of the outcomes, then push them")
+    p_ppush.add_argument("--publish", action="store_true", help="Allow the first push to a remote that has no outcomes yet")
     project_sub.add_parser("pull", help="Merge in what the repository's remote has of the outcomes")
     p_list = sub.add_parser("list", help="List S&T steps")
     p_list.add_argument("--all", action="store_true", help="Include archived steps")
@@ -1105,6 +1156,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_edit = sub.add_parser("edit", help="Edit S&T fields on any step at any depth")
     p_edit.add_argument("id")
     p_edit.add_argument("--title", default=None)
+    p_edit.add_argument("--parent", default=None, help="Move the step, with everything below it, under this step (\"\" makes it top-level)")
     p_edit.add_argument("--strategy", default=None)
     p_edit.add_argument("--tactic", default=None)
     p_edit.add_argument("--necessity", default=None)
@@ -1340,6 +1392,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_sw_move.add_argument("--chat-id", default="", help="Explicit Tether chat ID (auto-creates if omitted)")
 
     args = parser.parse_args(argv)
+    if args.store is None:
+        try:
+            args.store = str(store_for(Path.cwd()))
+        except ProjectError as exc:
+            if args.cmd not in _NEEDS_NO_TREE:
+                print(f"error: {exc}", file=sys.stderr)
+                return 1
+            args.store = str(machine_store_dir().resolve())
+    elif not args.store:
+        # A pane whose folder has no tree. "" would otherwise mean the current directory.
+        print("error: This folder has no outcomes tree.", file=sys.stderr)
+        return 1
     # Observation must not initialize a missing store or registry.
     if args.cmd in ("worker-scope", "worker-observation"):
         from outcomes_core.observation import observe_workers, worker_scope
@@ -1414,6 +1478,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 disposition=args.disposition,
                 repos=None if args.repo is None else _parse_repo_specs(args.repo),
                 concept_refs=args.concept,
+                parent_id=args.parent,
                 expected_revision=args.expected_revision,
             )
             print(json.dumps(res, indent=2) if args.json else f"Edited {args.id} (rev {res['revision']})")
@@ -1830,8 +1895,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0
 
         if args.cmd == "match-pane":
-            oid = SessionRegistry(default_sessions_path()).pane_owners().get(args.pane_id.strip())
-            print(json.dumps({"outcomeId": oid}) if args.json else (oid or ""))
+            registry = SessionRegistry(default_sessions_path())
+            sessions, pane = registry.all(), args.pane_id.strip()
+            oid = registry.pane_owners(sessions).get(pane)
+            tree = next((e.get("store") or "" for e in sessions.get(oid, []) if str(e.get("paneId")) == pane), "")
+            print(json.dumps({"outcomeId": oid, "store": tree}) if args.json else (oid or ""))
             return 0
 
         if args.cmd == "match-cwd":

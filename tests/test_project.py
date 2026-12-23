@@ -1,5 +1,6 @@
 """Project trees share Git history without sharing the code branch namespace."""
 
+import json
 import os
 import shutil
 import subprocess
@@ -11,6 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from outcomes_core.project import TREE_REF, ProjectError, adopt_machine_store, project_store, share, start  # noqa: E402
+from outcomes_core.hydration import default_host_id  # noqa: E402
 from outcomes_core.remote import HostContext, LocalHomeTransport, record_note, sync_store  # noqa: E402
 from outcomes_core.store import OutcomeStore  # noqa: E402
 
@@ -100,10 +102,41 @@ class ProjectStoreTests(unittest.TestCase):
         self.assertEqual(OutcomeStore(project_store(self.repo)).get_node(step)["status"], "done")
         self.assertIsNone(project_store(self.root))  # a folder in no repository has no project tree
 
+    def test_work_in_a_repository_without_a_tree_never_lands_in_another(self) -> None:
+        machine = self.home / ".outcomes" / "store"
+        step = OutcomeStore(machine).create_outcome("Other work")["outcome"]["id"]
+        bound = self.root / "app-bound"
+        git(self.repo, "worktree", "add", "-q", "-b", "bound", str(bound))
+        (self.home / ".outcomes" / "worktrees.json").write_text(
+            json.dumps({"bindings": {f"{step}::{default_host_id()}::app": str(bound)}}), encoding="utf-8")
+        env = {k: v for k, v in GIT_ENV.items() if not k.startswith("OUTCOMES_") or k == "OUTCOMES_HOST_ID"}
+        env["HOME"] = str(self.home)
+        tool = Path(__file__).resolve().parent.parent / "cli" / "outcomes.py"
+
+        def cli(folder: Path, *args: str) -> subprocess.CompletedProcess:
+            return subprocess.run([sys.executable, str(tool), *args], cwd=folder, env=env, capture_output=True, text=True)
+
+        refused = cli(self.repo, "add", "Power work")
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("project init", refused.stderr)
+        self.assertEqual(self.titles(machine), ["Other work"])
+        self.assertEqual(cli(self.root, "project", "where").stdout.strip(), str(machine))
+
+        self.assertEqual(cli(self.repo, "project", "init").returncode, 0)
+        added = cli(self.repo, "add", "Power work")
+        self.assertEqual(added.returncode, 0, added.stderr)
+        self.assertEqual(self.titles(project_store(self.repo)), ["Power work"])
+        self.assertEqual(self.titles(machine), ["Other work"])
+        # A worktree opened for a step stays with the tree that holds the step.
+        self.assertEqual(cli(self.repo, "project", "where", str(bound)).stdout.strip(), str(machine))
+
     def test_a_clone_gets_the_outcomes_from_the_remote(self) -> None:
         _, store_dir = start(self.repo, home=self.home)
         OutcomeStore(store_dir).create_outcome("Ship the thing")
-        self.assertEqual(share(store_dir)[0], "done")
+        with self.assertRaisesRegex(ProjectError, "--publish"):
+            share(store_dir)  # the remote may be someone else's repository
+        self.assertEqual(git(self.origin, "for-each-ref", "refs/outcomes"), "")
+        self.assertEqual(share(store_dir, publish=True)[0], "done")
         self.assertEqual(share(store_dir)[0], "skipped")  # nothing new: nothing to push
 
         self.assertEqual(git(self.origin, "rev-parse", "refs/outcomes/tree"), git(store_dir, "rev-parse", "HEAD"))
@@ -117,7 +150,7 @@ class ProjectStoreTests(unittest.TestCase):
     def test_two_machines_changing_the_tree_both_keep_their_steps(self) -> None:
         _, here = start(self.repo, home=self.home)
         OutcomeStore(here).create_outcome("Common ground")
-        share(here)
+        share(here, publish=True)
         _, there = start(self.clone("app-there"), home=self.root / "there-home")
 
         OutcomeStore(here).create_outcome("Made here")
@@ -172,7 +205,7 @@ class ProjectStoreTests(unittest.TestCase):
         self.assertIsNone(project_store(self.repo))
         _, data = start(self.repo, home=self.home)
         OutcomeStore(data).create_outcome("Own tree")
-        share(data)
+        share(data, publish=True)
         self.assertEqual(git(self.origin, "rev-parse", "refs/heads/outcomes"), head)
         self.assertEqual(git(self.repo, "status", "--porcelain"), "")
         self.assertFalse((data / "code.txt").exists())
@@ -207,7 +240,7 @@ class ProjectStoreTests(unittest.TestCase):
         _, here = start(self.repo, home=self.home)
         store = OutcomeStore(here)
         step = store.create_outcome("Shared")["outcome"]["id"]
-        share(here)
+        share(here, publish=True)
         home = self.root / "peer-home"
         repo = self.clone("peer")
         _, there = start(repo, home=home)

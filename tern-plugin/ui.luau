@@ -1432,7 +1432,8 @@ local function renderTree(ui: PaneUI)
 			local backLabel = if #(model.ancestors or {}) > 0 then "Up" else "All"
 			kit.el(backBtn, "tx", "span", { text = backLabel })
 		else
-			kit.el(navLeft, "brand", "span", { class = "oc-brand", text = "Outcomes" })
+			local brand = if model.storeName and model.storeName ~= "" then "Outcomes: " .. model.storeName else "Outcomes"
+			kit.el(navLeft, "brand", "span", { class = "oc-brand", text = brand })
 		end
 
 		-- Segmented Outline | Map switcher
@@ -1545,7 +1546,7 @@ local function renderTree(ui: PaneUI)
 		if (model.totalNodes or 0) == 0 then
 			local empty = kit.el(body, "empty", "div", { class = "oc-empty-card" })
 			kit.el(empty, "h", "h3", { text = "No outcomes yet" })
-			kit.el(empty, "p", { text = "Start with one top-level Strategy & Tactic outcome, then nest sub-steps as you decompose the work." })
+			kit.el(empty, "p", "p", { text = "Start with one top-level Strategy & Tactic outcome, then nest sub-steps as you decompose the work." })
 			kit.el(empty, "b", "button", {
 				class = "oc-btn oc-btn-primary",
 				text = "Add first outcome",

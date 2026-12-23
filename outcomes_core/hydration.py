@@ -323,6 +323,7 @@ def _parse_tern_inspect_payload(data: Dict[str, Any], panes: Dict[str, Dict[str,
                         "sessionId": None,
                     }
                 panes[pid].update(
+                    ternSession=sess.get("id"),
                     tabNumber=tab.get("number"),
                     tabName=str(tab.get("name") or ""),
                     onScreen=bool(sess.get("shown")) and bool(tab.get("shown")),
@@ -360,11 +361,16 @@ def step_showing(
     found = [p for p in live_panes.values() if p.get("live") and p.get("program") == OUTCOMES_PANE_PROGRAM]
     if not found:
         return {"where": "none", "paneId": None, "steps": []}
-    found.sort(key=lambda p: (nearness(p), not p.get("onScreen"), not p.get("focused")))
+
+    def steps_of(p: Dict[str, Any]) -> List[Dict[str, Any]]:
+        title = p.get("title") or ""
+        wanted = title[len(_OUTCOMES_PANE_TITLE):].strip() if title.startswith(_OUTCOMES_PANE_TITLE) else ""
+        return [n for n in nodes if wanted and (n.get("title") or "").strip() == wanted]
+
+    # Panes can show different trees: of equally near ones, take one open on a step of this tree.
+    found.sort(key=lambda p: (nearness(p), not steps_of(p), not p.get("onScreen"), not p.get("focused")))
     pane = found[0]
-    title = pane.get("title") or ""
-    wanted = title[len(_OUTCOMES_PANE_TITLE):].strip() if title.startswith(_OUTCOMES_PANE_TITLE) else ""
-    steps = [n for n in nodes if wanted and (n.get("title") or "").strip() == wanted]
+    steps = steps_of(pane)
     live = [n for n in steps if n.get("status") != "archived"]
     return {
         "where": ("beside", "window", "elsewhere")[nearness(pane)],

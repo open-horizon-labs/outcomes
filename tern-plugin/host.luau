@@ -88,7 +88,11 @@ type OutcomeNode = {
 
 type State = {
 	cliPath: string,
-	storePath: string,
+	folder: string, -- the folder whose tree this panel shows
+	folderChosen: boolean, -- false: `folder` is only where Tern started the panel
+	storePath: string, -- "" until that tree is found
+	storeName: string,
+	computerTree: boolean, -- remote worker reports are only collected for this computer's tree
 	loaded: boolean,
 	loading: boolean,
 	error: string?,
@@ -228,7 +232,7 @@ local function receiveView(view: any)
 	local raw = tern.json.encode(view.report)
 	for _, id in view.panes do
 		local state = mounted[id]
-		if not state or (view.revision and view.revision ~= state.revision) then continue end
+		if not state or not state.computerTree or (view.revision and view.revision ~= state.revision) then continue end
 		local previous = state.peerReports[key]
 		if previous and previous.raw and previous.started >= view.started then continue end
 		for k in state.peerReports do
@@ -802,6 +806,7 @@ local function buildModel(state: State): any
 		error = state.error or "",
 		revision = state.revision,
 		here = state.here,
+		storeName = state.storeName,
 		tetherOnline = state.tetherOnline,
 		peerLimits = state.peerLimits,
 		busyId = state.busyId or "",
@@ -1672,12 +1677,56 @@ local function scheduleWatcher(state: State, cx: BlockCx)
 	end)
 end
 
+-- Each panel shows the tree of the folder it was opened from, else of the agent beside it,
+-- and keeps to that folder from then on. A repository without a tree says so, and the
+-- panel fills in once it has been started.
+local function openStore(state: State, cx: BlockCx)
+	local argv = { "python3", "-B", state.cliPath, "--json", "project", "where", state.folder }
+	if not state.folderChosen then
+		table.insert(argv, "--beside")
+		table.insert(argv, state.paneKey)
+	end
+	tern.process.run(argv, { timeout_ms = 6000 }, function(res)
+		if state.unmounted or state.storePath ~= "" then
+			return
+		end
+		if state.watcher then
+			state.watcher:cancel()
+		end
+		local ok, tree = pcall(tern.json.decode, res.stdout)
+		if res.status == 0 and ok and type(tree) == "table" and type(tree.path) == "string" then
+			state.storePath = tree.path
+			state.folder = tree.folder
+			state.folderChosen = true
+			state.storeName = tree.name or ""
+			state.computerTree = tree.computer == true
+			refresh(state, cx, state.zoomId)
+			fetchWorkers(state, cx)
+			scheduleWatcher(state, cx)
+			return
+		end
+		state.loading = false
+		state.error = friendlyError(res.stderr, "Could not find this folder's outcomes")
+		cx:render()
+		state.watcher = tern.timer(3000, function()
+			if not state.unmounted then
+				openStore(state, cx)
+			end
+		end)
+	end)
+end
+
 tern.block.define("tree", {
-	init = function(cx, _args, saved): State
-		local cli, store = resolvePaths()
+	init = function(cx, args, saved): State
+		local cli = resolvePaths()
+		local kept = if type(saved) == "table" and type(saved.folder) == "string" and saved.folder ~= "" then saved.folder else args[1]
 		local state: State = {
 			cliPath = cli,
-			storePath = store,
+			folder = kept or cx.cwd or tern.getenv("HOME") or "/",
+			folderChosen = kept ~= nil,
+			storePath = "",
+			storeName = "",
+			computerTree = false,
 			loaded = false,
 			loading = true,
 			error = nil,
@@ -1712,15 +1761,14 @@ tern.block.define("tree", {
 		}
 		mounted[state.paneKey] = state
 		ensureInstalled()
-		refresh(state, cx, state.zoomId)
-		fetchWorkers(state, cx)
-		scheduleWatcher(state, cx)
+		openStore(state, cx)
 		return state
 	end,
 
 	save = function(state: State)
 		return {
 			zoomId = state.zoomId or "",
+			folder = if state.folderChosen then state.folder else "",
 			viewMode = state.viewMode,
 			showDone = state.showDone,
 		}
@@ -1748,7 +1796,7 @@ tern.block.define("tree", {
 		if focused then
 			return "Outcomes · " .. focused.title
 		end
-		return "Outcomes"
+		return if state.storeName ~= "" then "Outcomes: " .. state.storeName else "Outcomes"
 	end,
 
 	model = function(state: State, _cx: BlockCx): any
@@ -1920,7 +1968,11 @@ tern.block.define("tree", {
 		elseif action == "undo_retire" then
 			undoLastRetire(state, cx)
 		elseif action == "refresh" then
-			refresh(state, cx, state.zoomId)
+			if state.storePath == "" then
+				openStore(state, cx)
+			else
+				refresh(state, cx, state.zoomId)
+			end
 		end
 	end,
 })

@@ -62,15 +62,17 @@ In any Tern shell pane, running `outcomes` or `outcomes list` renders through a 
 
 ## Share with your team
 
-By default, your tree lives locally in `~/.outcomes/store`. To share a tree inside a repository instead:
+Each repository keeps its own tree. `init` starts one on your computer (or fetches the one its remote has); nothing is shared until you publish it:
 
 ```sh
 outcomes project init
+outcomes project push --publish   # the first time; afterwards: outcomes project push
 outcomes project pull
-outcomes project push
 ```
 
-Project trees live at `refs/outcomes/tree`, separate from code branches and tags. Anyone who can read the repository can read the notes you push. Set `OUTCOMES_STORE` to the path `init` prints if you want Tern and `omp` to open that project tree by default.
+Work outside any repository uses `~/.outcomes/store`.
+
+Project trees live at `refs/outcomes/tree`, separate from code branches and tags. Anyone who can read the repository can read the notes you push. `omp` follows the repository you are in, and each Outcomes pane shows the tree of the folder it was opened from, so panes for different repositories can sit side by side. Set `OUTCOMES_STORE` to use one tree everywhere instead.
 
 To hand an active step to another machine over SSH, pick **Continue on …** in the step menu or run `outcomes continue STEP_ID --on studio`. Outcomes syncs the tree, uncommitted work, and conversation, then opens the agent on the remote host.
 
