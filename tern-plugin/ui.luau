@@ -1494,6 +1494,13 @@ local function renderTree(ui: PaneUI)
 				title = "Some agents may be missing. Only verified sessions are shown.",
 			})
 		end
+		if model.copyProblem and model.copyProblem ~= "" then
+			kit.el(shell, "copy", "div", {
+				class = "oc-coverage",
+				text = "The second copy of these outcomes is not up to date. Run `outcomes project` here to see why.",
+				title = model.copyProblem,
+			})
+		end
 
 		-- Undo banner after recent archive/done
 		if model.lastRetired then

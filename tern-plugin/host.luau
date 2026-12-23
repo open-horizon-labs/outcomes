@@ -92,6 +92,7 @@ type State = {
 	folderChosen: boolean, -- false: `folder` is only where Tern started the panel
 	storePath: string, -- "" until that tree is found
 	storeName: string,
+	copyProblem: string?, -- why this tree's second copy is not up to date; "" when it is
 	computerTree: boolean, -- remote worker reports are only collected for this computer's tree
 	loaded: boolean,
 	loading: boolean,
@@ -809,6 +810,7 @@ local function buildModel(state: State): any
 		storeName = state.storeName,
 		tetherOnline = state.tetherOnline,
 		peerLimits = state.peerLimits,
+		copyProblem = state.copyProblem or "",
 		busyId = state.busyId or "",
 		agentChoice = state.agentChoice,
 		stepTabs = if state.stepTabs and focused and state.stepTabs.id == focused.id then state.stepTabs.repos else tern.json.array(),
@@ -957,6 +959,7 @@ refresh = function(state: State, cx: BlockCx, preferredZoomId: string?)
 			startCountdown(state, cx, decoded.now or 0)
 			state.here = type(decoded.here) == "string" and decoded.here or ""
 			state.tetherOnline = decoded.tetherOnline == true
+			state.copyProblem = type(decoded.copyProblem) == "string" and decoded.copyProblem or ""
 			rebuildIndex(state)
 			rollUpWorkers(state)
 			reconcileZoom(state, preferredZoomId)

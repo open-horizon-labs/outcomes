@@ -24,6 +24,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
+from .copies import keep_copy
+
 try:  # POSIX; the lock that keeps two processes from taking one request is skipped elsewhere
     import fcntl
 except ImportError:  # pragma: no cover
@@ -252,6 +254,7 @@ class OutcomeStore:
             status = _git(self.root, "status", "--porcelain", check=False).stdout.strip()
             if status:
                 _git(self.root, "commit", "-m", message, check=False)
+            keep_copy(self.root)
         return nxt
 
     # -- Read helpers -----------------------------------------------------------
@@ -536,7 +539,7 @@ class OutcomeStore:
         outcome_id: Optional[str] = None,
         expected_revision: Optional[int] = None,
     ) -> Dict[str, Any]:
-        with self._lock:
+        with self.exclusive():
             current_rev = self._check_cas(expected_revision)
             clean_title = (title or "").strip()
             if not clean_title:
@@ -608,7 +611,7 @@ class OutcomeStore:
         known_gap: str = "",
         expected_revision: Optional[int] = None,
     ) -> Dict[str, Any]:
-        with self._lock:
+        with self.exclusive():
             current_rev = self._check_cas(expected_revision)
             self._read_node(parent_id)
             if not _ID_RE.match(group_id or ""):
@@ -679,7 +682,7 @@ class OutcomeStore:
         """Update S&T fields or set the disposition. Nothing is refused for missing reasons:
         what a step still lacks is reported as `coherence.stGaps`. `parent_id` moves the step
         with everything below it ("" makes it a top-level step)."""
-        with self._lock:
+        with self.exclusive():
             current_rev = self._check_cas(expected_revision)
             node = self._read_node(outcome_id)
             old_status = node.get("status")
@@ -834,7 +837,7 @@ class OutcomeStore:
         expected_revision: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Set or advance a step's Open Horizons workflow stage (aim -> ... -> ship)."""
-        with self._lock:
+        with self.exclusive():
             current_rev = self._check_cas(expected_revision)
             node = self._read_node(outcome_id)
             cur_stage = (node.get("ohStage") or "aim").strip()
@@ -1091,7 +1094,7 @@ class OutcomeStore:
         expected_revision: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Record an adversarial dissent, alignment review, or salvage check at any OH stage."""
-        with self._lock:
+        with self.exclusive():
             current_rev = self._check_cas(expected_revision)
             clean_kind = (kind or "").strip().lower()
             if clean_kind not in OH_ADVERSARIAL_KINDS:
@@ -1129,7 +1132,7 @@ class OutcomeStore:
         answer: bool = False,
     ) -> Dict[str, Any]:
         """Record an intent. Only an explicit answer resolves a checkpoint question."""
-        with self._lock:
+        with self.exclusive():
             current_rev = self._check_cas(expected_revision)
             if stance not in VALID_STANCES:
                 raise ValidationError(f"Invalid stance '{stance}'. Expected one of: {', '.join(VALID_STANCES)}.")
@@ -1201,7 +1204,7 @@ class OutcomeStore:
         expected_revision: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Safely archive/complete an outcome; blocks teardown if dirty worktrees or live jobs exist."""
-        with self._lock:
+        with self.exclusive():
             current_rev = self._check_cas(expected_revision)
             if status not in ("archived", "done"):
                 raise ValidationError("Archive status must be 'archived' or 'done'.")
@@ -1268,7 +1271,7 @@ class OutcomeStore:
         open stays open. The omp plugin's own end-of-turn checkpoint says nothing about
         blockers; without this it would close every one the agent had just raised.
         """
-        with self._lock:
+        with self.exclusive():
             current_rev = self._check_cas(expected_revision)
             node = self._read_node(outcome_id)
             now = utc_now()

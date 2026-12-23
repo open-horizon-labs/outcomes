@@ -50,6 +50,7 @@ from outcomes_core import record as step_record  # noqa: E402
 from outcomes_core.hydration import OUTCOMES_PANE_PROGRAM  # noqa: E402
 from outcomes_core.memory import earlier_decisions  # noqa: E402
 from outcomes_core.install import install  # noqa: E402
+from outcomes_core.copies import save_copy, saved_copy  # noqa: E402
 from outcomes_core.project import TREE_REF, ProjectError, adopt_machine_store, project_store, repository_id  # noqa: E402
 from outcomes_core.project import share as share_project  # noqa: E402
 from outcomes_core.project import start as start_project  # noqa: E402
@@ -77,9 +78,16 @@ from outcomes_core.store import OH_ADVERSARIAL_KINDS, OH_STAGE_ORDER  # noqa: E4
 
 
 def machine_store_dir() -> Path:
-    """This machine's own tree, for work in no project. Kept as written, not resolved:
-    it may be a link to the tree of the project that took it over."""
+    """The tree this machine shares with the user's other machines. Kept as written, not
+    resolved: it may be a link to the tree of the project that took it over."""
     return Path("~/.outcomes/store").expanduser()
+
+
+def private_store_dir() -> Path:
+    """The tree for work in no project: this machine's own, unless a project took that
+    over. Then it is a separate one, because a project's tree can be public."""
+    machine = machine_store_dir()
+    return machine.with_name("private") if (machine / ".git").is_file() else machine
 
 
 # Commands that work in a repository without a tree: they find or set up trees, or name a machine.
@@ -88,24 +96,28 @@ _NEEDS_NO_TREE = {"project", "install", "match-cwd", "match-pane", "session-rele
 
 def store_for(folder: Path) -> Path:
     """The tree for work in `folder`: the place OUTCOMES_STORE names, else the tree
-    holding the step this worktree is bound to, else the repository's own. This
-    machine's tree is for work in no repository: a repository without a tree is an
-    error, because this machine's tree may be a link to another project's."""
+    holding the step this worktree is bound to, else the repository's own, else, in no
+    repository, the private one. A repository without a tree is an error: its work
+    belongs neither in another project's tree nor among the private notes."""
     named = os.environ.get("OUTCOMES_STORE")
     if named:
         return Path(named).expanduser().resolve()
     project, machine = project_store(folder), machine_store_dir()
     bound = WorktreeRegistry(default_registry_path()).match_outcome_for_cwd(folder)
     if bound:
-        for store in (project, machine):
+        for store in (project, machine, private_store_dir()):
             if store and (store / "nodes" / f"{bound}.json").is_file():
                 return store.resolve()
     if project:
         return project.resolve()
     if repository_id(folder):
+        saved = saved_copy(folder, machine.parent)
+        if saved:
+            raise ProjectError(f"The outcomes of the repository at {folder} are missing from it, but this computer has a copy "
+                               f"in {saved}. `outcomes project init` brings them back.")
         raise ProjectError(f"The repository at {folder} keeps no outcomes yet. `outcomes project init` starts a tree for it, "
                            "kept on this computer until you publish it.")
-    return machine.resolve()
+    return private_store_dir().resolve()
 
 
 def folder_beside(pane_id: str) -> Optional[Path]:
@@ -135,7 +147,7 @@ def _project_cmd(args: argparse.Namespace) -> int:
         if args.json:
             machine = Path(os.environ.get("OUTCOMES_STORE") or machine_store_dir()).expanduser().resolve()
             print(json.dumps({"path": str(path), "folder": str(folder), "computer": path == machine,
-                              "name": path.name if path.parent.name == "projects" else ""}))
+                              "name": path.name if path.parent.name == "projects" or path.name == "private" else ""}))
         else:
             print(path)
         return 0
@@ -145,6 +157,8 @@ def _project_cmd(args: argparse.Namespace) -> int:
         said = {
             "already": "This repository already keeps its own outcomes",
             "attached": "This repository's outcomes tree is checked out again",
+            "restored": "Brought this repository's outcomes back from their copy on this computer "
+                        "(`outcomes project pull` adds anything newer on the remote)",
             "cloned": "Fetched this repository's outcomes from its remote",
             "adopted": f"Moved this computer's tree into this repository, history included; {machine_store_dir()} now leads here",
             "new": "This repository now keeps its own outcomes (none yet)",
@@ -161,7 +175,9 @@ def _project_cmd(args: argparse.Namespace) -> int:
         count = len(OutcomeStore(store_dir).list_nodes(include_archived=True))
         print(f"This repository keeps its own outcomes: {count} step{'' if count == 1 else 's'} in {store_dir}. "
               f"`outcomes project push` shares them through {TREE_REF} on its remote.")
-        return 0
+        problem = save_copy(store_dir)
+        print(problem or f"A second copy is up to date in {saved_copy(store_dir, store_dir.parent.parent)}.")
+        return 1 if problem else 0
     status, detail = share_project(store_dir, push=action == "push", publish=getattr(args, "publish", False))
     print(f"{action}: {status} - {detail}")
     return 0
@@ -1433,6 +1449,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             _enrich_snapshot(store, snap, fast=fast)
             if args.json:
                 snap["now"] = time.time()
+                if not fast:
+                    snap["copyProblem"] = save_copy(store.root)
                 print(json.dumps(snap, indent=2))
             else:
                 print("\n".join(_format_tree_lines(snap)))

@@ -32,7 +32,12 @@ the tree explicitly. `outcomes project` says where the tree
 for the repository you are in is kept. Run inside such a repository, every
 `outcomes` command uses that project's tree. In a repository without a tree the
 commands stop and say so; never point them at another project's tree instead.
-The computer's own tree is only for work in no repository.
+Work in no repository goes to a private tree on this computer; when it is about
+one project, run the commands from that project's folder instead.
+
+Every change to a project's tree is also saved to a copy in `~/.outcomes/copies`.
+A warning that this copy is not up to date means the change was recorded but is
+only in the repository: tell the user.
 
 - A repository with work of its own and no tree: `outcomes project init`, then
   add its top-level step.

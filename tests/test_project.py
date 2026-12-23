@@ -7,10 +7,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from outcomes_core.copies import save_copy, saved_copy  # noqa: E402
 from outcomes_core.project import TREE_REF, ProjectError, adopt_machine_store, project_store, share, start  # noqa: E402
 from outcomes_core.hydration import default_host_id  # noqa: E402
 from outcomes_core.remote import HostContext, LocalHomeTransport, record_note, sync_store  # noqa: E402
@@ -129,6 +131,91 @@ class ProjectStoreTests(unittest.TestCase):
         self.assertEqual(self.titles(machine), ["Other work"])
         # A worktree opened for a step stays with the tree that holds the step.
         self.assertEqual(cli(self.repo, "project", "where", str(bound)).stdout.strip(), str(machine))
+
+    def cli(self, folder: Path, *args: str) -> subprocess.CompletedProcess:
+        env = {k: v for k, v in GIT_ENV.items() if not k.startswith("OUTCOMES_")}
+        env["HOME"] = str(self.home)
+        tool = Path(__file__).resolve().parent.parent / "cli" / "outcomes.py"
+        return subprocess.run([sys.executable, str(tool), *args], cwd=folder, env=env, capture_output=True, text=True)
+
+    def test_a_deleted_checkout_gets_its_unpublished_steps_back(self) -> None:
+        self.assertEqual(self.cli(self.repo, "project", "init").returncode, 0)
+        self.assertEqual(self.cli(self.repo, "add", "Never pushed").returncode, 0)
+        shutil.rmtree(self.repo)  # the data folder stays behind, without a repository
+        again = self.clone("app")
+        told = self.cli(again, "add", "Too early")
+        self.assertEqual(told.returncode, 1)
+        self.assertIn("has a copy", told.stderr)
+        self.assertIn("Brought", self.cli(again, "project", "init").stdout)
+        self.assertEqual(self.cli(again, "add", "Made after").stderr, "")
+        restored = project_store(again, self.home)
+        self.assertEqual(self.titles(restored), ["Made after", "Never pushed"])
+        copy = saved_copy(again, self.home / ".outcomes")
+        self.assertEqual(git(copy, "rev-parse", TREE_REF), git(restored, "rev-parse", "HEAD"))
+
+    def test_a_copy_that_fails_is_reported_and_catches_up(self) -> None:
+        self.cli(self.repo, "project", "init")
+        copies = self.home / ".outcomes" / "copies"
+        aside = copies.with_name("aside")
+        copies.rename(aside)
+        copies.write_text("in the way", encoding="utf-8")
+        added = self.cli(self.repo, "add", "Recorded anyway")
+        self.assertEqual(added.returncode, 0)
+        self.assertIn("not up to date", added.stderr)
+        self.assertIn("not up to date", json.loads(self.cli(self.repo, "--json", "list").stdout)["copyProblem"])
+        self.assertEqual(self.cli(self.repo, "project").returncode, 1)
+        copies.unlink()
+        aside.rename(copies)
+        self.assertEqual(json.loads(self.cli(self.repo, "--json", "list").stdout)["copyProblem"], "")
+        tree = project_store(self.repo)
+        self.assertEqual(self.titles(tree), ["Recorded anyway"])
+        self.assertEqual(git(saved_copy(self.repo, copies.parent), "rev-parse", TREE_REF), git(tree, "rev-parse", "HEAD"))
+
+    def test_agents_writing_at_the_same_moment_all_get_recorded_and_copied(self) -> None:
+        _, tree = start(self.repo, home=self.home)
+        with ThreadPoolExecutor(12) as pool:
+            done = list(pool.map(lambda n: self.cli(self.repo, "add", f"Step {n:02}"), range(12)))
+        self.assertEqual([(r.returncode, r.stderr) for r in done], [(0, "")] * 12)
+        self.assertEqual(self.titles(tree), [f"Step {n:02}" for n in range(12)])
+        self.assertEqual(OutcomeStore(tree).revision(), 12)
+        self.assertEqual(git(tree, "status", "--porcelain"), "")
+        copy = saved_copy(self.repo, self.home / ".outcomes")
+        self.assertEqual(git(copy, "rev-parse", TREE_REF), git(tree, "rev-parse", "HEAD"))
+
+    def test_a_copy_never_loses_steps_the_tree_does_not_have(self) -> None:
+        _, tree = start(self.repo, home=self.home)
+        older = git(tree, "rev-parse", "HEAD")
+        OutcomeStore(tree).create_outcome("Only in the copy")
+        copy = saved_copy(self.repo, self.home / ".outcomes")
+        tip = git(copy, "rev-parse", TREE_REF)
+        git(tree, "reset", "-q", "--hard", older)
+        self.assertIn("holds steps this tree does not have", save_copy(tree))
+        self.assertEqual(git(copy, "rev-parse", TREE_REF), tip)
+        # Checking the tree out again brings in what only the copy had.
+        shutil.rmtree(tree)
+        how, tree = start(self.repo, home=self.home)
+        self.assertEqual((how, self.titles(tree), save_copy(tree)), ("attached", ["Only in the copy"], ""))
+
+    def test_another_repository_at_the_same_path_does_not_get_the_old_notes(self) -> None:
+        git(self.repo, "remote", "remove", "origin")
+        _, tree = start(self.repo, home=self.home)
+        OutcomeStore(tree).create_outcome("Old project")
+        shutil.rmtree(self.repo)
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True, env=GIT_ENV)
+        with self.assertRaisesRegex(ProjectError, "same project"):
+            start(self.repo, home=self.home)
+        copy = saved_copy(self.repo, self.home / ".outcomes")
+        git(self.repo, "fetch", "-q", str(copy), f"{TREE_REF}:{TREE_REF}")  # as the message says
+        self.assertEqual(self.titles(start(self.repo, home=self.home)[1]), ["Old project"])
+
+    def test_work_outside_a_project_is_private_once_a_project_took_the_computers_tree(self) -> None:
+        machine = self.home / ".outcomes" / "store"
+        OutcomeStore(machine).create_outcome("Was here first")
+        self.assertEqual(self.cli(self.repo, "project", "init", "--adopt").returncode, 0)
+        self.assertEqual(self.cli(self.root, "add", "Personal").returncode, 0)
+        self.assertEqual(self.titles(project_store(self.repo)), ["Was here first"])
+        self.assertEqual(self.titles(self.home / ".outcomes" / "private"), ["Personal"])
+        self.assertEqual(self.cli(self.root, "project", "push", "--publish").returncode, 1)
 
     def test_a_separate_clone_finds_the_projects_tree(self) -> None:
         _, store_dir = start(self.repo, home=self.home)

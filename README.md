@@ -70,7 +70,9 @@ outcomes project push --publish   # the first time; afterwards: outcomes project
 outcomes project pull
 ```
 
-Work outside any repository uses `~/.outcomes/store`.
+Work outside any repository goes to a private tree on this computer: `~/.outcomes/store`, or `~/.outcomes/private` once a project has taken over the first with `outcomes project init --adopt`.
+
+After every change, a project's tree is also saved to `~/.outcomes/copies`, outside the repository. If you delete the checkout, run `outcomes project init` in a new one to bring its outcomes back, unpublished steps included. If a copy cannot be updated, the command, the pane and `outcomes project` say so.
 
 Project trees live at `refs/outcomes/tree`, separate from code branches and tags. Anyone who can read the repository can read the notes you push. `omp` follows the repository you are in, and each Outcomes pane shows the tree of the folder it was opened from, so panes for different repositories can sit side by side. Set `OUTCOMES_STORE` to use one tree everywhere instead.
 

@@ -36,6 +36,7 @@ from .hydration import (
     resolve_session_state,
     resolve_tern_bin,
 )
+from .copies import keep_copy
 from .store import OutcomeError, OutcomeStore
 
 OUTCOMES_REL = ".local/share/outcomes"
@@ -818,6 +819,7 @@ def _save_uncommitted(root: Path) -> None:
     if _git(root, "status", "--porcelain"):
         _git(root, "add", "-A")
         _git(root, "commit", "-q", "-m", "outcomes: save before sync")
+        keep_copy(root)
 
 
 def merge_store(store: OutcomeStore, theirs_ref: str, host: str) -> str:
@@ -831,11 +833,12 @@ def merge_store(store: OutcomeStore, theirs_ref: str, host: str) -> str:
         return "nothing new there"
     if _git_ok(root, "merge-base", "--is-ancestor", ours, theirs):
         _git(root, "merge", "-q", "--ff-only", theirs)
+        keep_copy(root)
         return f"brought in {host}'s changes"
     base = _git(root, "merge-base", ours, theirs, check=False) or None
     changed_ours = set(_changed(root, base, ours))
     changed_theirs = _changed(root, base, theirs)
-    with store._lock:
+    with store.exclusive():
         _git(root, "merge", "-q", "-s", "ours", "--no-commit", "--allow-unrelated-histories", theirs)
         try:
             for path in changed_theirs:
@@ -868,6 +871,7 @@ def merge_store(store: OutcomeStore, theirs_ref: str, host: str) -> str:
             _git(root, "merge", "--abort", check=False)
             _git(root, "reset", "-q", "--hard", ours, check=False)
             raise
+    keep_copy(root)
     return f"merged {host}'s changes with this machine's"
 
 
@@ -884,7 +888,8 @@ def sync_store(store: OutcomeStore, transport: Transport, ctx: HostContext, *, a
     root = store.root
     if not (root / ".git").exists():
         raise StepFailed(f"The tree on this machine ({root}) is not kept in git, so it cannot be shared with {ctx.host}.")
-    _save_uncommitted(root)
+    with store.exclusive():
+        _save_uncommitted(root)
     ref = f"refs/outcomes/hosts/{_host_slug(ctx.host)}"
     for attempt in range(attempts):
         prep = transport.run(_STORE_PREP_SCRIPT, timeout=60)

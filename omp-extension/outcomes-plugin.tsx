@@ -1291,7 +1291,8 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 			}
 
 			return {
-				content: [{ type: "text", text: res.ok ? res.stdout : `Error: ${res.stderr}` }],
+				// A change can be recorded and still carry a warning, such as a second copy that failed.
+				content: [{ type: "text", text: res.ok ? [res.stdout, res.stderr].filter(Boolean).join("\n") : `Error: ${res.stderr}` }],
 				details,
 			};
 		},

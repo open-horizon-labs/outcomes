@@ -8,31 +8,20 @@ ordinary commit pointer. Ordinary clones need an explicit fetch.
 from __future__ import annotations
 
 import os
-import re
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from .remote import StepFailed, _git, _git_ok, _save_uncommitted, merge_store
+from .copies import TREE_REF, keep_copy, origin_address, saved_copy
+from .remote import StepFailed, _different_work, _git, _git_ok, _save_uncommitted, merge_store
 from .store import OutcomeStore
 
-TREE_REF = "refs/outcomes/tree"
 _LEGACY = "refs/heads/outcomes"
 _REMOTE_REF = "refs/outcomes/remote"
+_COPY_REF = "refs/outcomes/copy"
 
 
 class ProjectError(Exception):
     """The repository's outcomes could not be set up or shared; the message says why."""
-
-
-def _origin(path: Path) -> str:
-    """Where a checkout's project lives, the same for its SSH and HTTPS addresses."""
-    url = _git(path, "remote", "get-url", "origin", check=False)
-    if not url or url.startswith("."):
-        return ""  # a relative address means something else in every checkout
-    if url.startswith("/"):
-        return url.rstrip("/")
-    address = re.sub(r"^([a-z+]+://)?([^@/]+@)?", "", url, flags=re.IGNORECASE)
-    return re.sub(r"[:/](\d+/)?", "/", address, count=1).casefold().rstrip("/").removesuffix(".git")
 
 
 def project_store(path: Path, home: Optional[Path] = None) -> Optional[Path]:
@@ -57,11 +46,11 @@ def project_store(path: Path, home: Optional[Path] = None) -> Optional[Path]:
             return root
         elif f"branch {_LEGACY}" in fields and _is_tree(root, "HEAD"):
             legacy = root
-    origin = "" if legacy else _origin(path)
+    origin = "" if legacy else origin_address(path)
     if not origin:
         return legacy
     trees = sorted(((home or Path.home()) / ".outcomes" / "projects").glob("*"))
-    found = [tree for tree in trees if (tree / ".revision").is_file() and _origin(tree) == origin]
+    found = [tree for tree in trees if (tree / ".revision").is_file() and origin_address(tree) == origin]
     if len(found) > 1:
         raise ProjectError(f"{origin} has more than one outcomes tree on this computer: {', '.join(map(str, found))}. "
                            "Set OUTCOMES_STORE to the one you mean.")
@@ -153,6 +142,7 @@ def start(path: Path, *, home: Optional[Path] = None, adopt: Optional[Path] = No
 
     - `already`: it does.
     - `attached`: the tree was there without its working files.
+    - `restored`: the tree was gone from the repository; its copy on this computer was brought back.
     - `cloned`: the tree was on the remote; this machine now has it.
     - `adopted`: the tree at `adopt` was brought in with its history.
     - `new`: an empty tree was started.
@@ -167,6 +157,7 @@ def start(path: Path, *, home: Optional[Path] = None, adopt: Optional[Path] = No
             return "already", existing
         repo = _repository(path)
         dest = _new_folder(home, repo.name)
+        saved = saved_copy(repo, home / ".outcomes")
         dest.parent.mkdir(parents=True, exist_ok=True)
         # If the data folder disappeared, first pin the last commit directly.
         # Pruning the former worktree must not remove the only copy of its HEAD.
@@ -189,7 +180,16 @@ def start(path: Path, *, home: Optional[Path] = None, adopt: Optional[Path] = No
         elif _is_tree(repo, _LEGACY):
             _git(repo, "worktree", "add", "-q", str(dest), "outcomes")
             _migrate(OutcomeStore(dest))
+            keep_copy(dest)
             return how, dest
+        elif saved and not origin_address(repo):
+            raise ProjectError(f"A repository that was at {repo} before kept outcomes, and their copy is in {saved}. This one has "
+                               "no `origin` to tell whether it is the same project. If it is, run "
+                               f"`git fetch '{saved}' {TREE_REF}:{TREE_REF}` and then `outcomes project init`. "
+                               "If not, move that copy away first.")
+        elif saved:
+            _git(repo, "fetch", "-q", "--no-tags", str(saved), f"{TREE_REF}:{TREE_REF}")
+            how = "restored"
         elif adopt is not None:
             _git(repo, "fetch", "-q", "--no-tags", str(adopt), f"HEAD:{TREE_REF}")
             how = "adopted"
@@ -204,6 +204,7 @@ def start(path: Path, *, home: Optional[Path] = None, adopt: Optional[Path] = No
                 first = _git(dest, "commit-tree", _git(dest, "write-tree"), "-m", "Initialize outcomes store")
                 _git(dest, "update-ref", "--no-deref", "HEAD", first)
                 _link(dest)
+                keep_copy(dest)
                 return "new", dest
             _git(repo, "update-ref", TREE_REF, tree or legacy, "")
             how = "cloned"
@@ -211,6 +212,13 @@ def start(path: Path, *, home: Optional[Path] = None, adopt: Optional[Path] = No
         _link(dest)
         if legacy and legacy != _git(repo, "rev-parse", TREE_REF):
             merge_store(OutcomeStore(dest), legacy, "the legacy branch")
+        if saved and how == "attached":
+            # An older duplicate of the repository can hold an older tree than the copy.
+            _git(repo, "fetch", "-q", "--no-tags", str(saved), f"+{TREE_REF}:{_COPY_REF}")
+            if not _different_work(dest, _COPY_REF):
+                merge_store(OutcomeStore(dest), _COPY_REF, "the saved copy")
+            _git(repo, "update-ref", "-d", _COPY_REF)
+        keep_copy(dest)
     except StepFailed as exc:
         raise ProjectError(str(exc)) from exc
     return how, dest
@@ -234,6 +242,9 @@ def adopt_machine_store(path: Path, machine_store: Path, *, home: Optional[Path]
     try:
         _save_uncommitted(machine_store)
         how, dest = start(path, home=home, adopt=machine_store)
+        if how == "restored":
+            raise ProjectError(f"This repository's own outcomes were brought back from their saved copy, into {dest}; the tree "
+                               f"at {machine_store} was not merged into them.")
         if how != "adopted" or _git(dest, "rev-parse", "HEAD^{tree}") != _git(machine_store, "rev-parse", "HEAD^{tree}"):
             raise ProjectError(f"The tree in {dest} does not match {machine_store}; {machine_store} was left in place.")
     except StepFailed as exc:
