@@ -1,0 +1,32 @@
+{
+  "capabilityTags": [],
+  "conceptRefs": [],
+  "createdAt": "2026-12-23T02:10:50Z",
+  "depth": 2,
+  "disposition": "rejected",
+  "id": "option-b-name-the-tree-everywhere-le-2913f6",
+  "invalidationSignal": "A tree is lost or not found because of the checkout it lives in.",
+  "necessity": "",
+  "notes": [
+    {
+      "at": "2026-12-23T02:10:51Z",
+      "id": "8fbde3e8f3",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Not chosen: needs the same naming work as option C but still loses the tree with its checkout."
+    }
+  ],
+  "ohStage": "aim",
+  "owner": "muness",
+  "parallelAssumption": "Fixes the shared cause without changing storage.",
+  "parentId": "work-lands-in-the-tree-it-belongs-to-4c6040",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "active",
+  "strategy": "Every handoff can be checked, without moving any data.",
+  "sufficiency": "",
+  "sufficiencyGroup": "approach",
+  "tactic": "Give each tree a lasting name, record it in every binding and transfer, and refuse a mismatch. Trees stay inside a checkout's Git data.",
+  "title": "Option B: name the tree everywhere, leave it where it is",
+  "updatedAt": "2026-12-23T02:10:51Z"
+}

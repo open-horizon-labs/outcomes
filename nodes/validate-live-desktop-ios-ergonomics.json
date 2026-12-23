@@ -1,0 +1,44 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-20T13:40:00Z",
+  "depth": 2,
+  "disposition": "provisional",
+  "id": "validate-live-desktop-ios-ergonomics",
+  "invalidationSignal": "Zooming or editing feels tedious on phone or desktop.",
+  "necessity": "Automated tests prove plumbing, not daily ergonomics.",
+  "notes": [
+    {
+      "at": "2026-12-21T02:06:19Z",
+      "id": "07c049cf5f",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "close this one, i'll open it if I don't like the daily flow"
+    }
+  ],
+  "ohStage": "execute",
+  "owner": "muness",
+  "parallelAssumption": "Testing on this real tree catches friction before rolling out further.",
+  "parentId": "tern-outcomes-block-omp-overlay-f68ab1",
+  "repos": [
+    {
+      "name": "outcomes",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Confirm the cleaned-up tree feels effortless in real daily work.",
+  "sufficiency": "Surfaces any last tweaks needed for v1.",
+  "sufficiencyGroup": "sg-tern-ui",
+  "tactic": "Zoom all 4 levels on Desktop and iPhone, edit fields inline, and test Dissent/Alignment checks.",
+  "title": "Test daily flow on Desktop & Tern iOS",
+  "updatedAt": "2026-12-21T02:06:20Z"
+}

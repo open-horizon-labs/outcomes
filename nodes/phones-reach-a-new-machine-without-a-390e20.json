@@ -1,0 +1,40 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-21T01:51:32Z",
+  "depth": 3,
+  "disposition": "provisional",
+  "id": "phones-reach-a-new-machine-without-a-390e20",
+  "invalidationSignal": "",
+  "necessity": "",
+  "notes": [
+    {
+      "at": "2026-12-21T01:51:45Z",
+      "id": "0e389f4f9b",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Delivered and checked: the user confirmed the iPhone listed the machines; the container log shows the iPhone key (label tern-paired 2026-12-05) logging in without a code. Commit b5a8f1a."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "",
+  "parentId": "keep-going-on-another-machine-in-one-1eb39b",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "A phone already paired with this computer can open a newly added machine straight away.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "swarm add copies the phone keys Tern paired here to the new machine, append-only. swarm pair still gives a code for a phone that was never paired.",
+  "title": "Phones reach a new machine without a pairing code",
+  "updatedAt": "2026-12-21T01:52:09Z"
+}

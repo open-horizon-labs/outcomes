@@ -1,0 +1,139 @@
+{
+  "adversarialChecks": [
+    {
+      "at": "2026-12-22T17:42:20Z",
+      "id": "4d4bece1",
+      "kind": "dissent",
+      "stage": "aim",
+      "summary": "GitHub accepted and independently served the exact published commit b633ddb via refs/outcomes/tree (90 steps). Ordinary clones omit it. Explicitly fetch it, distinguish network failure from missing data, keep divergent legacy history, and guard deletion by expected commit. Avoid assuming every worktree HEAD lives under refs/heads.",
+      "verdict": "ADJUST"
+    },
+    {
+      "at": "2026-12-22T17:47:05Z",
+      "id": "a6c43d6a",
+      "kind": "review",
+      "stage": "execute",
+      "summary": "12 project tests and 8 Swarm tests passed. Covered old and new writers diverging, unpublished local work, first fetch, competing assignment note, unreachable remote, invalid tree, unrelated code branch, and no branch recreation. Fresh CLI project init and pull fetched 90 steps at b633ddb from GitHub without a code branch.",
+      "verdict": "aligned"
+    },
+    {
+      "at": "2026-12-22T18:01:14Z",
+      "id": "d3c5a850",
+      "kind": "dissent",
+      "stage": "execute",
+      "summary": "Independent fsck rejected direct symbolic HEAD into refs/outcomes/tree before cutting over the live branch. Retain explicit published ref, use a standard detached HEAD for local data, require strict fsck and preserve recovery if the data directory is moved or removed.",
+      "verdict": "ADJUST"
+    },
+    {
+      "at": "2026-12-22T18:06:03Z",
+      "id": "30a80a06",
+      "kind": "review",
+      "stage": "execute",
+      "summary": "0dee23e: Git-valid detached data checkout with a local symbolic ref following it. Strict fsck passed on the migrated tree and independently on Linux and macOS. 14 project tests and 8 remote tests passed. Exact old GitHub and local tips verified as ancestors before retirement. Fresh project init and pull recovered all 93 steps without the branch.",
+      "verdict": "aligned"
+    }
+  ],
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [
+    "outcomes"
+  ],
+  "createdAt": "2026-12-22T17:41:48Z",
+  "depth": 1,
+  "disposition": "selected",
+  "id": "keep-workflow-history-out-of-github--2d0890",
+  "invalidationSignal": "The host rejects the ref, a fresh machine cannot fetch the tree, history is lost, or a routine sync recreates the GitHub branch.",
+  "necessity": "The unrelated outcomes branch looks like a backlog of code to merge.",
+  "notes": [
+    {
+      "at": "2026-12-22T17:41:49Z",
+      "id": "c642a4ca62",
+      "source": "omp-agent",
+      "stance": "steer",
+      "text": "that's an atrociously bad storage choice given i use gh for most everything."
+    },
+    {
+      "at": "2026-12-22T17:41:50Z",
+      "id": "751d72bfd2",
+      "source": "omp-agent",
+      "stance": "steer",
+      "text": "what privacy concern?? it\\x27s a public repo!"
+    },
+    {
+      "at": "2026-12-22T17:41:50Z",
+      "id": "148b25dab1",
+      "source": "omp-agent",
+      "stance": "steer",
+      "text": "yep, tree for this, and /skill:execute (unless you think we need other stuff in the workflow)"
+    },
+    {
+      "at": "2026-12-22T17:42:19Z",
+      "id": "97ee17d114",
+      "source": "omp-agent",
+      "stance": "steer",
+      "text": "what privacy concern?? it's a public repo!"
+    },
+    {
+      "at": "2026-12-22T17:42:19Z",
+      "id": "d7ea46bf83",
+      "source": "omp-agent",
+      "stance": "note",
+      "text": "The previous entry with a literal escape sequence was a transcription error. Public visibility is intentional."
+    },
+    {
+      "at": "2026-12-22T17:47:05Z",
+      "id": "a1e142a663",
+      "source": "omp-agent",
+      "stance": "note",
+      "text": "Use fully qualified refs on Swarm receivers. Route continuation notes through the same merge as other store changes so starting an agent on the receiver cannot race the note."
+    },
+    {
+      "at": "2026-12-22T17:59:52Z",
+      "id": "c7c034acbc",
+      "source": "omp-agent",
+      "stance": "steer",
+      "text": "Yes. Remove only the verified old local and GitHub outcomes branch. Stop if either tip changes."
+    },
+    {
+      "at": "2026-12-22T18:06:02Z",
+      "id": "b9d5db9280",
+      "source": "omp-agent",
+      "stance": "steer",
+      "text": "Yes, verify the new tip and retire both old branch refs if neither moves again."
+    },
+    {
+      "at": "2026-12-22T18:06:03Z",
+      "id": "1922c3b70f",
+      "source": "omp-agent",
+      "stance": "note",
+      "text": "The verified old local and GitHub outcomes branches were removed. Both connected machines have the new client. No machine-local stores were replaced; each peer independently recovered the complete published tree in temporary storage."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "A custom Git ref retains the public repository, history and sync without a second repository, tag or GitHub branch.",
+  "parentId": "outcome-driven-ui-a911b5",
+  "repos": [
+    {
+      "branch": "",
+      "name": "outcomes",
+      "origin": "https://github.com/open-horizon-labs/outcomes.git",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "People reviewing code on GitHub should see only code branches, without a permanent unrelated branch suggesting hundreds of unmerged commits. Keep the public tree and its history in the same repository.",
+  "sufficiency": "",
+  "sufficiencyGroup": "github-hygiene",
+  "tactic": "Sync existing commits through refs/outcomes/tree instead of refs/heads/outcomes. Verify round trips and preserve edits on older installations before retiring the old branch.",
+  "title": "Keep workflow history out of GitHub\u2019s branch list",
+  "updatedAt": "2026-12-22T18:06:04Z"
+}

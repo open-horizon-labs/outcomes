@@ -1,0 +1,53 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-21T19:53:39Z",
+  "depth": 2,
+  "disposition": "selected",
+  "id": "wrap-up-finishes-pushes-and-closes-i-ae21a7",
+  "invalidationSignal": "The tab closes while work is uncommitted, or Undo cannot bring the step and its conversation back.",
+  "necessity": "",
+  "notes": [
+    {
+      "at": "2026-12-21T20:13:25Z",
+      "id": "d18f6c5a0f",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Starting. Wrap-up is a request like Next; the pane closes the agent's tab only when the step is done, its worktrees are clean and the agent is idle (decided in Python)."
+    },
+    {
+      "at": "2026-12-21T20:15:46Z",
+      "id": "e826c31ba3",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Built and committed (00fc35e in the flow checkout). Wrap up (step menu, outcomes wrap-up STEP) asks the agent to note what was learned, commit and push, run outcomes project push and mark the step done. The pane then closes the step's agent tab only when the step is done, its worktrees are clean and the agent has stopped (decided in Python; merely done is not enough), and shows Undo for 15 minutes; Undo reopens the step and the conversation stays resumable. Checked: unit tests, CLI on a throwaway tree with a fake tern (dirty: not closed; clean: close called), a trial omp session where the wrap-up text arrived while idle. Not checked: the pane and the real tern close."
+    },
+    {
+      "at": "2026-12-21T20:29:09Z",
+      "id": "73c771723b",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Shipped on main (2195a39). Seen in an isolated Tern: Wrap up in the step menu, the request reaching the agent, the agent's tab closing once the step was done, the bar 'Wrapped up \u2026 Its agent tab is closed' with Undo, and Undo reopening the step. A dirty worktree keeps the tab open (test). Undo now lasts 15 minutes for every done or archive from the pane."
+    }
+  ],
+  "ohStage": "execute",
+  "owner": "muness",
+  "parallelAssumption": "It reuses the ship rule and the Undo that exist; only the request and the tab close are new.",
+  "parentId": "a-step-moves-forward-without-typing--46b18d",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "One button on a step has its agent record what was learned, commit and push the work and the tree, mark the step done and close its tab. Undo reopens the step for 15 minutes.",
+  "sufficiency": "",
+  "sufficiencyGroup": "flow",
+  "tactic": "A wrap-up request through the same channel as Next. The agent does the finishing; the pane closes the tab once the step is done, and the existing Undo reopens it. The conversation stays resumable.",
+  "title": "Wrap-up finishes, pushes and closes in one click, with undo",
+  "updatedAt": "2026-12-21T20:29:10Z"
+}

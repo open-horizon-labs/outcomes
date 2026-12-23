@@ -1,0 +1,32 @@
+{
+  "capabilityTags": [],
+  "conceptRefs": [],
+  "createdAt": "2026-12-21T19:53:39Z",
+  "depth": 2,
+  "disposition": "rejected",
+  "id": "the-pane-types-the-skill-into-the-ag-c33f67",
+  "invalidationSignal": "",
+  "necessity": "",
+  "notes": [
+    {
+      "at": "2026-12-21T19:53:40Z",
+      "id": "861233daae",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Rejected: it types into whatever is in the box, cannot tell whether the agent is mid-turn or has finished, and only works where the pane and the tab are on the same Tern."
+    }
+  ],
+  "ohStage": "aim",
+  "owner": "muness",
+  "parallelAssumption": "",
+  "parentId": "a-step-moves-forward-without-typing--46b18d",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "active",
+  "strategy": "Next works for any agent in any tab, not only omp.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "The pane runs tern send with the skill name and Enter on the step's agent tab.",
+  "title": "The pane types the skill into the agent's tab",
+  "updatedAt": "2026-12-21T19:53:40Z"
+}

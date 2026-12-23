@@ -1,0 +1,15 @@
+[
+  {
+    "childIds": [
+      "tether-npeer-core-upgrade",
+      "rollout-homelab-tether-peers",
+      "upstream-tether-swarm-drazen-check"
+    ],
+    "coverageClaim": "Core N-peer upgrade + homelab rollout + Drazen alignment deliver sustainable Coder replacement.",
+    "id": "sg-tether-swarm",
+    "knownGap": "",
+    "mode": "all_required",
+    "parentId": "tether-swarm-coder-replacement",
+    "updatedAt": "2026-12-20T13:42:38Z"
+  }
+]

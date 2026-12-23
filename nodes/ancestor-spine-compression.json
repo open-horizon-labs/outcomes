@@ -1,0 +1,37 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-20T13:31:29Z",
+  "depth": 3,
+  "disposition": "selected",
+  "id": "ancestor-spine-compression",
+  "invalidationSignal": "Phone screen still feels crowded or unclear.",
+  "necessity": "Jargon labels, 4 green buttons, and 5-column tables made the card hard to read.",
+  "notes": [],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "Restraint and plain language work across desktop and Tern iOS without separate layouts.",
+  "parentId": "zoomable-n-level-st-traversal",
+  "repos": [
+    {
+      "name": "outcomes",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Make the tree scannable in 5 seconds on both desktop and iPhone.",
+  "sufficiency": "Clears all critique and screenshot clutter.",
+  "sufficiencyGroup": "sg-zoom-detail",
+  "tactic": "Use \u251c\u2500/\u2514\u2500 branches, plain labels (Goal/Approach), 1 primary CTA, and compact mobile headers.",
+  "title": "Tree spine, plain copy & iOS polish",
+  "updatedAt": "2026-12-20T13:52:34Z"
+}

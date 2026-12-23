@@ -1,0 +1,13 @@
+[
+  {
+    "childIds": [
+      "verify-ios-build-on-artium-xcode-vm-60c67a"
+    ],
+    "coverageClaim": "Artium Xcode verification gates Pocket release",
+    "id": "hw-checks",
+    "knownGap": "",
+    "mode": "all_required",
+    "parentId": "ship-ether-leaf-pocket-audio-loop-908bcb",
+    "updatedAt": "2026-12-20T01:18:03Z"
+  }
+]

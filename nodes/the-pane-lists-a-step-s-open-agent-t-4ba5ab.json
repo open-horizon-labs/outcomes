@@ -1,0 +1,53 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-21T19:53:41Z",
+  "depth": 2,
+  "disposition": "selected",
+  "id": "the-pane-lists-a-step-s-open-agent-t-4ba5ab",
+  "invalidationSignal": "With many tabs open you still hunt in Tern's own strip because the pane list is not where you look.",
+  "necessity": "",
+  "notes": [
+    {
+      "at": "2026-12-21T19:57:31Z",
+      "id": "0f734886fe",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Started: adding agent-tabs listing for a zoomed step"
+    },
+    {
+      "at": "2026-12-21T19:59:53Z",
+      "id": "a16d9c2fb7",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Built: new step-tabs CLI call groups the open agent tabs under a step by repo; the pane lists them under the zoomed card and a click focuses the tab. Commit 958a62969f in the tabs checkout. Pane not seen."
+    },
+    {
+      "at": "2026-12-21T20:06:48Z",
+      "id": "75e7520d12",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Shipped as 958a629 and c1661bc on main. Seen in an isolated Tern with a throwaway tree: an agent opened on a step two levels down was listed under the zoomed step, a click brought its tab forward, the row went away when the tab closed and came back by itself when an agent was opened again. 71 tests pass. Found and fixed on the way: a duplicated line that stopped the pane loading, and a list that went stale when tabs changed."
+    }
+  ],
+  "ohStage": "execute",
+  "owner": "muness",
+  "parallelAssumption": "It is inside our control today and zooming already narrows to one outcome.",
+  "parentId": "find-a-step-s-terminals-without-hunt-e3a9cb",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Zoomed into a step, the pane shows the agent tabs working on it and its sub-steps, grouped by repo, and a click brings that tab forward.",
+  "sufficiency": "",
+  "sufficiencyGroup": "find-and-focus-worker",
+  "tactic": "Reuse agent-tabs and match-pane to list them; tern focus to jump.",
+  "title": "The pane lists a step's open agent tabs and jumps to one",
+  "updatedAt": "2026-12-21T22:10:18Z"
+}

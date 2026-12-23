@@ -1,0 +1,30 @@
+{
+  "capabilityTags": [],
+  "conceptRefs": [],
+  "createdAt": "2026-12-20T20:30:54Z",
+  "depth": 0,
+  "disposition": "provisional",
+  "id": "zz-carry-check-temporary-cdd6cb",
+  "invalidationSignal": "",
+  "necessity": "",
+  "notes": [],
+  "ohStage": "aim",
+  "owner": "muness",
+  "parallelAssumption": "",
+  "parentId": null,
+  "repos": [
+    {
+      "branch": "",
+      "name": "carry",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "archived",
+  "strategy": "Temporary step for checking that work travels",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "Delete after the check",
+  "title": "zz carry check (temporary)",
+  "updatedAt": "2026-12-20T20:31:49Z"
+}

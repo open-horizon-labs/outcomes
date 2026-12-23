@@ -1,0 +1,15 @@
+[
+  {
+    "childIds": [
+      "next-runs-the-next-stage-s-skill-in--502244",
+      "autopilot-carries-on-by-itself-and-s-aab35c",
+      "wrap-up-finishes-pushes-and-closes-i-ae21a7"
+    ],
+    "coverageClaim": "Next is the single request, autopilot repeats it with stop points, wrap-up is the last request; together they are the three things the OCC console has and we lack.",
+    "id": "flow",
+    "knownGap": "",
+    "mode": "all_required",
+    "parentId": "a-step-moves-forward-without-typing--46b18d",
+    "updatedAt": "2026-12-21T19:53:39Z"
+  }
+]

@@ -1,0 +1,14 @@
+[
+  {
+    "childIds": [
+      "worktree-registry-and-dirty-guard",
+      "commit-outcomes-repo-and-reach-paths"
+    ],
+    "coverageClaim": "Isolated registry/dirty guard + initial outcomes commit & reach-path injection complete multi-repo hydration.",
+    "id": "sg-hydration",
+    "knownGap": "",
+    "mode": "all_required",
+    "parentId": "cross-worktree-hydration-preflight-2c3931",
+    "updatedAt": "2026-12-20T13:42:38Z"
+  }
+]

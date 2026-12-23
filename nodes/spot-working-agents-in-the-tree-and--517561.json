@@ -1,0 +1,113 @@
+{
+  "adversarialChecks": [
+    {
+      "at": "2026-12-21T22:28:01Z",
+      "id": "c1775f3c",
+      "kind": "review",
+      "stage": "execute",
+      "summary": "22 scoped tests passed. Native split-pane QA: five individually named pills on a collapsed branch, exact jumps to two distinct existing panes, simultaneous decision, title contrast, a read-only Not chosen card, and a real omp turn returning to idle without changing the tree revision. Focus rejects closed, rebound, changed, and non-agent panes; cross-window routing uses the existing window.",
+      "verdict": "aligned"
+    }
+  ],
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-21T22:10:18Z",
+  "depth": 2,
+  "disposition": "selected",
+  "id": "spot-working-agents-in-the-tree-and--517561",
+  "invalidationSignal": "With busy, idle, saved, and unrelated panes, the wrong row is marked or the wrong pane is focused; collapsed or decision-bearing rows hide workers; a closed or rebound target silently opens or takes over another session.",
+  "necessity": "Tree color currently signals live presence, not whether a worker is busy, and decision or descendant state can obscure the cue.",
+  "notes": [
+    {
+      "at": "2026-12-21T22:10:18Z",
+      "id": "4f2e6c52de",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Before coding: verify the Tern working signal through a real turn, independent of store revisions. Exercise busy/idle/closed/rebound targets, an unrelated shell, collapsed ancestry, and a simultaneous decision. For multiple workers choose the actual pane; another window must not silently be rearranged. Headless subagents and other hosts are out of scope for this local Tern step."
+    },
+    {
+      "at": "2026-12-21T22:12:16Z",
+      "id": "a99bdaa333",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Use Tern activity for bound workers; navigating from the tree must never launch, resume, rebind, or move a session. Retire the abandoned filter tactics."
+    },
+    {
+      "at": "2026-12-21T22:13:06Z",
+      "id": "3418c23529",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "I'd like to see Active more clearly. maybe a color coding for the font? like you're currently working on Find a step's terminals and it's selected tactic."
+    },
+    {
+      "at": "2026-12-21T22:16:54Z",
+      "id": "8f4e07b860",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Not chosen should be treated like archived/done."
+    },
+    {
+      "at": "2026-12-21T22:19:44Z",
+      "id": "c197fe724c",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Show an individually clickable pill named after each worker session. A worker appears at its bound node and on collapsed branches containing it, without adding multi-node ownership to the session registry."
+    },
+    {
+      "at": "2026-12-21T22:28:01Z",
+      "id": "16577bec01",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Collapsed branches show each descendant worker as an individually clickable pill. Build titles are accented; working paths are green. Not chosen tactics are hidden under Show closed and not counted as shipped."
+    },
+    {
+      "at": "2026-12-21T22:29:05Z",
+      "id": "a5846a802c",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Shipped in 6bb0a02: pushed main and reloaded the installed Tern plugin. In isolated Tern, five named workers fit on the collapsed branch; two pills focused their exact panes. Lifecycle changed working then idle at a fixed tree revision. Retired alternatives are under Show closed, read-only in the pane and excluded from progress."
+    },
+    {
+      "at": "2026-12-21T22:33:57Z",
+      "id": "680e2eb978",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "update ver, commit, push, merge"
+    },
+    {
+      "at": "2026-12-21T22:34:38Z",
+      "id": "ea698b4a59",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Tern plugin version 0.5.0 merged in PR #2 (98a8d83); checked the manifest and verified Tern reports 0.5.0 ready after reload."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "Improve the existing tree and use known Tern pane identity rather than add a session filtering surface.",
+  "parentId": "find-a-step-s-terminals-without-hunt-e3a9cb",
+  "repos": [
+    {
+      "branch": "",
+      "name": "outcomes",
+      "origin": "https://github.com/open-horizon-labs/outcomes.git",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "See busy workflow agents from the Outcomes tree, including in collapsed branches, and reach the right agent without opening a settings menu or hunting tabs.",
+  "sufficiency": "",
+  "sufficiencyGroup": "find-and-focus-worker",
+  "tactic": "Keep a visible labeled jump control for the bound worker, distinguish busy from idle, roll up working descendants, and refresh pane state independently of tree edits. Revalidate the target on click; focus-only never starts, resumes, or rebinds an agent.",
+  "title": "Spot working agents in the tree and jump to them",
+  "updatedAt": "2026-12-21T22:34:38Z"
+}

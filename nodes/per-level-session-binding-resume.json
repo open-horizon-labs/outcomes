@@ -1,0 +1,37 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-20T13:31:28Z",
+  "depth": 2,
+  "disposition": "selected",
+  "id": "per-level-session-binding-resume",
+  "invalidationSignal": "Opening a session errors or spawns duplicate tabs.",
+  "necessity": "Strategy reviews happen at upper levels too, not only at leaves.",
+  "notes": [],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "Using Tern pane focus and `omp --resume` avoids building a custom multiplexer.",
+  "parentId": "tern-outcomes-block-omp-overlay-f68ab1",
+  "repos": [
+    {
+      "name": "outcomes",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Jump into an existing session or start a fresh one from any root, branch, or leaf.",
+  "sufficiency": "Focus, resume, and new launch work reliably at every depth.",
+  "sufficiencyGroup": "sg-tern-ui",
+  "tactic": "Track Tern panes and omp session IDs in sessions.json and inspect live panes via Tern.",
+  "title": "Open or start sessions at every level",
+  "updatedAt": "2026-12-20T13:52:34Z"
+}

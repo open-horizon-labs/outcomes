@@ -1,0 +1,37 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-20T13:31:29Z",
+  "depth": 3,
+  "disposition": "selected",
+  "id": "inline-st-step-field-editor",
+  "invalidationSignal": "You still drop to CLI to edit or nest steps.",
+  "necessity": "Dropping to CLI to edit fields kills the habit of keeping the tree current.",
+  "notes": [],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "Inline dock editing avoids modal popups and preserves tree focus.",
+  "parentId": "zoomable-n-level-st-traversal",
+  "repos": [
+    {
+      "name": "outcomes",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Refine any step or break down any leaf without leaving Tern.",
+  "sufficiency": "Every S&T field and leaf breakdown works inside the pane.",
+  "sufficiencyGroup": "sg-zoom-detail",
+  "tactic": "Use dock editor (`e`, Tab between fields) and `s` to add sub-steps anywhere.",
+  "title": "Inline step editor & leaf breakdown",
+  "updatedAt": "2026-12-20T13:52:34Z"
+}

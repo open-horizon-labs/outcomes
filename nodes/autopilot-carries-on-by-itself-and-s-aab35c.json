@@ -1,0 +1,53 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-21T19:53:38Z",
+  "depth": 2,
+  "disposition": "selected",
+  "id": "autopilot-carries-on-by-itself-and-s-aab35c",
+  "invalidationSignal": "It runs past a turn that ended with a question for the user, or stops on stages that did finish.",
+  "necessity": "",
+  "notes": [
+    {
+      "at": "2026-12-21T20:10:29Z",
+      "id": "ca56db7170",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Starting. Building on step 1's request mechanism: autopilot is a flag on the step; the decision at turn end lives in Python (advances only when the requested stage is recorded on the step and no blocker is open; never sends ship)."
+    },
+    {
+      "at": "2026-12-21T20:13:24Z",
+      "id": "715e9bc832",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Built and committed (740e8ca in the flow checkout). Autopilot is a switch on the step (pane toggle, outcomes autopilot STEP on|off). At the end of a turn it asks for the next stage only if the stage it asked for is now recorded on the step and no blocker is open; it never sends ship, and otherwise records why it is waiting, shown on the step. Unit tests cover: stage not recorded (no advance), recorded and clear (advances), open blocker (stops), next is ship (stops). Trial omp session: from problem-weave, Next ran solution-space, then autopilot ran execute with no input, then it stopped with 'Ready to ship'. Also: the plugin's own end-of-turn checkpoint used to wipe any blocker the agent had just raised; it now keeps it. Not checked: the pane."
+    },
+    {
+      "at": "2026-12-21T20:29:09Z",
+      "id": "5fdf5cd018",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Shipped on main (24e7019). The four stop rules are unit tests, including the one that a turn which did not record its stage does not advance. The builder saw a real agent run solution-space then execute by itself and stop with 'Ready to ship'. Seen in the pane: the Autopilot on/off toggle. Not seen live: the stop at a stage that was not recorded (test only). It does not know about one-way doors: it relies on the agent raising a question."
+    }
+  ],
+  "ohStage": "execute",
+  "owner": "muness",
+  "parallelAssumption": "Advancing on evidence the stage finished, not on the turn merely ending, is what keeps it from running past a question asked in prose.",
+  "parentId": "a-step-moves-forward-without-typing--46b18d",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "With autopilot on for a step, its agent goes from one stage to the next without being told, and stops before ship, at any decision that is yours, and at any open question.",
+  "sufficiency": "",
+  "sufficiencyGroup": "flow",
+  "tactic": "At the end of each turn the extension sends the next stage's skill only if the stage just run left its result on the step and no blocker is open. It never sends ship.",
+  "title": "Autopilot carries on by itself and stops where you are needed",
+  "updatedAt": "2026-12-21T20:29:10Z"
+}

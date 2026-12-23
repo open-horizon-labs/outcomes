@@ -1,0 +1,47 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-21T01:51:31Z",
+  "depth": 3,
+  "disposition": "provisional",
+  "id": "continue-on-a-machine-from-a-step-s--3a8e24",
+  "invalidationSignal": "",
+  "necessity": "",
+  "notes": [
+    {
+      "at": "2026-12-21T01:51:45Z",
+      "id": "e016392431",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "The menu was looked at in the hidden sandbox: Use rows, Start a new agent, Continue on MACHINE for each machine, offline ones dimmed. The move itself was verified from the command line and with --tern in the user's window. Not checked: clicking a Continue row end to end since the window-placement fix (commit b77fed0), and the sign-in asks as they appear in that tab."
+    },
+    {
+      "at": "2026-12-21T01:58:27Z",
+      "id": "72183209ca",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Checked by clicking, in the hidden sandbox window: right-click on a step, Continue on artium-codex-vm. A toast said Continuing on artium-codex-vm, a tab ran the move and closed by itself, the step got its Continued on note, and on the VM a Tern session named after the step runs the step's agent, shown in the VM window this computer has open. Not checked: the sign-in asks as they appear in that tab (the VM was already signed in), and a first-time machine (sets it up first) from the menu."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "",
+  "parentId": "keep-going-on-another-machine-in-one-1eb39b",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "In Tern, a step's menu lists the user's machines, and one click continues the step there, setting the machine up first if needed.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "The pane menu shows ready machines, then other computers on the tailnet (offline ones dimmed). A click runs swarm continue in a new tab of the window that asked; the tab closes when the move worked and stays with the reason when it did not.",
+  "title": "Continue on a machine from a step's menu in the Outcomes pane",
+  "updatedAt": "2026-12-21T01:58:28Z"
+}

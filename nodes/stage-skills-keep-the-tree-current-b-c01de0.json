@@ -1,0 +1,82 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-21T16:58:26Z",
+  "depth": 1,
+  "disposition": "provisional",
+  "id": "stage-skills-keep-the-tree-current-b-c01de0",
+  "invalidationSignal": "",
+  "necessity": "",
+  "notes": [
+    {
+      "at": "2026-12-21T16:58:34Z",
+      "id": "c7e4e8d0f4",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "and maybe aim should open an outcome / problem-statement update it, solution an outcome tree? that kinda stuff?"
+    },
+    {
+      "at": "2026-12-21T16:58:34Z",
+      "id": "cb9221300a",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "i'd rather not change the stock skills. must be a way to do that without changing the stock"
+    },
+    {
+      "at": "2026-12-21T16:58:34Z",
+      "id": "14a7d111cc",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "yep, let's wire it up, pr."
+    },
+    {
+      "at": "2026-12-21T17:07:48Z",
+      "id": "1adce2b177",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Built in the omp plugin and opened as a pull request (branch stage-notes, commit 83047ce). Checked in fresh omp sessions against a throwaway tree: aim with no step opened and bound one; solution-space laid three options out as nested steps (selected, rejected, deferred); problem-statement read by the agent itself got its note and rewrote the Strategy; ship left the step open while checks were owed and closed it when all were confirmed, never asking; the tool's bind refused a missing id and followed a real one. 70 tests pass. Not live for the user until merged, because his omp loads the plugin from the main folder."
+    },
+    {
+      "at": "2026-12-21T17:10:14Z",
+      "id": "a4937541d3",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "merge it and deploy it here"
+    },
+    {
+      "at": "2026-12-21T17:11:28Z",
+      "id": "c3099bcf39",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Merged pull request 1 (12016e2 on main) and deployed: the live folder is on it and a fresh omp session using the installed plugin ran aim against a throwaway tree, got the stage note and opened a step under the root. The separate copy is removed. Sessions already open need restarting to pick it up."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "",
+  "parentId": "outcome-driven-ui-a911b5",
+  "repos": [
+    {
+      "branch": "",
+      "name": "outcomes",
+      "origin": "https://github.com/open-horizon-labs/outcomes",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "When I run /aim, /problem-statement, /solution-space or /ship in an omp session, the Outcomes tree follows without my asking: aim opens or updates the step, problem-statement rewrites its Strategy, solution-space lays the options out as nested steps, ship closes it",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "The Outcomes omp plugin notices a stage skill being run and adds a hidden note for that turn saying what to write to the tree; the stock skills are not changed",
+  "title": "Stage skills keep the tree current by themselves",
+  "updatedAt": "2026-12-21T17:11:28Z"
+}

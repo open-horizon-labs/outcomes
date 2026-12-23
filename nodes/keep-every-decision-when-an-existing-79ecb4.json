@@ -1,0 +1,32 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-22T17:42:20Z",
+  "depth": 2,
+  "disposition": "selected",
+  "id": "keep-every-decision-when-an-existing-79ecb4",
+  "invalidationSignal": "A checkpoint disappears, the code checkout changes or a racing update can be deleted.",
+  "necessity": "The tree is live and agents continue recording checkpoints.",
+  "notes": [],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "Keeping the original history preserves shared ancestry and project identity.",
+  "parentId": "keep-workflow-history-out-of-github--2d0890",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "A maintainer can switch the existing tree to a non-branch ref without losing history, unpublished edits or the path used by running agents.",
+  "sufficiency": "",
+  "sufficiencyGroup": "safe-cutover",
+  "tactic": "Reuse the exact commits and linked data folder. Verify the GitHub ref independently, then retire only a verified, unchanged old branch.",
+  "title": "Keep every decision when an existing project moves",
+  "updatedAt": "2026-12-22T18:06:03Z"
+}

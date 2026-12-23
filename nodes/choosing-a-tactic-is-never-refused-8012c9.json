@@ -1,0 +1,46 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-21T19:50:54Z",
+  "depth": 1,
+  "disposition": "provisional",
+  "id": "choosing-a-tactic-is-never-refused-8012c9",
+  "invalidationSignal": "",
+  "necessity": "Seen when comparing with the OCC console: the strictness is ours alone and it blocks the solution-space stage from marking its own candidates.",
+  "notes": [
+    {
+      "at": "2026-12-21T19:50:55Z",
+      "id": "5b526f0ca5",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "relax this."
+    },
+    {
+      "at": "2026-12-21T19:53:43Z",
+      "id": "d1f2424b55",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Shipped as 856cfa2 on main. Checked: 70 tests pass; a step with nothing filled in was marked selected on a throwaway tree; on the live tree four steps were marked selected and two rejected without filling every reason."
+    }
+  ],
+  "ohStage": "execute",
+  "owner": "muness",
+  "parallelAssumption": "",
+  "parentId": "outcome-driven-ui-a911b5",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Marking a candidate as the chosen one works the moment you decide, so recording a decision never turns into filling in a form. Today the store refuses until the step says why it is needed, why this way, what would prove it wrong and which group it belongs to.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "Drop the refusal in the store. The same four items stay visible on the step as gaps, to fill in when they are known.",
+  "title": "Choosing a tactic is never refused",
+  "updatedAt": "2026-12-21T19:53:43Z"
+}

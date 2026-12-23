@@ -1,0 +1,32 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-22T15:10:44Z",
+  "depth": 3,
+  "disposition": "selected",
+  "id": "see-who-is-working-where-on-a-collap-abc205",
+  "invalidationSignal": "With two same-named workers under different children and one unavailable peer, I need to expand the branch to identify them or I mistake the branch for fully checked.",
+  "necessity": "A count or a coloured parent cannot tell me which child has the worker or whether a missing worker was actually checked.",
+  "notes": [],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "The pane already rolls descendant workers up to parents and distinguishes working from open, but does not convey machine coverage.",
+  "parentId": "read-live-worker-lists-from-configur-c62af8",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "I can identify each working or merely open session, its machine and its actual child step without expanding the branch or checking other machines.",
+  "sufficiency": "",
+  "sufficiencyGroup": "trustworthy-worker-visibility",
+  "tactic": "Carry worker attribution and observation limits into the collapsed summary. Preserve distinct workers and make incomplete coverage apparent without implying a particular unseen worker exists.",
+  "title": "See who is working where on a collapsed branch",
+  "updatedAt": "2026-12-22T17:12:45Z"
+}

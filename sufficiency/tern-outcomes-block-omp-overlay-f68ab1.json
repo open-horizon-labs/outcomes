@@ -1,0 +1,27 @@
+[
+  {
+    "childIds": [
+      "zoomable-n-level-st-traversal",
+      "per-level-session-binding-resume"
+    ],
+    "coverageClaim": "Zoomable traversal and reliable per-level session binding deliver the complete Tern S&T experience.",
+    "id": "tern-ui-v2",
+    "knownGap": "",
+    "mode": "all_required",
+    "parentId": "tern-outcomes-block-omp-overlay-f68ab1",
+    "updatedAt": "2026-12-20T13:31:29Z"
+  },
+  {
+    "childIds": [
+      "zoomable-n-level-st-traversal",
+      "per-level-session-binding-resume",
+      "validate-live-desktop-ios-ergonomics"
+    ],
+    "coverageClaim": "Zoomable traversal + per-level session binding + live Desktop/iOS validation cover the complete UI surface.",
+    "id": "sg-tern-ui",
+    "knownGap": "",
+    "mode": "all_required",
+    "parentId": "tern-outcomes-block-omp-overlay-f68ab1",
+    "updatedAt": "2026-12-20T13:42:37Z"
+  }
+]

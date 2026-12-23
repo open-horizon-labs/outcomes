@@ -1,0 +1,32 @@
+{
+  "capabilityTags": [],
+  "conceptRefs": [],
+  "createdAt": "2026-12-23T02:10:50Z",
+  "depth": 2,
+  "disposition": "deferred",
+  "id": "option-c-trees-stand-on-their-own-an-cdfcfb",
+  "invalidationSignal": "Two projects with different readers share one origin, or checkouts of one project often have different origins.",
+  "necessity": "",
+  "notes": [
+    {
+      "at": "2026-12-23T02:26:09Z",
+      "id": "f21062dafc",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Set aside after dissent: its main gain came without moving data. Publishing from a repository of its own would also skip Git identities set per folder. Return to it if the second copy proves confusing."
+    }
+  ],
+  "ohStage": "aim",
+  "owner": "muness",
+  "parallelAssumption": "Checked on real checkouts: 4 of 23 find their project's tree today, 23 of 23 would by the project's origin. In a trial, a tree in its own repository survived removing the checkout and today's did not.",
+  "parentId": "work-lands-in-the-tree-it-belongs-to-4c6040",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "active",
+  "strategy": "A tree is the same tree from any checkout, tab or machine, and outlives all of them.",
+  "sufficiency": "",
+  "sufficiencyGroup": "approach",
+  "tactic": "Each tree becomes a repository of its own on this computer, with a lasting name and the projects it serves. Checkouts, conversations and other machines refer to it by name; publishing still goes to the project's own repository. Machine traces stay out of the published part.",
+  "title": "Option C: trees stand on their own, and everything points to them by name",
+  "updatedAt": "2026-12-23T02:26:09Z"
+}

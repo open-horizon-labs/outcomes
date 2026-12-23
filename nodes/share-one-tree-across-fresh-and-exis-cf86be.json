@@ -1,0 +1,32 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-22T17:42:20Z",
+  "depth": 2,
+  "disposition": "selected",
+  "id": "share-one-tree-across-fresh-and-exis-cf86be",
+  "invalidationSignal": "A fresh checkout starts empty by mistake, a second machine loses its changes or a normal sync publishes a workflow branch.",
+  "necessity": "Ordinary clones do not fetch custom refs.",
+  "notes": [],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "The existing step-level merge is independent of the remote ref name.",
+  "parentId": "keep-workflow-history-out-of-github--2d0890",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "A new checkout and machines with their own edits see the same decisions without pushing a branch.",
+  "sufficiency": "",
+  "sufficiencyGroup": "safe-cutover",
+  "tactic": "Fetch and push explicit refs, merge concurrent edits and test Swarm transfer, offline failures and old clients.",
+  "title": "Share one tree across fresh and existing machines",
+  "updatedAt": "2026-12-22T18:06:04Z"
+}

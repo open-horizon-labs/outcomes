@@ -1,0 +1,39 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-23T02:09:13Z",
+  "depth": 2,
+  "disposition": "selected",
+  "id": "every-checkout-of-a-project-finds-th-6f59cf",
+  "invalidationSignal": "Work never happens in separate clones.",
+  "necessity": "Separate checkouts of this project are told it has no tree and advised to start one, which would create a second. Checks between trees need something reliable to compare.",
+  "notes": [
+    {
+      "at": "2026-12-23T02:17:03Z",
+      "id": "45d46f812a",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Built and committed: found by the project's origin. 23 of 23 real checkouts find their tree, 4 before. A fork whose origin differs is not matched."
+    }
+  ],
+  "ohStage": "execute",
+  "owner": "muness",
+  "parallelAssumption": "One project with one audience is the lasting unit; one tree per repository is the usual case of it.",
+  "parentId": "work-lands-in-the-tree-it-belongs-to-4c6040",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "active",
+  "strategy": "Work done in a second clone or a separate checkout reaches the project's existing tree, or is told that one exists, so a project never ends up with two.",
+  "sufficiency": "",
+  "sufficiencyGroup": "belonging",
+  "tactic": "A tree is recognised by what it is, not by the folder it was found in.",
+  "title": "Every checkout of a project finds the same tree",
+  "updatedAt": "2026-12-23T02:17:03Z"
+}

@@ -1,0 +1,56 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [
+    "outcomes"
+  ],
+  "createdAt": "2026-12-22T00:52:03Z",
+  "depth": 2,
+  "disposition": "selected",
+  "id": "an-outcome-step-s-agent-starts-knowi-0b8de7",
+  "invalidationSignal": "The linked concept is wrong or stale often enough that I unlink it, or the agent ignores what it was given.",
+  "necessity": "Steps are where work is started, so this needs no new habit.",
+  "notes": [
+    {
+      "at": "2026-12-22T01:10:44Z",
+      "id": "9c183a2965",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "That was excellent. accepted those."
+    },
+    {
+      "at": "2026-12-22T11:40:53Z",
+      "id": "0394a26a21",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Delivered with Outcomes d23c664 and wm3 aaf3272. Checked 28 focused tests and verified a live pack and notes included both direct and inherited subjects. Native Tern Details shows the subject and Open notes."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "",
+  "parentId": "new-work-starts-from-what-was-alread-a6890d",
+  "repos": [
+    {
+      "branch": "",
+      "name": "outcomes",
+      "origin": "https://github.com/open-horizon-labs/outcomes.git",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Opening an agent on a step gives it what was already decided and dropped on that subject, with no extra action from me.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "Link the step to a wm3 concept (the step already has a concept field) and put the concept's description, links and earlier work into the step's context pack. Show the same in the step's details.",
+  "title": "An outcome step's agent starts knowing the earlier decisions",
+  "updatedAt": "2026-12-22T11:40:53Z"
+}

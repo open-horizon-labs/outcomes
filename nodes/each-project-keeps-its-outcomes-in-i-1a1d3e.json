@@ -1,0 +1,75 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-21T02:17:59Z",
+  "depth": 1,
+  "disposition": "provisional",
+  "id": "each-project-keeps-its-outcomes-in-i-1a1d3e",
+  "invalidationSignal": "Closing a step in one checkout of a repository is not seen from another checkout of it, or a clone of the repository cannot read its outcomes.",
+  "necessity": "Today the tree lives in ~/.outcomes/store on each machine with no remote: it cannot be pushed, cloned or reviewed, and reaches other machines only through swarm continue.",
+  "notes": [
+    {
+      "at": "2026-12-21T02:17:59Z",
+      "id": "5f64deb308",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "each project keeps its own outcomes in its own repo. build it."
+    },
+    {
+      "at": "2026-12-21T02:22:07Z",
+      "id": "a90e46ab20",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Built and this laptop's tree moved in: it is now the outcomes branch of the outcomes repository (229 commits of history kept), files in ~/.outcomes/projects/outcomes; ~/.outcomes/store is a link to it, the old folder is kept as ~/.outcomes/store.before-outcomes. Code commit 510d8ea, 70 tests pass."
+    },
+    {
+      "at": "2026-12-21T02:23:06Z",
+      "id": "cb7c196a9d",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Checked after the move: a new note became a commit on the repository's outcomes branch while the code branch stayed untouched; another checkout of the repository reads the same tree; the CLI run outside the repository and a freshly opened Outcomes pane (hidden sandbox) still show the tree through ~/.outcomes/store. Tests cover: tree never touches code, one tree for every checkout, a clone gets it from the remote, two machines both keep their steps, the move keeps history, an existing project tree is not overwritten, swarm sync still works from a project tree. Not done: the branch is not pushed. The repository is public, so pushing publishes every note; waiting for the user's answer. Not built: a pane that shows the tree of the project it is opened in (it shows the default tree), and other machines keeping the tree in the repository (they still get it through swarm continue)."
+    },
+    {
+      "at": "2026-12-21T02:26:26Z",
+      "id": "79fe1f27eb",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Scanned the tree and all its history before any push. No secrets: no tokens, keys, sign-in codes, key fingerprints, emails or phone numbers. Identifying things that would become public and are not already in the public code: a colleague's first name (3 mentions now, about 200 in history), two tailnet addresses (this laptop's with a port, and the container's), machine names (nuc14-columbus, the laptop's hostname in history), and a link to a pull request in the private wm3 repository with notes about that work. Not pushed; waiting for the user's go."
+    },
+    {
+      "at": "2026-12-21T02:29:38Z",
+      "id": "51d4056f24",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "push the outcomes."
+    },
+    {
+      "at": "2026-12-21T02:29:50Z",
+      "id": "bc3f4c61b5",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Pushed on the user's word after the scan: the outcomes branch is on GitHub (open-horizon-labs/outcomes), same commit as here."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "A separate branch instead of files beside the code: step states change many times a day and must be the same whichever code branch is checked out; files on code branches would fork the tree per branch and fill code commits with status edits.",
+  "parentId": "outcome-driven-ui-a911b5",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "A project's outcomes travel with its repository: they are committed and pushed with it, so 'commit + push' covers them, another machine or person gets them by cloning, and they are not stranded in a folder on one computer.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "Each repository keeps its tree on a branch of its own called outcomes, which never mixes with code branches. Its working files sit outside the code checkout. The CLI uses the tree of the repository it is run in; 'outcomes project init' starts one, 'outcomes project push' and 'pull' share it through the repository's remote. The tree on this laptop moves into the outcomes repository with its history.",
+  "title": "Each project keeps its outcomes in its own repo",
+  "updatedAt": "2026-12-21T02:29:51Z"
+}

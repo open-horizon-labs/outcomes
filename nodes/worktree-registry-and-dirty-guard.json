@@ -1,0 +1,37 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-20T13:40:01Z",
+  "depth": 2,
+  "disposition": "selected",
+  "id": "worktree-registry-and-dirty-guard",
+  "invalidationSignal": "Archiving drops edits or outcomes overwrite each other's branches.",
+  "necessity": "Absolute paths break across OSes, and silent archive loses dirty work.",
+  "notes": [],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "Host-local registry keeps the shared Git store portable.",
+  "parentId": "cross-worktree-hydration-preflight-2c3931",
+  "repos": [
+    {
+      "name": "outcomes",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Keep worktree paths per-host and block archiving steps with uncommitted edits.",
+  "sufficiency": "Covers isolated checkouts, cwd matching, and safe archive.",
+  "sufficiencyGroup": "sg-hydration",
+  "tactic": "Track paths in ~/.outcomes/worktrees.json and check `git status` before archive.",
+  "title": "Worktree registry & dirty archive guard",
+  "updatedAt": "2026-12-20T13:52:36Z"
+}

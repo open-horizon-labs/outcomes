@@ -1,0 +1,199 @@
+{
+  "adversarialChecks": [
+    {
+      "at": "2026-12-22T15:16:53Z",
+      "id": "4d7ec68c",
+      "kind": "dissent",
+      "stage": "solution-space",
+      "summary": "The smallest patch (combine workers output) missed a known working detached pane. Tern messaging avoids SSH sign-in but couples coverage to an existing connection and compatible plugin. Do not equate configured with connected; a pane full of unknowns fails the aim. Prove a real attributed remote worker first, and reconsider the source before any UI build if that fails.",
+      "verdict": "ADJUST"
+    },
+    {
+      "at": "2026-12-22T16:44:21Z",
+      "id": "deedd5a5",
+      "kind": "review",
+      "stage": "execute",
+      "summary": "235a74e: Gate 1 passed, 17 scoped tests, native action scenarios and real Tern messages before/after window detachment. No remote dispatch path or pane integration. Approved to update both peers; real peer validation still required.",
+      "verdict": "aligned"
+    },
+    {
+      "at": "2026-12-22T17:12:44Z",
+      "id": "a67b9cde",
+      "kind": "review",
+      "stage": "execute",
+      "summary": "a912879: working/open/unknown and late or missing reports checked in native Tern. Verified colliding titles, pane and session IDs across hosts, folded decisions, independent local idle change, local focus only, and expiration. Live peer transition and fallback when no ownership evidence passed. No extra credentials, heartbeats, focus or stage dispatch to peers.",
+      "verdict": "aligned"
+    }
+  ],
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-22T14:09:57Z",
+  "depth": 2,
+  "disposition": "selected",
+  "id": "read-live-worker-lists-from-configur-c62af8",
+  "invalidationSignal": "I still have to open a machine or expand a branch to identify a worker and its step, two workers with the same name are indistinguishable, an unreachable machine looks idle or active, or a slow peer delays local updates.",
+  "necessity": "Work moved to another machine disappears from the local tree, so a missing worker can lead to duplicate work or intervention in the wrong session.",
+  "notes": [
+    {
+      "at": "2026-12-22T15:07:45Z",
+      "id": "d12cebd88c",
+      "source": "omp-agent",
+      "stance": "note",
+      "text": "Problem space \u2014 hard constraints: From the laptop, attribute each worker to its actual step and machine even when collapsed. Distinguish working, open, confirmed empty, and unavailable or incomplete observations. Local updates must not depend on any peer. Discovery is read-only: no provisioning, moving sessions, prompting for credentials or writing presence to the tree. A remote pill must never send focus, stage or session-check actions to a local lookalike."
+    },
+    {
+      "at": "2026-12-22T15:07:46Z",
+      "id": "b6afaa087a",
+      "source": "omp-agent",
+      "stance": "note",
+      "text": "Evidence: cli/outcomes.py::_worker_owners requires a live Tern pane and matching registered session. hydration.py::inspect_tern_panes returns {} on initial inspection failure and skips failed windows. Missing working defaults false. A successful workers command alone cannot prove an empty host. remote.py::list_machines marks configured hosts ready even if online is unknown. The pane currently routes by step/pane/session, not machine."
+    },
+    {
+      "at": "2026-12-22T15:07:46Z",
+      "id": "e3d2728845",
+      "source": "omp-agent",
+      "stance": "note",
+      "text": "Open questions before implementation: Can a non-interactive read on a configured peer see the same Tern daemon and registry, including detached workers? Can it prove complete coverage and match the same project and step? How old may an observation be before marking it stale? SSH and cadence are negotiable. Stress test: known busy remote worker with no attached client, colliding identifiers, failed window, then disconnect while local activity changes. Revisit the source if any look idle, merge, misroute, or delay local updates."
+    },
+    {
+      "at": "2026-12-22T15:11:06Z",
+      "id": "d19a79cd1b",
+      "source": "omp-agent",
+      "stance": "note",
+      "text": "Problem Weave \u2014 provenance and dependencies: ObservationFrame (obs-envelope-c1) and IdentityFrame (C1) agree that empty output is ambiguous (hydration.py:444\u2013493; cli/outcomes.py:538\u2013566). Separate coverage 9834a9 from timeliness a70e12: fresh is not complete. Both constrain what a collapsed branch may claim. A verified sighting is useful even when a missing window prevents a claim of absence. No report format or timeout selected."
+    },
+    {
+      "at": "2026-12-22T15:11:07Z",
+      "id": "b92ebdf1fb",
+      "source": "omp-agent",
+      "stance": "note",
+      "text": "IdentityFrame C1/C2 and ObservationFrame obs-identity-routing-c2: attribution 3d7393 enables the rollup abc205 and constrains action safety 263e24. Correct labels do not grant control (ui.luau:148\u2013150). Review on copied sessions, project mismatch and pane reuse. OperatorFrame visibility-claim-on-rollup and decision-vs-activity-separation stay separate: the latter e60835 is conditional (ui.luau:844\u2013860, 990\u20131000). Muness judges whether the mixed row already works. Reframe toward attention only if accurate visibility still leaves the intervention unclear."
+    },
+    {
+      "at": "2026-12-22T15:11:07Z",
+      "id": "06226b3a5f",
+      "source": "omp-agent",
+      "stance": "note",
+      "text": "Before selecting, compare a known busy worker in a numbered window before and after client detachment against a non-interactive read on the same configured machine and project. A missing worker rules out a claim of complete coverage from that read. Simulate a failed window and a disconnected peer while local work changes. Review each branch on its invalidation signal. No peer setup, writes, remote actions or new attention list. Preserve the rejected Git heartbeat and deferred Tether feed dispositions."
+    },
+    {
+      "at": "2026-12-22T15:16:53Z",
+      "id": "ab5c04e6d4",
+      "source": "omp-agent",
+      "stance": "note",
+      "text": "Decision: choose 6cff50 plus all five trustworthy-worker-visibility children. Rejected local-only 0de514 (forces context switches) and unchanged SSH polling 8aa6eb (false negatives). Defer attention redesign 856bbc and extra decision indicator e60835 until Muness misses a pending decision among working siblings. No Git presence writes, remote control, installing plugins, automatic connects or credential prompts. The experiment is reversible; no public protocol commitment."
+    },
+    {
+      "at": "2026-12-22T15:16:54Z",
+      "id": "fb4bd59159",
+      "source": "omp-agent",
+      "stance": "note",
+      "text": "Evidence: isolated Tern with two clients; window 2 had a test pane emitting progress. After its client stopped, direct inspection still showed that pane working. Outcomes inspect_tern_panes discovered only the first window. This disproves clients-only coverage; it was NOT a registered remote omp worker. Two configured peers supplied window inventories but no usable SSH worker read, one gated on login. Native messaging is documented (tern docs reference/api-window, Sessions and hosts; reference/api-host, Messages from the window half), not yet demonstrated for this plugin."
+    },
+    {
+      "at": "2026-12-22T15:16:54Z",
+      "id": "1b918392bf",
+      "source": "omp-agent",
+      "stance": "note",
+      "text": "Execution gate 6cff50/9834a9: verify an actual remote registered session on the same project via a fixed read-only host request. No caller-provided commands. Compare direct ground truth with a numbered window before and after detaching its test client; a failed window, unreadable registry, missing working flag, incompatible plugin or incomplete inventory cannot establish idle. Retain independently verified sightings. Stop and reconsider the source if no peer can answer without setup, if detached work goes missing or if project identity is ambiguous. Do not ship unknown-only remote coverage."
+    },
+    {
+      "at": "2026-12-22T15:16:55Z",
+      "id": "f7eec3e7b9",
+      "source": "omp-agent",
+      "stance": "note",
+      "text": "Risk checks for Muness and implementation: a70e12 bound peer reads separately from local refresh, expire after two missed refreshes at most, mark explicit failures immediately, reject late replies; disconnect during a local transition. 3d7393/263e24 collide pane IDs, names and copied sessions across hosts and projects, then switch owners: no merging, no remote focus/attach/assignment/stage/check reaches local dispatch, local controls still work. abc205 collapse two children with distinct workers plus one missing host; identify each step and machine without expanding and show coverage loss once. Muness checks the mixed decision/working case before extra UI."
+    },
+    {
+      "at": "2026-12-22T15:20:31Z",
+      "id": "560b3f9109",
+      "source": "omp-agent",
+      "stance": "note",
+      "text": "EXECUTE STOP \u2014 live cx.hosts:send reached both already-connected hosts. Both reported: plugin outcomes has no `message` handler on this host. Native agent rows expose a live idle omp session whose Tern name matches a closed outcome; its session ID is absent in the local registry and project nodes/checkpoints, so the name cannot prove a current binding. Temporary read-only probe removed. No remote changes, UI aggregation or follow-on simulated claims. Return to Solution Space: deploy a narrow read-only handler on a peer with authorization or find a verifiable existing binding."
+    },
+    {
+      "at": "2026-12-22T16:10:10Z",
+      "id": "d41813d069",
+      "source": "omp-agent",
+      "stance": "note",
+      "text": "Revised Solution Space \u2014 6cff50 remains selected, but the previous gate is superseded. TRIGGERED: expecting unmodified peers to answer. Retired by evidence: both hosts explicitly reported missing message hooks, ruling out an unreachable transport as the reason for those failures. 97dade rejected: the observed session matched a closed step by name without current binding evidence. add14f deferred: visible-agent lookup cannot establish detached coverage. 87ec57 deferred: an SSH login challenge and no usable responses; no automatic fallback. Preserve earlier dispositions and the five all-required siblings."
+    },
+    {
+      "at": "2026-12-22T16:10:10Z",
+      "id": "b4ee6f897f",
+      "source": "omp-agent",
+      "stance": "note",
+      "text": "Gate 1 (local, permitted now): implement the missing fixed operation and exercise a real Tern request and reply in isolation with a registered session. No arbitrary commands, paths, writes or remote session actions. Reject unrelated projects and unsupported requests; return only in-scope metadata. Test different projects sharing a step ID, matching session labels after rebinding, pane reuse and missing registry. A label, cwd, step ID, matching history or helper activity alone cannot prove a current binding. If proof requires a durable identity format or broader trust, stop for dissent."
+    },
+    {
+      "at": "2026-12-22T16:10:10Z",
+      "id": "247b2254e9",
+      "source": "omp-agent",
+      "stance": "note",
+      "text": "Gate 2 (before UI): with permission to update one existing peer, verify a registered working session in a numbered window before and after its test client detaches while the reporting connection remains. Compare host ground truth, including working \u2192 idle \u2192 closed. Legacy peer, timeout, failed window, missing activity and absent registry must not look quiet. A confirmed worker remains visible despite unrelated gaps. A complete report must prove its scope. Do not retry unchanged peers or silently install, attach or sign in. Stop if a matching peer still misses the worker or cannot scope the tree."
+    },
+    {
+      "at": "2026-12-22T16:10:11Z",
+      "id": "56f5e0c851",
+      "source": "omp-agent",
+      "stance": "note",
+      "text": "After both gates: withhold stale claims on failure or two missed refreshes, ignore late replies, keep local transitions independent. Exercise two same-named agents and colliding IDs on separate hosts, one unreachable machine, and a collapsed parent with a pending decision. Remote observations must not dispatch local focus, assignment, stage or checks. Owner Muness reviews the mixed display only if worker attribution obscures attention. Accepted trade-off: no coverage claims for unsupported or disconnected hosts, no new attention surface or second transport. No remote deployment authorized by this planning turn."
+    },
+    {
+      "at": "2026-12-22T16:19:21Z",
+      "id": "3354972f74",
+      "source": "omp-agent",
+      "stance": "note",
+      "text": "Gate 1 passed: isolated Tern window sent the fixed request to the actual host plugin via cx.hosts:send. A registered idle OMP and a controlled progress pane in window 2 stayed visible after the client detached. Counts changed from 1 working of 2 to 0 of 2 to 0 of 1 on idle and close. Registry and revision checksums stayed unchanged. 17 scoped tests plus native stage-action scenarios passed. No peer updated or tree indicators added."
+    },
+    {
+      "at": "2026-12-22T16:44:21Z",
+      "id": "474c977d8a",
+      "source": "omp-agent",
+      "stance": "steer",
+      "text": "update both!"
+    },
+    {
+      "at": "2026-12-22T16:48:16Z",
+      "id": "950a896f2c",
+      "source": "omp-agent",
+      "stance": "note",
+      "text": "With approval \u201cupdate both!\u201d, clean fast-forwards to 235a74e from 74a4b05 on artium-codex-vm and 326d6d1 on tether-9950x. Both reloaded the plugin ready. Tern maintenance used the established connections, no new sign-in. Local and both remote stores share the first step commit."
+    },
+    {
+      "at": "2026-12-22T17:03:01Z",
+      "id": "f86c373dca",
+      "source": "omp-agent",
+      "stance": "note",
+      "text": "Gate 2 passed after approval for both updates and an isolated pilot. Both hosts fast-forwarded to 70057d1, which consolidates replies so the last host cannot obscure the others. Existing Tern connection reported tether-9950x 1/2 with window 4 open AND without a remote client, then 0/2, then none. Ground truth was an offline OMP plus a separate controlled progress pane. Direct numbered-window inspection confirmed the transitions even when attached-only inspection failed. Removed test panes, registrations, pilot clients and tooling. Old unscoped artium-codex-vm session showed unknown, not idle. Laptop showed 1/1 partial after refreshing just this binding."
+    },
+    {
+      "at": "2026-12-22T17:12:44Z",
+      "id": "232c79a59f",
+      "source": "omp-agent",
+      "stance": "note",
+      "text": "Shipped on main as a912879. Both peers confirmed the exact SHA and ready status after clean fast-forwards, and the local pane reloaded. 17 scoped Python tests, the remote-workers native scenario and both stage-action scenarios passed. The live pane shows partial coverage on the VM rather than treating its older unscoped registration as idle. Remote labels are read-only."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "Both connected peers returned a missing-handler error, not a transport failure. Building the matching host half is testable locally. Existing window metadata cannot establish ownership and the old worker scan misses detached panes. One compatible peer must prove the result without relying on tab names, new logins or persistent heartbeats.",
+  "parentId": "see-who-is-working-on-a-step-on-any--1f70d9",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "From the Outcomes pane on my laptop, I need to know which agents are working on each step, on which machines, and which sessions are merely open, even with branches collapsed. I use that to decide where to intervene. Today I have to check other machines myself: a missing worker can mean nobody is working or that the pane couldn\u2019t see them.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "Implement a read-only worker report in the Outcomes host plugin and request it over existing Tern connections. Prove both ends locally, then on one approved peer before changing the pane. Only attribute verified, project-scoped live registrations; distinguish incomplete or stale coverage from inactivity. Preserve independent local refresh, collapsed attribution and local-only actions.",
+  "title": "Read live worker lists from configured machines",
+  "updatedAt": "2026-12-22T17:12:46Z"
+}

@@ -1,0 +1,73 @@
+{
+  "adversarialChecks": [
+    {
+      "at": "2026-12-20T13:42:43Z",
+      "id": "bd4cda03",
+      "kind": "dissent",
+      "stage": "execute",
+      "summary": "Rejected flat 2-level table & duplicate outcomes-swarm daemon; consolidated on N-level S&T Steps + N-peer Tether Swarm.",
+      "verdict": "ADJUST"
+    }
+  ],
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-20T01:05:47Z",
+  "depth": 0,
+  "disposition": "selected",
+  "id": "outcome-driven-ui-a911b5",
+  "invalidationSignal": "Daily work slips back into raw terminal tabs or Coder.",
+  "necessity": "Session tabs lose why local work exists; Coder adds heavy workspace overhead.",
+  "notes": [
+    {
+      "at": "2026-12-21T02:14:28Z",
+      "id": "92bd0b8a92",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "I expect outcomes to live in the repo"
+    },
+    {
+      "at": "2026-12-21T02:14:28Z",
+      "id": "1d26c5b41b",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Not true today: the tree lives in ~/.outcomes/store on each machine, a git store with no remote, outside any project repository, and reaches other machines only through swarm continue. Nothing has been built towards keeping it in the repo. Open question for when this is taken up: each project's own repository, or one repository for the whole tree."
+    },
+    {
+      "at": "2026-12-21T13:49:15Z",
+      "id": "427915efe1",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "open-horizon-labs IS BOTH OF US (so wm3 is Muness's repo too: change it and merge on his word, do not wait for Drazen's approval)"
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "Tern already renders on Desktop and iOS, and Tether Swarm already moves omp sessions with context.",
+  "parentId": null,
+  "repos": [
+    {
+      "name": "outcomes",
+      "role": "primary"
+    },
+    {
+      "name": "wm3",
+      "role": "reach"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "active",
+  "strategy": "Run work from goals on PC, phone, and homelab hosts instead of hunting through session tabs or Coder.",
+  "sufficiency": "Store + Tern/omp UI + N-peer Tether Swarm + worktree hydration cover the whole loop.",
+  "sufficiencyGroup": "",
+  "tactic": "Keep a Git-backed S&T tree under Tern (Desktop + iOS), omp, and N-peer Tether Swarm.",
+  "title": "Outcome-driven UI & homelab agent workspace",
+  "updatedAt": "2026-12-21T13:49:15Z"
+}

@@ -1,0 +1,26 @@
+[
+  {
+    "childIds": [
+      "ancestor-spine-compression",
+      "inline-st-step-field-editor"
+    ],
+    "coverageClaim": "Ancestor spine navigation and inline S&T field editing make N-level zooming self-contained.",
+    "id": "zoom-ux-v1",
+    "knownGap": "",
+    "mode": "all_required",
+    "parentId": "zoomable-n-level-st-traversal",
+    "updatedAt": "2026-12-20T13:31:29Z"
+  },
+  {
+    "childIds": [
+      "ancestor-spine-compression",
+      "inline-st-step-field-editor"
+    ],
+    "coverageClaim": "Compressed ancestor spine + inline field editing/leaf nesting cover deep S&T traversal and authoring.",
+    "id": "sg-zoom-detail",
+    "knownGap": "",
+    "mode": "all_required",
+    "parentId": "zoomable-n-level-st-traversal",
+    "updatedAt": "2026-12-20T13:42:37Z"
+  }
+]

@@ -1,0 +1,38 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-22T01:26:22Z",
+  "depth": 1,
+  "disposition": "selected",
+  "id": "see-who-is-working-on-a-step-on-any--1f70d9",
+  "invalidationSignal": "The remote marks lag or vanish often enough that I open the machine to check anyway.",
+  "necessity": "Work moved to another machine disappears from the tree I am looking at.",
+  "notes": [
+    {
+      "at": "2026-12-22T14:09:57Z",
+      "id": "44a7b05c91",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Solution: keep the local refresh independent. Verify two hosts with colliding pane IDs stay distinct, a busy-to-idle transition clears, and a disconnected peer reports unavailable without blocking local updates. Revisit a Tether feed if SSH refresh latency makes the pills misleading."
+    }
+  ],
+  "ohStage": "solution-space",
+  "owner": "muness",
+  "parallelAssumption": "Tern and the session registry already identify the working tab on each host. Polling those sources avoids stale Git heartbeats and a new Tether service.",
+  "parentId": "outcome-driven-ui-a911b5",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "active",
+  "strategy": "On the laptop I see which steps have an agent working, and on which machine, without opening each machine to check.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "Show local workers immediately. Ask configured, online peers for their own workers in parallel over SSH, using a short timeout. Key pills by machine, pane and session; keep unavailable distinct from idle.",
+  "title": "See who is working on a step on any of my machines",
+  "updatedAt": "2026-12-22T14:09:57Z"
+}

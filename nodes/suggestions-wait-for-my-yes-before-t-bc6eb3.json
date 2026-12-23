@@ -1,0 +1,60 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-22T00:52:03Z",
+  "depth": 1,
+  "disposition": "selected",
+  "id": "suggestions-wait-for-my-yes-before-t-bc6eb3",
+  "invalidationSignal": "Proposals pile up unanswered, or accepting one is no different from just talking to the agent.",
+  "necessity": "Without it an agent's suggestion is indistinguishable from something I decided to do.",
+  "notes": [
+    {
+      "at": "2026-12-22T00:52:03Z",
+      "id": "573b5c759c",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "I wonder if proposed + acceptance flow can be its own feature in Outcomes??"
+    },
+    {
+      "at": "2026-12-22T01:02:07Z",
+      "id": "39f3e6e563",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "I don't see them as proposed in the ui."
+    },
+    {
+      "at": "2026-12-22T01:09:14Z",
+      "id": "278205b2e3",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Shipped on main (63550c6, bc4dcfb) and reloaded in Tern. 91 tests pass; Accept, For later and No clicked in an isolated pane."
+    }
+  ],
+  "ohStage": "execute",
+  "owner": "muness",
+  "parallelAssumption": "",
+  "parentId": "outcome-driven-ui-a911b5",
+  "repos": [
+    {
+      "branch": "",
+      "name": "outcomes",
+      "origin": "https://github.com/open-horizon-labs/outcomes.git",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Agents can put ideas on the tree without them looking like committed work, and I accept, park or drop each one where I see it.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "Show candidate steps as Proposed in the pane with Accept, For later and No, keep them out of progress counts, and have agents add suggestions that way. The states already exist; the pane does not show a candidate differently.",
+  "title": "Suggestions wait for my yes before they count as work",
+  "updatedAt": "2026-12-22T01:09:14Z"
+}

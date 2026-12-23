@@ -1,0 +1,57 @@
+{
+  "adversarialChecks": [
+    {
+      "at": "2026-12-22T13:40:03Z",
+      "id": "84e65f13",
+      "kind": "review",
+      "stage": "execute",
+      "summary": "13 attachment and flow tests passed. An isolated omp 19.8.9 tab showed the chosen step and /next hint within 0.5 s without an input message or store revision change. Verified repeated moves, including at 82 columns. No turn was queued by assignment.",
+      "verdict": "aligned"
+    }
+  ],
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-22T13:37:50Z",
+  "depth": 2,
+  "disposition": "selected",
+  "id": "see-a-step-change-in-the-open-omp-ta-d580d5",
+  "invalidationSignal": "An idle tab keeps the old title or a reassignment silently starts a model turn.",
+  "necessity": "Changing the pane assignment does not queue work, and the user sees no acknowledgement in omp.",
+  "notes": [
+    {
+      "at": "2026-12-22T13:37:51Z",
+      "id": "810bfe050f",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "just now I moved See who is wokring on a step on any of my machines and, well, nothing happened in the omp session"
+    },
+    {
+      "at": "2026-12-22T13:40:03Z",
+      "id": "2dcf3b0a34",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Shipped eebb76b on main. Local extension linked. Restart omp to load new hooks; /reload explicitly leaves them unchanged."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "The agent can observe its own assignment without injecting commands into a running conversation.",
+  "parentId": "see-who-is-working-on-a-step-on-any--1f70d9",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "When I move an open agent to another step in Tern, I can see the new assignment and whether work started without sending a test message.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "Watch pane assignments in omp. Refresh the step and explain how to start work, independently of Next.",
+  "title": "See a step change in the open omp tab without typing",
+  "updatedAt": "2026-12-22T13:40:03Z"
+}

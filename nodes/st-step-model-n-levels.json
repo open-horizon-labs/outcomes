@@ -1,0 +1,37 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-20T13:39:59Z",
+  "depth": 2,
+  "disposition": "selected",
+  "id": "st-step-model-n-levels",
+  "invalidationSignal": "Editing still requires touching raw JSON.",
+  "necessity": "A 2-level root/child split breaks down once real work nests 3\u20134 levels deep.",
+  "notes": [],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "Fast 1-line capture plus inline editing keeps rigor without slowing capture.",
+  "parentId": "st-core-and-context-packs",
+  "repos": [
+    {
+      "name": "outcomes",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Let every step at any depth hold a full Goal, Approach, and reasoning.",
+  "sufficiency": "Covers all 5 S&T fields and nesting at any leaf.",
+  "sufficiencyGroup": "sg-st-core",
+  "tactic": "Support arbitrary nesting, ancestor lineage, and inline field edits in store.py.",
+  "title": "N-level S&T step model & inline edit",
+  "updatedAt": "2026-12-20T13:52:33Z"
+}

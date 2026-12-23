@@ -1,0 +1,32 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-22T15:10:14Z",
+  "depth": 3,
+  "disposition": "selected",
+  "id": "tell-an-empty-machine-from-one-we-co-9834a9",
+  "invalidationSignal": "A known working session disappears when its client detaches, a failed window counts as empty, or missing activity reads as idle.",
+  "necessity": "An empty list can follow both a successful inspection and a failure. A single visible worker does not prove everyone else is absent.",
+  "notes": [],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "Tern inspection already visits individual windows and the worker lookup checks registered sessions; those are distinct points where evidence can be lost.",
+  "parentId": "read-live-worker-lists-from-configur-c62af8",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "I can trust a report of no workers without treating a failed or partial check as proof that nobody is working.",
+  "sufficiency": "",
+  "sufficiencyGroup": "trustworthy-worker-visibility",
+  "tactic": "Keep the scope of each machine\u2019s observation alongside its findings. Distinguish a confirmed absence from missing windows, registry or activity information. Preserve verified sightings when other windows are unknown.",
+  "title": "Tell an empty machine from one we could not fully check",
+  "updatedAt": "2026-12-22T17:12:45Z"
+}

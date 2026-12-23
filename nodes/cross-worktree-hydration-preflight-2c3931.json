@@ -1,0 +1,52 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-20T01:18:02Z",
+  "depth": 1,
+  "disposition": "selected",
+  "id": "cross-worktree-hydration-preflight-2c3931",
+  "invalidationSignal": "Switching steps still needs manual cd, branch switching, or venv setup.",
+  "necessity": "Parallel outcomes on one repo collide without isolated worktrees.",
+  "notes": [
+    {
+      "at": "2026-12-20T01:18:02Z",
+      "id": "eca2a9cfd4",
+      "source": "tern-block",
+      "stance": "note",
+      "text": "Benchmark ovnfs vs cached git worktree on wm3 + homelab-infra"
+    },
+    {
+      "at": "2026-12-21T02:09:34Z",
+      "id": "458f25a85b",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "yeah, mark outcomes repo hydration done too"
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "Git worktrees + mise/venv hydrate in seconds without container rebuilds.",
+  "parentId": "outcome-driven-ui-a911b5",
+  "repos": [
+    {
+      "name": "outcomes",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Open every repo-bound step in its own isolated, ready-to-run worktree.",
+  "sufficiency": "Registry + dirty guard + initial outcomes commit + reach-path injection finish hydration.",
+  "sufficiencyGroup": "sg-root-v1",
+  "tactic": "Manage per-host git worktrees/ovnfs, skill symlinks, dirty archive guards, and reach paths.",
+  "title": "Multi-repo worktree hydration",
+  "updatedAt": "2026-12-21T02:09:34Z"
+}

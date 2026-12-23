@@ -1,0 +1,13 @@
+[
+  {
+    "childIds": [
+      "local-tether-swarm-standup"
+    ],
+    "coverageClaim": "Live local wmmm-tether.service proves Tailscale discovery and CLI wiring.",
+    "id": "sg-tether-local",
+    "knownGap": "",
+    "mode": "all_required",
+    "parentId": "tether-npeer-core-upgrade",
+    "updatedAt": "2026-12-20T13:42:38Z"
+  }
+]

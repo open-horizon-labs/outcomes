@@ -1,0 +1,32 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-22T15:16:16Z",
+  "depth": 3,
+  "disposition": "selected",
+  "id": "ask-each-machine-what-it-can-verify-6cff50",
+  "invalidationSignal": "Stop if the updated receiver cannot establish the same project, misses the known detached worker or exposes unrelated activity. A legacy peer is unavailable, not a reason to retry unchanged plugins.",
+  "necessity": "Only the owning host can validate the live session against its local registry. A window title or branch record cannot prove who is working.",
+  "notes": [],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "The actual request reached both plugins and failed specifically on the missing handler. Implementing the receiver is the missing work. A host can inspect the registered pane and session in context; a laptop session name cannot. Reuse Tern without another credential flow.",
+  "parentId": "read-live-worker-lists-from-configur-c62af8",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "See attributable workers without confusing a partial view with a quiet machine.",
+  "sufficiency": "",
+  "sufficiencyGroup": "worker-observation-approach",
+  "tactic": "Build both ends of a fixed, read-only worker observation in the Outcomes plugin. First prove the receiver and request in isolated Tern against a known registered session. Inspect the owning daemon and its registration, not just attached clients. Next validate on one authorized updated peer, with no manual window or new connection. Do not build remote indicators until that succeeds.",
+  "title": "Ask each machine what it can verify",
+  "updatedAt": "2026-12-22T17:12:44Z"
+}

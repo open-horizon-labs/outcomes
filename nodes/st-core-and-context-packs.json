@@ -1,0 +1,37 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-20T13:39:59Z",
+  "depth": 1,
+  "disposition": "selected",
+  "id": "st-core-and-context-packs",
+  "invalidationSignal": "Concurrent writes collide or context packs go stale.",
+  "necessity": "Mixing live tasks into wm3 Concepts breaks Dra\u017een's stateless design.",
+  "notes": [],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "Plain Git files need no database and match wm3's packs layout.",
+  "parentId": "outcome-driven-ui-a911b5",
+  "repos": [
+    {
+      "name": "outcomes",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Keep live S&T goals and checkpoints separate from wm3's concept graph.",
+  "sufficiency": "N-level schema + fast checkpoints cover storage and handoffs.",
+  "sufficiencyGroup": "sg-root-v1",
+  "tactic": "Store nodes, revision locks, append-only checkpoints, and context packs as plain Git files.",
+  "title": "Git-backed S&T store & context packs",
+  "updatedAt": "2026-12-20T13:52:33Z"
+}

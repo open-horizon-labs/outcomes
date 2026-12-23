@@ -1,0 +1,13 @@
+[
+  {
+    "childIds": [
+      "run-the-workflow-directly-under-an-a-0369a6"
+    ],
+    "coverageClaim": "An assigned step exposes the actions for its own worker without a detour into the step.",
+    "id": "operate-assigned-steps",
+    "knownGap": "",
+    "mode": "all_required",
+    "parentId": "see-who-is-working-on-a-step-on-any--1f70d9",
+    "updatedAt": "2026-12-22T14:22:41Z"
+  }
+]

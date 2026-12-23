@@ -1,0 +1,61 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-21T19:50:56Z",
+  "depth": 1,
+  "disposition": "provisional",
+  "id": "find-a-step-s-terminals-without-hunt-e3a9cb",
+  "invalidationSignal": "If workers are still hard to find in a busy tree, or navigating from a stale badge opens or resumes an agent, this does not replace tab hunting.",
+  "necessity": "",
+  "notes": [
+    {
+      "at": "2026-12-21T19:50:56Z",
+      "id": "191469889f",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Filter the terminal strip by outcome, session or repo"
+    },
+    {
+      "at": "2026-12-21T19:56:32Z",
+      "id": "e4840830a9",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "can we now have an agent go down each tree, perhaps? I am thinking at this grain we can have a sonnet do it"
+    },
+    {
+      "at": "2026-12-21T20:06:48Z",
+      "id": "02cf876fa8",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "The pane list is shipped. Still open under this step, both deferred: one Tern session per outcome, and asking Stencil for a tab filter."
+    },
+    {
+      "at": "2026-12-21T22:10:17Z",
+      "id": "583087d008",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "I am ok without the equiv of a \u2018filter sessions\u2019 if it's easy to see which nodes have a worker agent working on them and jumping to it."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "Reuse Outcomes and Tern pane state rather than reorganize sessions or ask Stencil for new tab controls. The current green marker alone only says a pane is live.",
+  "parentId": "outcome-driven-ui-a911b5",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "With many agent tabs open, spot which Outcomes steps have a worker actually working and jump to that same worker without hunting tabs or filtering the terminal strip.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "Show working versus open-idle on tree rows, surface workers under collapsed branches, and jump directly to the existing worker. Keep the existing repo-grouped tab list for choosing among multiple agents.",
+  "title": "Find a step's terminals without hunting",
+  "updatedAt": "2026-12-21T22:29:06Z"
+}

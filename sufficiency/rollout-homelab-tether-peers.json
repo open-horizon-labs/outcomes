@@ -1,0 +1,13 @@
+[
+  {
+    "childIds": [
+      "verify-live-cross-host-move"
+    ],
+    "coverageClaim": "Deploying peers plus verifying one live cross-host omp session move proves homelab Swarm parity.",
+    "id": "sg-homelab-rollout",
+    "knownGap": "",
+    "mode": "all_required",
+    "parentId": "rollout-homelab-tether-peers",
+    "updatedAt": "2026-12-20T13:42:38Z"
+  }
+]

@@ -1,0 +1,68 @@
+{
+  "capabilityTags": [
+    "linux-cuda",
+    "macos-arm64"
+  ],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-20T13:40:01Z",
+  "depth": 2,
+  "disposition": "candidate",
+  "id": "rollout-homelab-tether-peers",
+  "invalidationSignal": "Tailnet ACLs or firewalls block port 8733 between peers.",
+  "necessity": "Swarm moves need at least two live peers on the Tailnet.",
+  "notes": [
+    {
+      "at": "2026-12-20T18:05:47Z",
+      "id": "fcee42fe7b",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Re-plan against native Tether (tether2): the Python Tether is retired on main. Each box needs a native release, the shared cookie, HIVE_PEERS + identity/peer StableIDs, and swarm.json 'peers' (tether/README.md, Handoff peers). No enrolment script for handoff peers exists yet; tether2/pair enrols the pair only."
+    },
+    {
+      "at": "2026-12-20T19:51:20Z",
+      "id": "e4d035481a",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Container 109 tether-9950x exists on 9950x-columbus (Ubuntu 24.04, on the tailnet as 100.85.208.75, user tether). Intended as the first machine for 'keep going on Z'. Native Tether was built there but is not running."
+    },
+    {
+      "at": "2026-12-21T01:52:02Z",
+      "id": "eea240bed1",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "From the keep-going session: tether-9950x (container 109 on 9950x-columbus) and artium-codex-vm are set up with Tern, omp and Outcomes through outcomes swarm add, signed in, and reachable from the phone. Native Tether is not deployed on them: the trial build on the container was removed. nuc14-columbus was not touched. State of this step left as it was; it has its own agent."
+    },
+    {
+      "at": "2026-12-21T01:56:35Z",
+      "id": "9ed8ca58a4",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "homelab boxes - close it, one is fine."
+    }
+  ],
+  "ohStage": "problem-space",
+  "owner": "muness",
+  "parallelAssumption": "Tailscale discovery + inline HTTP moves need no per-host BIND or rsync setup.",
+  "parentId": "tether-swarm-coder-replacement",
+  "repos": [
+    {
+      "name": "wm3",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Bring 9950x-columbus, nuc14-columbus, and Mac/Artium into the live Swarm.",
+  "sufficiency": "Deploying peers + verifying one live move completes homelab rollout.",
+  "sufficiencyGroup": "sg-tether-swarm",
+  "tactic": "Check out feat/n-peer-swarm, add swarm.json, restart wmmm-tether, and run `tern remote serve`.",
+  "title": "Deploy Tether Swarm to homelab boxes",
+  "updatedAt": "2026-12-21T01:56:36Z"
+}

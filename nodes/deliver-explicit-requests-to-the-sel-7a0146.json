@@ -1,0 +1,40 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-22T13:48:33Z",
+  "depth": 3,
+  "disposition": "selected",
+  "id": "deliver-explicit-requests-to-the-sel-7a0146",
+  "invalidationSignal": "",
+  "necessity": "",
+  "notes": [
+    {
+      "at": "2026-12-22T13:59:13Z",
+      "id": "c472de42a5",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Delivered on main in d4a3285. Verified a real agent turn from a rendered Solution click. The selection acknowledgement runs separately and does not advance the stage."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "Preserves busy turns and prevents another worker taking the assignment.",
+  "parentId": "the-selected-agent-acknowledges-the--fba892",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Deliver explicit requests to the selected conversation",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "Queue assignments independently from workflow actions. Ask the agent for the exact skill on stage clicks.",
+  "title": "Deliver explicit requests to the selected conversation",
+  "updatedAt": "2026-12-22T13:59:13Z"
+}

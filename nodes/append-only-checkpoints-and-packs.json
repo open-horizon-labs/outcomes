@@ -1,0 +1,37 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-20T13:39:59Z",
+  "depth": 2,
+  "disposition": "selected",
+  "id": "append-only-checkpoints-and-packs",
+  "invalidationSignal": "Resumed turns repeat work or miss active blockers.",
+  "necessity": "Full Tether pack crawls take minutes; .oh/ mtime breaks across parallel worktrees.",
+  "notes": [],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "Append-only files write in milliseconds and never collide across hosts.",
+  "parentId": "st-core-and-context-packs",
+  "repos": [
+    {
+      "name": "outcomes",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Carry decisions, blockers, and next steps across disposable omp sessions.",
+  "sufficiency": "Resumed sessions start with current context immediately.",
+  "sufficiencyGroup": "sg-st-core",
+  "tactic": "Append turn checkpoints on agent_end and rebuild packs/<id>/general.md instantly.",
+  "title": "Fast checkpoints & context packs",
+  "updatedAt": "2026-12-20T13:52:33Z"
+}

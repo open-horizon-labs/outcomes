@@ -1,0 +1,56 @@
+[
+  {
+    "childIds": [
+      "a-conversation-keeps-its-step-and-tr-6906de",
+      "unclear-work-stops-and-asks-and-ever-733a27",
+      "continuing-on-another-machine-carrie-8af962",
+      "every-checkout-of-a-project-finds-th-6f59cf",
+      "a-misplaced-step-can-be-moved-instea-e02963"
+    ],
+    "coverageClaim": "Together these cover belonging: stated when known, asked when not, unchanged across machines and checkouts, and correctable when wrong.",
+    "id": "belonging",
+    "knownGap": "An agent told mid-conversation to work on another repository changes neither tab nor folder, so nothing notices.",
+    "mode": "all_required",
+    "parentId": "work-lands-in-the-tree-it-belongs-to-4c6040",
+    "updatedAt": "2026-12-23T02:09:14Z"
+  },
+  {
+    "childIds": [
+      "removing-a-checkout-never-loses-a-pr-335abe",
+      "readers-get-what-was-written-for-the-112d5e"
+    ],
+    "coverageClaim": "For trees holding anything private, the right place is not enough: they must survive cleanup and show readers only what was meant for them.",
+    "id": "kept-and-readable",
+    "knownGap": "A person can still write a private fact in a public note.",
+    "mode": "conditional",
+    "parentId": "work-lands-in-the-tree-it-belongs-to-4c6040",
+    "updatedAt": "2026-12-23T02:09:14Z"
+  },
+  {
+    "childIds": [
+      "see-which-agents-need-me-across-ever-891eb3",
+      "personal-outcomes-point-to-the-repos-d49828"
+    ],
+    "coverageClaim": "Once each tree is right, these give the owner one view of who is waiting and what the work is for.",
+    "id": "across-trees",
+    "knownGap": "Whether agents may see the personal reason is undecided.",
+    "mode": "conditional",
+    "parentId": "work-lands-in-the-tree-it-belongs-to-4c6040",
+    "updatedAt": "2026-12-23T02:09:14Z"
+  },
+  {
+    "childIds": [
+      "option-a-fix-each-wrong-guess-where--111b20",
+      "option-b-name-the-tree-everywhere-le-2913f6",
+      "option-c-trees-stand-on-their-own-an-cdfcfb",
+      "option-d-one-tree-for-everything-wit-ad4562",
+      "option-e-trees-stay-where-they-are-w-201ebd"
+    ],
+    "coverageClaim": "Five different ways to make belonging certain; one is enough.",
+    "id": "approach",
+    "knownGap": "",
+    "mode": "alternatives",
+    "parentId": "work-lands-in-the-tree-it-belongs-to-4c6040",
+    "updatedAt": "2026-12-23T02:26:09Z"
+  }
+]

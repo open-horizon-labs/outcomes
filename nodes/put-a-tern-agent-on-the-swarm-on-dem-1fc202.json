@@ -1,0 +1,39 @@
+{
+  "capabilityTags": [],
+  "conceptRefs": [],
+  "createdAt": "2026-12-20T19:34:02Z",
+  "depth": 2,
+  "disposition": "candidate",
+  "id": "put-a-tern-agent-on-the-swarm-on-dem-1fc202",
+  "invalidationSignal": "A session started in Tern's omp does not resume cleanly under Tether, or folder chats cannot be made movable.",
+  "necessity": "Tern agents are not Tether chats, so discovery, follow and move do not see them.",
+  "notes": [
+    {
+      "at": "2026-12-20T19:51:19Z",
+      "id": "078e1183f7",
+      "source": "pc-plugin",
+      "stance": "pause",
+      "text": "Parked for the same reason: Tern remote hosts show another machine's agents in the local window, so a Tern agent does not need to become a Tether chat to move."
+    },
+    {
+      "at": "2026-12-21T01:22:14Z",
+      "id": "6c3b0e284d",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Superseded by 'Keep going on another machine in one step' (outcomes swarm continue), which is shipped."
+    }
+  ],
+  "ohStage": "aim",
+  "owner": "muness",
+  "parallelAssumption": "Keeps one owner per session at a time; listing sessions Tether does not run would need a new notion in Tether.",
+  "parentId": "tether-swarm-coder-replacement",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "archived",
+  "strategy": "A step's agent started in Tern can be handed to Tether when it needs to be seen or moved across the swarm, and taken back, so outcomes work is not tied to one machine.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "A Tether endpoint that adopts an idle local omp session as a chat (what the receiving end of a move already does), a pane action that parks the Tern tab and calls it, and hydration of the step's worktree on the target peer.",
+  "title": "Put a Tern agent on the swarm on demand",
+  "updatedAt": "2026-12-21T01:22:15Z"
+}

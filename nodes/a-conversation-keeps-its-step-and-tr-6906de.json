@@ -1,0 +1,39 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-23T02:09:13Z",
+  "depth": 2,
+  "disposition": "selected",
+  "id": "a-conversation-keeps-its-step-and-tr-6906de",
+  "invalidationSignal": "One conversation routinely serves several trees, or work is still misfiled when every handoff named its tree.",
+  "necessity": "Today tab, shell, panel and helper can give four different answers for one conversation, and nothing stops when they disagree.",
+  "notes": [
+    {
+      "at": "2026-12-23T02:17:03Z",
+      "id": "71bfd12d5a",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Built and committed. Checked by driving the real omp extension: a new conversation and another repository's agent in a reused tab start without the old step; fork and resume keep it; a helper leaves its parent's tab alone. The same check fails on the previous commit. Not covered: an agent's shell keeps the tree it was opened with after it is moved to a step in another tree."
+    }
+  ],
+  "ohStage": "execute",
+  "owner": "muness",
+  "parallelAssumption": "The conversation is the work; the tab and folder are only where it happens to be. Assumes a conversation is recognisable after it is resumed.",
+  "parentId": "work-lands-in-the-tree-it-belongs-to-4c6040",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "active",
+  "strategy": "Work stays with the step and tree it started in when its tab is reused, its conversation is resumed, a helper takes part of it, or a panel hands it over, because nobody re-checks at every move.",
+  "sufficiency": "",
+  "sufficiencyGroup": "belonging",
+  "tactic": "Whoever hands work on says which tree and step it belongs to, and that beats any clue from the tab, folder or shell.",
+  "title": "A conversation keeps its step and tree wherever it goes",
+  "updatedAt": "2026-12-23T02:17:03Z"
+}

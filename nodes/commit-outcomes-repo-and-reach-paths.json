@@ -1,0 +1,45 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-20T13:40:01Z",
+  "depth": 2,
+  "disposition": "provisional",
+  "id": "commit-outcomes-repo-and-reach-paths",
+  "invalidationSignal": "Agents still have to guess where sibling repo worktrees live.",
+  "necessity": "Unborn HEAD forces base-repo fallback and agents don't see sibling reach worktrees yet.",
+  "notes": [
+    {
+      "at": "2026-12-21T02:09:05Z",
+      "id": "f673935bbf",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "zoomable tree ui done, commit outcomes repo done"
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "Small targeted follow-up closes the last gap vs. the client web console.",
+  "parentId": "cross-worktree-hydration-preflight-2c3931",
+  "repos": [
+    {
+      "name": "outcomes",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Enable real git worktrees for outcomes and expose reach worktrees inside omp.",
+  "sufficiency": "Multi-repo outcomes hydrate both primary and reach repos automatically.",
+  "sufficiencyGroup": "sg-hydration",
+  "tactic": "Make initial commit in outcomes/, export OUTCOMES_REACH_PATHS, and auto-hydrate fresh worktrees.",
+  "title": "Commit outcomes repo & inject reach paths",
+  "updatedAt": "2026-12-21T02:09:06Z"
+}

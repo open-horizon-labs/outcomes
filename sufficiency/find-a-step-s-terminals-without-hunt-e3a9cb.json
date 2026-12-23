@@ -1,0 +1,14 @@
+[
+  {
+    "childIds": [
+      "spot-working-agents-in-the-tree-and--517561",
+      "the-pane-lists-a-step-s-open-agent-t-4ba5ab"
+    ],
+    "coverageClaim": "The tree shows where workers are and jumps to the known worker; the existing scoped tab list handles choosing among several when applicable.",
+    "id": "find-and-focus-worker",
+    "knownGap": "",
+    "mode": "all_required",
+    "parentId": "find-a-step-s-terminals-without-hunt-e3a9cb",
+    "updatedAt": "2026-12-21T22:10:18Z"
+  }
+]

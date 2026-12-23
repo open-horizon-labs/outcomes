@@ -1,0 +1,32 @@
+{
+  "capabilityTags": [],
+  "conceptRefs": [],
+  "createdAt": "2026-12-23T02:10:50Z",
+  "depth": 2,
+  "disposition": "rejected",
+  "id": "option-d-one-tree-for-everything-wit-ad4562",
+  "invalidationSignal": "A wrong mark publishes a private step.",
+  "necessity": "",
+  "notes": [
+    {
+      "at": "2026-12-23T02:10:51Z",
+      "id": "8c487b0da2",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Not chosen: the owner wants each repository to keep its own, and a wrong mark leaks as surely as a wrong place."
+    }
+  ],
+  "ohStage": "aim",
+  "owner": "muness",
+  "parallelAssumption": "The only option that questions whether separate trees are needed at all.",
+  "parentId": "work-lands-in-the-tree-it-belongs-to-4c6040",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "active",
+  "strategy": "Nothing can be misfiled, and the view across repositories comes for free.",
+  "sufficiency": "",
+  "sufficiencyGroup": "approach",
+  "tactic": "Keep a single private tree and publish only the steps marked for a project's readers.",
+  "title": "Option D: one tree for everything, with readers set on each step",
+  "updatedAt": "2026-12-23T02:10:51Z"
+}

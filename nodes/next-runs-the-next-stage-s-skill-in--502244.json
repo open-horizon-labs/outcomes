@@ -1,0 +1,53 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-21T19:53:38Z",
+  "depth": 2,
+  "disposition": "selected",
+  "id": "next-runs-the-next-stage-s-skill-in--502244",
+  "invalidationSignal": "The extension cannot send a message to its own agent while that agent is idle, or a request made in the pane is not noticed within a few seconds.",
+  "necessity": "",
+  "notes": [
+    {
+      "at": "2026-12-21T20:00:20Z",
+      "id": "f34ebe5eea",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Starting. Spike passed first: an extension that watches a file with fs.watchFile can call pi.sendUserMessage while the agent is idle and nothing is typed; in a trial omp session the request text became a user message and started a turn about 120 ms after another process wrote the file. Building on that."
+    },
+    {
+      "at": "2026-12-21T20:10:22Z",
+      "id": "5b395fc4f0",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Built and committed (ba855d2 in the flow checkout). Next writes a request on the step when an agent is working on it. The agent's omp plugin watches the store and, at the end of each turn, asks the CLI what is due and sends that text to its own agent, even when idle. /next in the chat does the same. The pane's Next uses it when an agent is on the step, and shows 'waiting' until it is taken. Checked in a trial omp session: written by another process while idle, the agent started a turn with the text about 1 second later. Not checked: the pane itself (cannot see it)."
+    },
+    {
+      "at": "2026-12-21T20:29:09Z",
+      "id": "62bd33dfdf",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Shipped on main (3dc7b40, 4a32be4). Seen in an isolated Tern: pressing Next on a step with an agent showed 'Asked the agent to run the problem statement stage' and the request text arrived in that agent's conversation while it sat idle. With no agent on the step, Next moved the stage label as before. Fixed on the way: a doubled line that stopped the pane loading, and Next falling back to the label when the pane had not yet noticed a newly opened agent. Not seen there: the model answering, because the isolated Tern's omp has no sign-in; the builder ran that part headless with the real model."
+    }
+  ],
+  "ohStage": "execute",
+  "owner": "muness",
+  "parallelAssumption": "The session delivers it to itself, so nothing is typed into a terminal from outside and it works wherever the session runs, including other machines and the phone.",
+  "parentId": "a-step-moves-forward-without-typing--46b18d",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Pressing Next on a step, typing /next in its chat, or running outcomes next STEP makes the agent already working on that step run the skill for the stage after the current one, in the same conversation.",
+  "sufficiency": "",
+  "sufficiencyGroup": "flow",
+  "tactic": "The request is written on the step in the store. The omp extension in the step's session watches for it and sends the skill to its own agent as a user message. The pane, the CLI and the chat command all write the same request.",
+  "title": "Next runs the next stage's skill in the step's own agent",
+  "updatedAt": "2026-12-21T20:29:09Z"
+}

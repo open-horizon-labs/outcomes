@@ -1,0 +1,37 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-20T13:40:01Z",
+  "depth": 3,
+  "disposition": "selected",
+  "id": "local-tether-swarm-standup",
+  "invalidationSignal": "Service fails to bind or CLI cannot reach 8733.",
+  "necessity": "Verifies real systemd startup and direct CLI/Tern connection to Tether.",
+  "notes": [],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "Reuses existing wmmm-tether.service with zero extra daemon.",
+  "parentId": "tether-npeer-core-upgrade",
+  "repos": [
+    {
+      "name": "wm3",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Bring this workstation online as the first live N-peer Tether Swarm node.",
+  "sufficiency": "Responds live to /swarm/hello, /chats, and `outcomes swarm peers`.",
+  "sufficiencyGroup": "sg-tether-local",
+  "tactic": "Configure ~/.local/share/wmmm/swarm.json and restart wmmm-tether.service on 100.81.123.63:8733.",
+  "title": "Run Swarm on local wmmm-tether.service",
+  "updatedAt": "2026-12-20T13:52:35Z"
+}

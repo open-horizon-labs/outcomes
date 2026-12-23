@@ -1,0 +1,54 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-22T00:52:03Z",
+  "depth": 2,
+  "disposition": "selected",
+  "id": "start-a-session-from-a-concept-on-th-5c2c32",
+  "invalidationSignal": "I keep starting blank sessions and asking them to look things up instead.",
+  "necessity": "The map is the way in when I remember the subject but no step exists.",
+  "notes": [
+    {
+      "at": "2026-12-22T01:10:44Z",
+      "id": "c1260924bf",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "That was excellent. accepted those."
+    },
+    {
+      "at": "2026-12-22T11:40:53Z",
+      "id": "26e5d950a2",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Delivered with wm3 0c9e02c. A real concept card opened a same-window omp session; the concept brief reached the model. A failed brief showed an error without opening a tab."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "",
+  "parentId": "new-work-starts-from-what-was-alread-a6890d",
+  "repos": [
+    {
+      "branch": "",
+      "name": "wm3",
+      "origin": "https://github.com/open-horizon-labs/wm3.git",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "For work that has no outcome step yet, I start from the subject and the new session already knows its history.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "An action on a concept card in the wm3 pane opens an omp tab with that concept's context. Likely needs Tether to hand out a context pack's text; no route found yet, and no pack has been built on this computer.",
+  "title": "Start a session from a concept on the map",
+  "updatedAt": "2026-12-22T11:40:53Z"
+}

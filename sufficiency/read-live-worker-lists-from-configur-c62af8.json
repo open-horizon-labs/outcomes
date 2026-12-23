@@ -1,0 +1,45 @@
+[
+  {
+    "childIds": [
+      "tell-an-empty-machine-from-one-we-co-9834a9",
+      "keep-local-work-current-when-a-peer--a70e12",
+      "match-each-live-session-to-the-right-3d7393",
+      "keep-a-remote-worker-from-targeting--263e24",
+      "see-who-is-working-where-on-a-collap-abc205"
+    ],
+    "coverageClaim": "For the laptop view to be trustworthy, the operator must know what was checked and how recently, see distinct sessions and their actual machines and steps on collapsed branches, and retain safe local controls even if peers fail. None alone covers the parent.",
+    "id": "trustworthy-worker-visibility",
+    "knownGap": "Unproven: detached window visibility, same-project evidence across machines and tolerable observation age. Remote control is out of scope. Mixed decision and worker visibility has its own conditional check.",
+    "mode": "all_required",
+    "parentId": "read-live-worker-lists-from-configur-c62af8",
+    "updatedAt": "2026-12-22T15:11:06Z"
+  },
+  {
+    "childIds": [
+      "spot-a-pending-decision-alongside-ac-e60835"
+    ],
+    "coverageClaim": "Supplement trustworthy-worker-visibility only if a working child and a sibling awaiting a decision obscure one another. This is not a substitute for worker coverage.",
+    "id": "mixed-branch-attention",
+    "knownGap": "No observed decision error yet. Ask Muness to identify both signals on one collapsed branch before adding visual weight.",
+    "mode": "conditional",
+    "parentId": "read-live-worker-lists-from-configur-c62af8",
+    "updatedAt": "2026-12-22T15:11:06Z"
+  },
+  {
+    "childIds": [
+      "keep-worker-visibility-local-and-che-0de514",
+      "combine-existing-worker-lists-over-s-8aa6eb",
+      "ask-each-machine-what-it-can-verify-6cff50",
+      "prioritize-requests-for-attention-in-856bbc",
+      "match-visible-remote-agents-to-steps-97dade",
+      "ask-only-who-owns-the-sessions-visib-add14f",
+      "read-a-coverage-aware-report-over-ex-87ec57"
+    ],
+    "coverageClaim": "Select one approach that can verify live ownership and coverage, in addition to the five required trustworthy-worker-visibility steps. A connected host need not have a compatible receiver.",
+    "id": "worker-observation-approach",
+    "knownGap": "A live canary needs an authorized compatible peer. Neither currently installed peer has the message hook. Local receiver and end-to-end harness work can proceed independently of peer deployment.",
+    "mode": "alternatives",
+    "parentId": "read-live-worker-lists-from-configur-c62af8",
+    "updatedAt": "2026-12-22T16:09:50Z"
+  }
+]

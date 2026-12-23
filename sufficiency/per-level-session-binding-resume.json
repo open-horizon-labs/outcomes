@@ -1,0 +1,24 @@
+[
+  {
+    "childIds": [
+      "daemon-path-omp-resolver"
+    ],
+    "coverageClaim": "Absolute omp resolution and unborn repo fallback retire all observed Tern launch failures.",
+    "id": "launch-hardening-v1",
+    "knownGap": "",
+    "mode": "all_required",
+    "parentId": "per-level-session-binding-resume",
+    "updatedAt": "2026-12-20T13:31:30Z"
+  },
+  {
+    "childIds": [
+      "daemon-path-omp-resolver"
+    ],
+    "coverageClaim": "Absolute omp/tern resolution + block-ID capture + unborn-repo fallback cover all observed launch failures.",
+    "id": "sg-session-bind",
+    "knownGap": "",
+    "mode": "all_required",
+    "parentId": "per-level-session-binding-resume",
+    "updatedAt": "2026-12-20T13:42:37Z"
+  }
+]

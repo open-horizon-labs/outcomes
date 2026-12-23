@@ -1,0 +1,61 @@
+[
+  {
+    "childIds": [
+      "tern-outcomes-block-omp-overlay-f68ab1",
+      "wm3-android-outcome-mode-5e40ea"
+    ],
+    "coverageClaim": "Desk Tern/omp plugin + phone wm3 Android mode jointly cover both daily operating contexts",
+    "id": "v1-surfaces",
+    "knownGap": "iOS Swift UI and Android Outcome-aware launcher deferred until Android tab proves daily use",
+    "mode": "all_required",
+    "parentId": "outcome-driven-ui-a911b5",
+    "updatedAt": "2026-12-20T01:18:02Z"
+  },
+  {
+    "childIds": [
+      "st-core-and-context-packs",
+      "tern-outcomes-block-omp-overlay-f68ab1",
+      "tether-swarm-coder-replacement",
+      "cross-worktree-hydration-preflight-2c3931"
+    ],
+    "coverageClaim": "S&T store + zoomable Tern/omp UI + N-peer Tether Swarm + multi-repo hydration collectively deliver an outcome-first workspace replacing Coder.",
+    "id": "sg-root-v1",
+    "knownGap": "",
+    "mode": "all_required",
+    "parentId": "outcome-driven-ui-a911b5",
+    "updatedAt": "2026-12-20T13:42:37Z"
+  },
+  {
+    "childIds": [
+      "keep-workflow-history-out-of-github--2d0890"
+    ],
+    "coverageClaim": "This covers GitHub branch hygiene while retaining shared workflow history.",
+    "id": "github-hygiene",
+    "knownGap": "",
+    "mode": "conditional",
+    "parentId": "outcome-driven-ui-a911b5",
+    "updatedAt": "2026-12-22T17:41:49Z"
+  },
+  {
+    "childIds": [
+      "set-up-outcomes-and-run-a-first-step-7770c1"
+    ],
+    "coverageClaim": "For a first-time developer, installation, a working example and a visual guide cover the path to the first assigned step.",
+    "id": "developer-onboarding",
+    "knownGap": "",
+    "mode": "conditional",
+    "parentId": "outcome-driven-ui-a911b5",
+    "updatedAt": "2026-12-22T18:38:52Z"
+  },
+  {
+    "childIds": [
+      "keep-decisions-entered-in-the-tern-p-df2ff4"
+    ],
+    "coverageClaim": "For decisions made in the pane, preserve text and proposal choices independently.",
+    "id": "pane-decisions",
+    "knownGap": "",
+    "mode": "conditional",
+    "parentId": "outcome-driven-ui-a911b5",
+    "updatedAt": "2026-12-22T18:49:00Z"
+  }
+]

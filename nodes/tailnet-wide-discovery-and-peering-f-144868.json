@@ -1,0 +1,46 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-20T19:34:02Z",
+  "depth": 2,
+  "disposition": "candidate",
+  "id": "tailnet-wide-discovery-and-peering-f-144868",
+  "invalidationSignal": "An admitted tag turns out too broad to trust with full control of every Tether, or discovery cannot connect peers reliably on real hosts.",
+  "necessity": "The merged N-peer port only knows peers written by hand into each host; that is not the swarm that replaces Coder.",
+  "notes": [
+    {
+      "at": "2026-12-20T19:51:19Z",
+      "id": "a8b93fd70a",
+      "source": "pc-plugin",
+      "stance": "pause",
+      "text": "Parked. The goal is 'keep going on machine Z' with trivial onboarding; Tern's remote hosts plus omp cover that without Tether. Partial work is in checkout tailnet-swarm."
+    },
+    {
+      "at": "2026-12-21T01:22:14Z",
+      "id": "952f1af02e",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Abandoned: the partial tailnet-discovery work for native Tether was removed (copy tailnet-swarm deleted, unfinished and never committed). Keep going on another machine is delivered by outcomes swarm over Tern remote hosts instead."
+    }
+  ],
+  "ohStage": "execute",
+  "owner": "muness",
+  "parallelAssumption": "Reuses native Tether's handoff and routing over BEAM distribution; a second HTTP transport between peers would duplicate them.",
+  "parentId": "tether-swarm-coder-replacement",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "archived",
+  "strategy": "Any Tether on the tailnet that passes the owner/tag rule finds the others and joins the swarm by itself, so adding a box needs no per-host peer lists, IDs or shared secret.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "Opt-in swarm.json {discovery: tailscale}: discover candidates from tailscale status, admit distribution connections by tailscale whois (same untagged user, or an allowed tag), derive the cookie from the tailnet, keep membership dynamic.",
+  "title": "Tailnet-wide discovery and peering for native Tether",
+  "updatedAt": "2026-12-21T01:22:14Z"
+}

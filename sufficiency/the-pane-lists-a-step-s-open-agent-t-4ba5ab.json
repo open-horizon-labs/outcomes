@@ -1,0 +1,13 @@
+[
+  {
+    "childIds": [
+      "tell-which-open-agent-tabs-are-alrea-c29547"
+    ],
+    "coverageClaim": "Each listed agent either offers a useful jump or explains why it is already in view.",
+    "id": "visible-tab-affordance",
+    "knownGap": "",
+    "mode": "all_required",
+    "parentId": "the-pane-lists-a-step-s-open-agent-t-4ba5ab",
+    "updatedAt": "2026-12-22T15:21:29Z"
+  }
+]

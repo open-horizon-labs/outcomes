@@ -1,0 +1,247 @@
+{
+  "adversarialChecks": [
+    {
+      "at": "2026-12-23T02:26:09Z",
+      "id": "7167cef9",
+      "kind": "dissent",
+      "stage": "execute",
+      "summary": "Do not move the trees. Finding a tree from any checkout no longer needs it; what remains is losing one, and an automatic second copy fixes that without a risky move or publishing under the wrong Git identity.",
+      "verdict": "ADJUST"
+    }
+  ],
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space"
+  ],
+  "conceptRefs": [
+    "outcomes"
+  ],
+  "createdAt": "2026-12-23T01:55:27Z",
+  "depth": 1,
+  "disposition": "provisional",
+  "id": "work-lands-in-the-tree-it-belongs-to-4c6040",
+  "invalidationSignal": "The framing is wrong if work still lands in the wrong tree when its tree was stated rather than guessed, or if, with every tree separate and correct, nobody misses the view across them. The step has failed if an agent or panel shows or writes another project's steps without being told to, or a tree reaches a remote nobody chose to publish to.",
+  "necessity": "",
+  "notes": [
+    {
+      "at": "2026-12-23T01:55:27Z",
+      "id": "26556a7b51",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Applies per repository for now, without pushing into PRs when the repository is not mine."
+    },
+    {
+      "at": "2026-12-23T01:55:27Z",
+      "id": "51df8d0bde",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Eventually higher-level personal outcomes should tie back to, and out to, the outcomes in each repository."
+    },
+    {
+      "at": "2026-12-23T01:55:27Z",
+      "id": "19bfd93c96",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Observed cause: the computer-wide tree (~/.outcomes/store) became a link to this repository's tree when it was adopted here. The CLI falls back to it in any repository without a tree, and the omp tool used it in every repository regardless of folder. An agent in another repository was shown these 89 open steps."
+    },
+    {
+      "at": "2026-12-23T01:55:27Z",
+      "id": "26ee608008",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Constraints: hard - where a tree is stored decides who can read it, and this one is already on a public remote. Hard - a repository I can only read never gets a tree pushed. Hard - personal outcomes are never published through a project's tree. Soft - one tree per repository. Assumed - a step has exactly one parent, in the same tree; there is no field for a link to a step in another tree."
+    },
+    {
+      "at": "2026-12-23T01:55:27Z",
+      "id": "3b7956590b",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Open questions: where personal outcomes live; whether the link is kept on the personal side only, so a repository never reveals it; whether work spanning several repositories belongs to a personal outcome or to one repository; what the pane shows, since it opens only the computer-wide tree."
+    },
+    {
+      "at": "2026-12-23T01:56:36Z",
+      "id": "084af46f72",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Containment built, not committed: one resolver picks the tree for the CLI and the omp tool; a repository without a tree is refused; the first push to a remote needs --publish. Checked by running the omp tool from a repository without a tree (refused) and from this one (listed). The pane is unchanged."
+    },
+    {
+      "at": "2026-12-23T01:58:08Z",
+      "id": "3a9d3854f3",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "This should also allow completely different Outcomes panels for different agents and repositories, as well as one panel that references multiple agents."
+    },
+    {
+      "at": "2026-12-23T02:00:53Z",
+      "id": "b3fe4ea85e",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Built, not committed: each Outcomes panel shows the tree of the folder it was opened from and is headed with the repository's name; a repository without a tree says so and fills in after init. The palette's add command and the Carly tools follow the focused pane's folder. Checked in headless Tern with three repositories; 128 Python tests and the three panel scripts pass."
+    },
+    {
+      "at": "2026-12-23T02:00:54Z",
+      "id": "845abf3b8d",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "One panel with several agents: works within one tree, including agents sitting in different repositories (checked with two). Not possible yet: one panel showing steps from several trees. That needs a link from a step to a step in another tree, the same missing piece as personal outcomes."
+    },
+    {
+      "at": "2026-12-23T02:00:54Z",
+      "id": "3484e09c10",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Known gaps: reports about workers on other machines reach only panels showing the computer-wide tree; continuing a step on another machine merges its tree into that machine's computer-wide tree."
+    },
+    {
+      "at": "2026-12-23T02:00:58Z",
+      "id": "c73c49e536",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Correction to the known gaps: continuing a step on another machine merges both ways. The repository's tree goes into that machine's computer-wide tree, and that machine's computer-wide tree comes back into the repository's. Until fixed, this mixes projects and breaks this step's goal."
+    },
+    {
+      "at": "2026-12-23T02:02:03Z",
+      "id": "a3c4bbf08e",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Problem space, second pass. Objective: every piece of work is recorded where it belongs, read only by the people chosen for it, and still traceable to why it matters across repositories."
+    },
+    {
+      "at": "2026-12-23T02:02:03Z",
+      "id": "a85b8198b2",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Corrections to the first pass: this tree is not a stand-in for personal outcomes; it has one real top-level step, for this product, whose work spans two repositories. And this repository's tree being public was the owner's choice, so the risk is unrelated work entering it, not the tree being public."
+    },
+    {
+      "at": "2026-12-23T02:02:03Z",
+      "id": "dd95f2f10a",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Constraints confirmed in code: a parent must be in the same tree (a limit of the build, not a law). Context packs are written from a step's ancestors and are saved in the tree; checkpoints save the first line of agents' replies in the tree. Both are published with it, so a personal reason shown to an agent can leak into a repository's tree even if no step links back."
+    },
+    {
+      "at": "2026-12-23T02:02:03Z",
+      "id": "8f67c5e71b",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Tensions: a tree that must not be pushed to a repository's remote has no backup and no way to other machines, except the continue command, which currently mixes trees. One tree per repository does not fit this product, where 11 steps have another repository as their main one."
+    },
+    {
+      "at": "2026-12-23T02:02:03Z",
+      "id": "b6906ecafe",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Gap: an agent started in a tab that an earlier agent used is matched by tab only, not by conversation, so it can take the earlier step and that step's tree, even from another repository."
+    },
+    {
+      "at": "2026-12-23T02:02:03Z",
+      "id": "1ed246c8e8",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Open for the owner: may an agent working in a repository see the personal outcome behind its step? Suggested: no by default; the personal tree points out to repository steps and nothing points back."
+    },
+    {
+      "at": "2026-12-23T02:04:49Z",
+      "id": "07399d7e07",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Fixed after use on a second repository: a panel on an empty tree crashed; and after a plugin reload the panel beside this agent showed the other repository's tree, because it used the folder Tern recorded when the panel started. A panel now follows the agent in its tab when it was opened without a folder, then keeps that folder across reloads. Not committed."
+    },
+    {
+      "at": "2026-12-23T02:05:19Z",
+      "id": "0338edddb4",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Problem statement chosen: belonging is guessed, and purpose cannot cross trees. Every wrong-tree bug found so far was a silent guess: the fallback to the computer-wide tree, the folder a panel was started in, the tab an earlier agent used, and the other machine's computer-wide tree when continuing there."
+    },
+    {
+      "at": "2026-12-23T02:05:19Z",
+      "id": "3dcb5a3d2b",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Alternate framing kept in view: the tree is the wrong container. With one tree for everything and an audience on each step, nothing could be misfiled, only mislabelled. Not chosen because the owner wants each repository to keep its own, and a wrong label publishes just as surely as a wrong place."
+    },
+    {
+      "at": "2026-12-23T02:09:14Z",
+      "id": "6714d24a64",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Problem weave from four independent views (owner, workflow, readers, system). Agreed: belonging must be stated and checked, not worked out from a place. Corrected: the wrong-tree fallback is fixed only inside repositories; work started in a folder outside any repository still goes to this public tree."
+    },
+    {
+      "at": "2026-12-23T02:09:14Z",
+      "id": "fddaba9f4d",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Oppositions kept: stop and ask versus work without interruption (depends on how often it would ask); one tree per repository versus one per project and audience; approve before publishing versus see where it landed afterwards. The owner's view: purpose across trees has no present case and should not hold up belonging."
+    },
+    {
+      "at": "2026-12-23T02:10:51Z",
+      "id": "078f012fe3",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Order: first stop the mixing (match by conversation, refuse to combine different trees), which needs no data change; then move trees out of checkouts, keeping the old copy until the new one is checked; then keep traces out of what is published. Challenge the storage change with dissent before building it."
+    },
+    {
+      "at": "2026-12-23T02:17:03Z",
+      "id": "201c559ddc",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "First slice done: the known ways of mixing trees are closed without moving any data, except work started outside a repository. Next is moving trees out of checkouts, after a dissent pass."
+    },
+    {
+      "at": "2026-12-23T02:25:09Z",
+      "id": "12e2f71e5a",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Yes, ok to run dissent on moving trees out of checkouts. Yes, push the two commits."
+    },
+    {
+      "at": "2026-12-23T08:05:57Z",
+      "id": "19d03c2dcf",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Yes: notes from agents started outside a project go to a private tree on this computer, and build the automatic second copy (Option E)."
+    },
+    {
+      "at": "2026-12-23T08:11:55Z",
+      "id": "aaf064760c",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Agents started outside a project now write to ~/.outcomes/private. Also fixed: 3 of 12 simultaneous changes failed and stayed out of git; now all 12 are recorded and copied. 137 tests pass."
+    },
+    {
+      "at": "2026-12-23T08:19:39Z",
+      "id": "2b5ffec5fa",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Yes: drop the separate copy lock, keep one tree lock in a fixed place, then push."
+    }
+  ],
+  "ohStage": "execute",
+  "owner": "muness",
+  "parallelAssumption": "Every wrong-tree bug came from working the tree out from a place. Fixing places one by one leaves the next one; naming the tree but keeping it inside a checkout still loses it with that checkout. 4 of 23 real checkouts find their tree today; 23 of 23 would by origin.",
+  "parentId": "outcome-driven-ui-a911b5",
+  "repos": [
+    {
+      "branch": "",
+      "name": "outcomes",
+      "origin": "https://github.com/open-horizon-labs/outcomes.git",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "active",
+  "strategy": "Someone running agents across several repositories, some public, some private, some not theirs, needs every piece of work recorded with the repository it belongs to and read only by the people that repository is meant for, and still needs to see across all of them what the work is for. Today neither holds: which tree a piece of work goes to is guessed from where an agent or panel happens to be running, and wrong guesses are silent; and what the work is for cannot reach past one tree, so higher-level personal outcomes cannot tie back to, or out to, the repositories that serve them. One misfiled note is enough to stop trusting the tree with honest ones. For now this applies per repository.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "Trees stay where they are. After every change a tree is also saved to a copy outside every checkout, and any checkout can bring it back from there. Agents started outside a project write to a private tree on this computer.",
+  "title": "Work lands in the tree it belongs to, and stays private until I publish it",
+  "updatedAt": "2026-12-23T08:19:39Z"
+}

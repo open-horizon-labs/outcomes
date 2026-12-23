@@ -1,0 +1,61 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-21T20:29:12Z",
+  "depth": 1,
+  "disposition": "provisional",
+  "id": "open-a-step-s-working-notes-from-the-d6b578",
+  "invalidationSignal": "",
+  "necessity": "",
+  "notes": [
+    {
+      "at": "2026-12-21T20:29:12Z",
+      "id": "516aa81daa",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "ah, the other thing i built that i like is i could open up the .oh session (from aim on through to review, dissent notes, etc...)"
+    },
+    {
+      "at": "2026-12-21T20:29:53Z",
+      "id": "956735003d",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Started: building a 'record' command that renders one step's whole story as a Markdown file, plus an Open notes button in the pane."
+    },
+    {
+      "at": "2026-12-21T20:33:11Z",
+      "id": "8a204cd642",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Built in the record working copy, commit d8d171c: 'outcomes record STEP' (with --write and --json) renders one document with a step's reasoning, notes, challenges, checkpoints, sub-steps and the .oh notes of its agents; the pane's details have an Open notes button that writes it to the cache folder and shows it beside the pane. Python tests pass; the pane and 'tern open' were not seen."
+    },
+    {
+      "at": "2026-12-21T20:37:38Z",
+      "id": "083aa8a894",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Shipped on main (d8d171c, 875e0af). Seen in an isolated Tern: Details has an Open notes button; pressing it opened the step's document, rendered, in a preview below the pane, with the decision, the dissent verdict and the full text of a .oh session file from the folder where the step's agent ran. 89 tests pass. Printed for a real step as well. Limits: .oh files are looked for only in the folders where the step's agents ran and in its worktrees; the tree keeps a step's last 20 challenges."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "",
+  "parentId": "outcome-driven-ui-a911b5",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "From a step you can open its whole story in one document: what was aimed at, how the problem was framed, the options and the choice, every decision, and the dissent and review notes. The OCC console opens the .oh session file for this; here the pieces are spread over the step's fields, notes and session files.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "A record command writes the step's story as one Markdown document, with the .oh session files of the step's agents appended, and an Open notes button in the step's details shows it beside the pane.",
+  "title": "Open a step's working notes from the pane",
+  "updatedAt": "2026-12-21T20:37:39Z"
+}

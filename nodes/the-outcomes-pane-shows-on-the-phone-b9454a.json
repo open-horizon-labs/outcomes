@@ -1,0 +1,68 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-21T02:29:51Z",
+  "depth": 1,
+  "disposition": "provisional",
+  "id": "the-outcomes-pane-shows-on-the-phone-b9454a",
+  "invalidationSignal": "The pane is still empty on the iPhone after the fix, or the fix breaks the desktop pane.",
+  "necessity": "",
+  "notes": [
+    {
+      "at": "2026-12-21T02:29:51Z",
+      "id": "d150c76db7",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "the outcome panel on mobile fix is next"
+    },
+    {
+      "at": "2026-12-21T02:34:26Z",
+      "id": "1e5518c800",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "you know it could be that the sdk changed in stencil 1.0.1"
+    },
+    {
+      "at": "2026-12-21T02:34:26Z",
+      "id": "3e5951ca31",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Found: the phone app is older than Tern here. When the iPhone attached at 21:23 the daemon logged 'client protocol level differs version=74 daemon=89' (89 is Tern 1.0.1; before today's update the daemon was 87 and the phone was already 74). Tern's docs say a plugin interface shown in an older window fails instead of opening. The pane itself draws on Tern 1.0.1 on the desktop, also in a phone-width window (looked at it in the hidden sandbox), so nothing in the pane was changed. Not proven: that level 74 is old enough to be the cause; the phone's own error was not visible from here."
+    },
+    {
+      "at": "2026-12-21T12:17:22Z",
+      "id": "2e1114a99a",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "I don't see a new TestFlight build. Turn this into a help@stencil.so email asking about this render failure / protocol mismatch."
+    },
+    {
+      "at": "2026-12-23T01:56:10Z",
+      "id": "0a403f21f2",
+      "source": "omp-agent",
+      "stance": "steer",
+      "text": "confirmed with Tern 1.0.2 for iPhone. close it out!"
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "",
+  "parentId": "outcome-driven-ui-a911b5",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Opening the Outcomes pane in Tern on the iPhone shows the tree and lets the user act on steps, as it does on the desktop. Today it opens with its title and an empty body.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "Reproduce the empty pane away from the phone (narrow window, Tern's own checks for what the phone app supports), find what the pane's interface uses that the phone cannot draw, fix it in the pane, and have the user confirm on the phone.",
+  "title": "The Outcomes pane shows on the phone",
+  "updatedAt": "2026-12-23T01:56:11Z"
+}

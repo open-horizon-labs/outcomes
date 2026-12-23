@@ -1,0 +1,14 @@
+[
+  {
+    "childIds": [
+      "keep-every-decision-when-an-existing-79ecb4",
+      "share-one-tree-across-fresh-and-exis-cf86be"
+    ],
+    "coverageClaim": "The existing tree survives, and future exchanges keep GitHub\u2019s branch list free of workflow records.",
+    "id": "safe-cutover",
+    "knownGap": "",
+    "mode": "all_required",
+    "parentId": "keep-workflow-history-out-of-github--2d0890",
+    "updatedAt": "2026-12-22T17:42:20Z"
+  }
+]

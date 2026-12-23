@@ -1,0 +1,55 @@
+{
+  "adversarialChecks": [
+    {
+      "at": "2026-12-20T13:42:43Z",
+      "id": "68c0e3b3",
+      "kind": "review",
+      "stage": "execute",
+      "summary": "Impeccable critique + clarify + zoomable ancestor-spine redesign aligned with muness.com/posts/on-s-and-t-trees/.",
+      "verdict": "aligned"
+    }
+  ],
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-20T01:18:02Z",
+  "depth": 1,
+  "disposition": "selected",
+  "id": "tern-outcomes-block-omp-overlay-f68ab1",
+  "invalidationSignal": "You still bypass the block for raw terminal tabs.",
+  "necessity": "Curses breaks Tern panes/iOS, and flat tables collapse past depth 2.",
+  "notes": [
+    {
+      "at": "2026-12-21T02:09:05Z",
+      "id": "8c153d07d0",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "zoomable tree ui done, commit outcomes repo done"
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "One Tern block runs natively on Linux and iOS with zero duplicate mobile code.",
+  "parentId": "outcome-driven-ui-a911b5",
+  "repos": [
+    {
+      "name": "outcomes",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Navigate, edit, and launch outcome sessions directly inside Tern (Desktop + iOS) and omp.",
+  "sufficiency": "Zoomable tree + per-level sessions + live Desktop/iOS validation finish v1 UI.",
+  "sufficiencyGroup": "sg-root-v1",
+  "tactic": "Build a zoomable Luau Tern block and matching omp overlay with live revision refresh.",
+  "title": "Tern & omp zoomable tree UI",
+  "updatedAt": "2026-12-21T02:09:05Z"
+}

@@ -1,0 +1,264 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-21T12:38:37Z",
+  "depth": 1,
+  "disposition": "provisional",
+  "id": "name-concepts-and-entities-from-an-o-373289",
+  "invalidationSignal": "",
+  "necessity": "",
+  "notes": [
+    {
+      "at": "2026-12-21T12:38:44Z",
+      "id": "b3abd95411",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "I'll see if I can port to an omp/tern plugin"
+    },
+    {
+      "at": "2026-12-21T12:38:44Z",
+      "id": "72c3c011b8",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "can't tether hold the journal?"
+    },
+    {
+      "at": "2026-12-21T12:38:44Z",
+      "id": "b5a2cb66d7",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "that's fine then, glimmer is free in omp pass. we can use it."
+    },
+    {
+      "at": "2026-12-21T12:38:44Z",
+      "id": "fe9a43e126",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Checked: omp here lists meta/muse-glimmer-1.5 (provider Stencil, 1M context) and it answered a one-line trial in about 3 s. Not checked: that it is free, and how well it follows wm3's crawler instructions. Open: whether a session Tether did not start can get a chat id to edit the graph (a question for Drazen); this box has no agentsview and still runs the retired Python Tether."
+    },
+    {
+      "at": "2026-12-21T12:40:37Z",
+      "id": "43bfe1069c",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Looked at what wm3 does on top of concepts and what Tern needs. This laptop's Tether (the old Python one) already answers on the tailnet, port 8733: GET /graph gives 26 concepts, 26 links, 43 tags ('Map ready through 33 of 39 sessions'), GET /concepts/flux gives 5 earlier stretches; GET /thoughts is 404 (newer Tether only). Tern plugins can call HTTP with tern.fetch from the service half. So a read-only map pane needs nothing from wm3. Starting work from a concept and naming from a session both need a Tether chat: the context pack has no route of its own, it is loaded into a chat Tether starts. That is the one thing to ask Drazen."
+    },
+    {
+      "at": "2026-12-21T12:50:03Z",
+      "id": "d27b0ee799",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "switch done. refreshing now."
+    },
+    {
+      "at": "2026-12-21T12:50:03Z",
+      "id": "9ceae0278e",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "After the user's switch: wm3 folder on upstream main d3a2303, wmmm-tether.service active and running the native Tether (~/.local/share/wm3-hive/tether-run). The map carried over: 26 concepts, 26 links, 43 tags. /thoughts now answers 200 (404 before). Refresh running: 'Bringing the session archive up to date.'"
+    },
+    {
+      "at": "2026-12-21T12:52:12Z",
+      "id": "876fc7a693",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "forget about the Duo, am working on that. Just give me the Thoughts lookup, entity graph, Dreams overlay"
+    },
+    {
+      "at": "2026-12-21T13:13:53Z",
+      "id": "1048baae13",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Built and linked a Tern pane for wm3 (commit da15e67, folder wm3-tern, palette: Open wm\u00b3 Map). Looked at in the hidden sandbox: map with links; Dreams toggle (no associations exist yet, so the dashed violet curves were checked by drawing the real links that way once, then reverted); concept card with related concepts and earlier work; Thoughts search for 'tether' (3 found) and by concept (5 on Flux) with the original passage; Named things search and open through the librarian chat with its quote and the passage behind it. It only reads. Not done: naming or correcting from an omp session (needs a Tether chat; question for Drazen), and lookups for agents inside omp sessions. Seen on the way: Tether logged 'Refresh check failed: the archive sync timed out' every minute before its 07:54 restart. The Outcomes pane's own map draws its connectors with colours Tern's drawings do not accept, so they are probably invisible there."
+    },
+    {
+      "at": "2026-12-21T13:44:14Z",
+      "id": "366ab34064",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "I don't think that makes sense. probably should live with wm3 which is the UI layer on top of tether."
+    },
+    {
+      "at": "2026-12-21T13:44:15Z",
+      "id": "68919574ab",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Moved the pane to wm3: branch tern-pane (commit df9c1b5 on top of upstream main d3a2303), folder tern/, with a short README. It exists only in the separate copy at ~/checkouts/tern-pane; nothing is pushed to wm3 yet. Tern now links the pane from that copy; opened it from there in the hidden sandbox and the map drew. Removed from the outcomes repo and pushed. The live wm3 folder was not touched (it is on branch omp-crawler-generic-discovery). Waiting on the user's word to push the branch and open a pull request for Drazen."
+    },
+    {
+      "at": "2026-12-21T13:46:16Z",
+      "id": "41e58d0033",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Y, damn it push it."
+    },
+    {
+      "at": "2026-12-21T13:46:23Z",
+      "id": "5ad777b973",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Pushed branch tern-pane to wm3 and opened pull request 7 against main: https://github.com/open-horizon-labs/wm3/pull/7 (open, not a draft). Its description asks Drazen whether a session Tether did not start can become a chat with a pack and a chat id. Until it merges, Tern links the pane from ~/checkouts/tern-pane/tern."
+    },
+    {
+      "at": "2026-12-21T13:49:15Z",
+      "id": "1ab17b9591",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "YES, not from Drazen. wtf, open-horizon-labs IS BOTH OF US"
+    },
+    {
+      "at": "2026-12-21T13:49:16Z",
+      "id": "f20689659d",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Merged wm3 pull request 7 on the user's word: the pane is on wm3 main as a7ee1f8 (tern/), branch deleted. Tern still links it from ~/checkouts/tern-pane/tern because the live wm3 folder is on branch omp-crawler-generic-discovery, which does not have tern/ yet. Left to do for this step: naming and correcting from an omp session, and lookups for agents; both are changes we can make in wm3 ourselves."
+    },
+    {
+      "at": "2026-12-21T13:54:54Z",
+      "id": "2e8c74a7ae",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "what's up with this? (pane titled with a concept while searching Named things for OCC: 'No named thing matches OCC')"
+    },
+    {
+      "at": "2026-12-21T13:54:54Z",
+      "id": "b9fddafda7",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Answer to the OCC question: Tether holds only 3 named things (artium-codex-vm, homelab-infra, Tether); OCC is on the map as two concepts, not a named thing. Tether also logged two failed collections of named things today: 08:05 'ungrounded_entity_proposal' (a quote the model gave was not found word for word in the session) and 08:07 'invalid_entity_proposal' (the model's answer was not readable JSON); nothing has been added since 07:51. Fixed in the pane and pushed to wm3 main as a133096: an empty search explains itself and lists matching concepts from the map, and the title names a concept only on the Map. Checked in the hidden sandbox. Mistake to own: while testing, 'OCC' was typed into the sandbox's omp tab in /tmp (not mine); it answered one line and cost about 4 cents. Naming from a session: only read so far. A way needing no Tether change exists (one standing chat as the pass for edits); not built or tried."
+    },
+    {
+      "at": "2026-12-21T14:03:47Z",
+      "id": "74a00509a7",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "yep, fix that and then naming"
+    },
+    {
+      "at": "2026-12-21T14:15:13Z",
+      "id": "08154f617e",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Collection of named things: found why it failed and fixed it on wm3 main (e5f063e). Reproduced the live batch outside Tether, read-only: the model's quotes were all exact, but it wrapped each evidence in a one-item list (refused as ungrounded) or wrapped the whole answer in a Markdown fence (refused as invalid). After the fix the same batch was accepted 5 times out of 5 (3 to 6 named things each time); 13 crawler and store tests pass, 2 of them new. NOT live yet: the running Tether must be rebuilt from main, and the live wm3 folder is on another session's branch with uncommitted work, so that was left alone."
+    },
+    {
+      "at": "2026-12-21T14:15:13Z",
+      "id": "47cfee79d0",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Naming from a session: done without changing Tether (wm3 main 66dd31e). tether/wm-here gives a standalone session the graph's tools and the thoughts, thought and passage lookups through one standing chat, 'Sessions outside wm3' (made on this Tether, id 05295a906a65). The wm3 skill is linked into ~/.omp/agent/skills and wm-here into ~/.local/bin, both from ~/checkouts/tern-pane, which now tracks wm3 main. Checked: reads; an add and remove of a labelled temporary named thing by hand; and a fresh omp session that used the skill to look up a named thing, find the OCC concepts, and add and remove a second temporary named thing. The store is back to its 3 entries; the 4 edits left notes in the standing chat."
+    },
+    {
+      "at": "2026-12-21T15:12:58Z",
+      "id": "a07f9480a2",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "do it! (rebuild Tether from main)"
+    },
+    {
+      "at": "2026-12-21T15:20:39Z",
+      "id": "97eaa9fc33",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Rebuilt Tether from wm3 main with wm3's own release-only installer: release 66dd31e built and selected under ~/.local/share/wm3-hive (the earlier releases are kept). Main equals the other session's branch tip plus the pane, the collection fix and wm-here, so nothing it had is lost. Restart: asked Tether to restart when idle (not forced), because a map refresh is running ('Map pass 109, 11 of 20 sessions'); it will restart by itself when the refresh goes quiet. A background check watches for that and will report the new run's log lines about named things."
+    },
+    {
+      "at": "2026-12-21T15:21:23Z",
+      "id": "35befce760",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "force it"
+    },
+    {
+      "at": "2026-12-21T15:23:49Z",
+      "id": "10cbc3abfb",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Forced the restart at 10:21 on the user's word. Tether now runs release 66dd31e (checked in the service's environment). Two minutes later it accepted a batch of named things: 14 held now (6 before the restart) with 3 relationships, no failure logged since the restart, and the crawler's position shows it has caught up. The map refresh started again by itself after the restart. Noticed: 'homelab-infra' is held twice (kinds 'repository' and 'code repository'); Tether never merges on a name alone, so that needs the user's word."
+    },
+    {
+      "at": "2026-12-21T15:27:20Z",
+      "id": "19caf321ec",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "merge them (the two homelab-infra entries)"
+    },
+    {
+      "at": "2026-12-21T15:27:20Z",
+      "id": "034e4baf6d",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Merged the two homelab-infra named things through wm-here on the user's word: one entry left (code repository, durable) holding both quotes, 13 named things in all. No collection failure logged since the 10:21 restart. User asked how to see the result; answered with the pane, a new omp session and the standing chat."
+    },
+    {
+      "at": "2026-12-21T15:31:37Z",
+      "id": "c60830458e",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "wtf is this? (pane header: 'Waiting for the subscription to allow the next call.')"
+    },
+    {
+      "at": "2026-12-21T15:31:38Z",
+      "id": "47236f2ea3",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "The line is Tether's status for the map refresh, and its wording was wrong: the crawler waits after any failed call, and all 7 waits today (of 116 calls) reported no limit; the last was 'websocket closed (1006)' from the model provider, retried after 2 minutes and the refresh carried on. Fixed the wording in Tether (next rebuild) and labelled the line in the pane (live now). Not rebuilt or restarted again."
+    },
+    {
+      "at": "2026-12-21T15:33:37Z",
+      "id": "28e569031e",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "rebuild then?"
+    },
+    {
+      "at": "2026-12-21T15:36:43Z",
+      "id": "92b64f5856",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Rebuilt and restarted again at 10:34 on the user's word: Tether runs release a9a485f (the wording fix). This time the map refresh did not resume by itself (the next automatic one was set for 11:22), so it was started again by hand through Tether's refresh route, since the forced restart had interrupted it."
+    },
+    {
+      "at": "2026-12-21T16:03:46Z",
+      "id": "a72de47636",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "move it back and remove the copy"
+    },
+    {
+      "at": "2026-12-21T16:05:06Z",
+      "id": "aff8760cc4",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "yep, let's close it. and make that part of Ship for this repo?"
+    },
+    {
+      "at": "2026-12-21T16:05:06Z",
+      "id": "0da28de85e",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Moved the live wm3 folder back to main (a9a485f; its branch held nothing main lacks) and linked the pane, wm-here and the wm3 skill from it; removed the separate copy. Shipped: everything is on wm3 main, the running Tether is built from it, named things collect, and a fresh omp session looked things up and named them."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "",
+  "parentId": "outcome-driven-ui-a911b5",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "From any omp session on this box I can name a concept or a named thing and look one up, and both of wm3's graphs stay current without me tending them",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "Tether keeps the journal and the two graphs; omp gets a thin plugin for naming and lookup, Tern a pane for the map; crawlers run on meta/muse-glimmer-1.5",
+  "title": "Name concepts and entities from an omp session",
+  "updatedAt": "2026-12-21T16:05:07Z"
+}

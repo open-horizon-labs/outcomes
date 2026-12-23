@@ -1,0 +1,94 @@
+{
+  "adversarialChecks": [
+    {
+      "at": "2026-12-22T18:52:01Z",
+      "id": "e06e0f01",
+      "kind": "review",
+      "stage": "execute",
+      "summary": "Real installer rerun and CLI-only quickstart checked in disposable homes. After the decision fix, reran the README command blocks with local checkouts, verified --answer in the pack and project sync, rendered the Markdown and checked local links, anchors and all three image files.",
+      "verdict": "aligned"
+    }
+  ],
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [
+    "outcomes"
+  ],
+  "createdAt": "2026-12-22T18:38:51Z",
+  "depth": 1,
+  "disposition": "selected",
+  "id": "set-up-outcomes-and-run-a-first-step-7770c1",
+  "invalidationSignal": "A clean shell cannot run the examples, or a reader thinks Tether is required to get started.",
+  "necessity": "The old install section uses an outcomes command that install does not put on PATH.",
+  "notes": [
+    {
+      "at": "2026-12-22T18:39:36Z",
+      "id": "4938239c92",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Use a machine-local quickstart for the pane. Both the omp extension and Tern default to ~/.outcomes/store; project init alone only changes CLI discovery. The installer links plugins but creates no shell command."
+    },
+    {
+      "at": "2026-12-22T18:39:48Z",
+      "id": "0e3b3a4193",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Tether is optional and closed for now. Say why someone would want it and to contact Drazen or Muness for licensing."
+    },
+    {
+      "at": "2026-12-22T18:42:06Z",
+      "id": "316722e1e3",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Verify actual supported runtimes, swarm eligibility and what goes over the wire before describing session teleport."
+    },
+    {
+      "at": "2026-12-22T18:43:36Z",
+      "id": "ada253626b",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "On an isolated Tern tree, Decide \u2192 Save closed the text input without saving or changing revision 9. Both proposal buttons and free text dispatch decide; the first host handler consumes the action before recordDecision. Use steer for the instructions."
+    },
+    {
+      "at": "2026-12-22T18:47:15Z",
+      "id": "967e794e6f",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "README and three isolated Tern screenshots ready locally. Verified real plugin links and repeat install, four installer tests, clean-home example, CLI decision and pack, nonempty Git push/pull, strict fsck, continuation dry run, rendered navigation and local links. Tether supports omp, Codex, Pi, Claude models via omp and session extraction. Eligible moves transfer the saved journal automatically. Not yet published."
+    },
+    {
+      "at": "2026-12-22T18:52:38Z",
+      "id": "be3c433657",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Published 9baf964809 to main with the three Tern screenshots, installation paths, example and licensing information. Checked example, internal links and screenshots."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "A repeatable task shows what the developer should see at each point.",
+  "parentId": "outcome-driven-ui-a911b5",
+  "repos": [
+    {
+      "branch": "",
+      "name": "outcomes",
+      "origin": "https://github.com/open-horizon-labs/outcomes.git",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "A developer can start with a clean shell, create a project tree and direct an agent without guessing which integrations are required.",
+  "sufficiency": "",
+  "sufficiencyGroup": "developer-onboarding",
+  "tactic": "Use one working project example, show actual Tern controls and separate optional tools from the basic install.",
+  "title": "Set up Outcomes and run a first step from the README",
+  "updatedAt": "2026-12-22T18:52:38Z"
+}

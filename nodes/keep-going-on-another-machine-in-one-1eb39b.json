@@ -1,0 +1,82 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-20T19:51:19Z",
+  "depth": 2,
+  "disposition": "candidate",
+  "id": "keep-going-on-another-machine-in-one-1eb39b",
+  "invalidationSignal": "Tern cannot start an agent on a host from the command line, or the session does not resume on a different machine.",
+  "necessity": "Onboarding a machine by hand (peer lists, IDs, keys, GitHub logins) is what made the earlier approach unusable.",
+  "notes": [
+    {
+      "at": "2026-12-20T20:52:07Z",
+      "id": "4e3ba91ddb",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Works on a real machine (tether-9950x): one command or one menu click sets the machine up, sends the tree, the step's uncommitted work and its conversation, and puts the agent in the Tern window that has the machine open. Phones paired with this laptop are let in automatically. Open: sign-in to a model on a new machine is still by hand; the menu click's last step was not re-run after the window fix; whether the phone lists machines without typing a name."
+    },
+    {
+      "at": "2026-12-20T20:54:15Z",
+      "id": "ce7f7dfbb2",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Confirmed by the user: the iPhone lists the swarm machines by itself after they are added; no code and no typed name needed."
+    },
+    {
+      "at": "2026-12-20T21:12:28Z",
+      "id": "cc09b15f3d",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Sign-in on a new machine now happens during swarm add/continue, the wm3 Tether way: the machine runs its own omp login, the provider page opens in the browser on this computer, the browser's return address is handed back. Own login per machine, nothing copied (copying a login makes two machines fight over one refresh token). Verified on artium-codex-vm: stencil, openai-codex and anthropic signed in; headless omp there answered. Commit 388ee38."
+    },
+    {
+      "at": "2026-12-20T21:51:16Z",
+      "id": "539d184f2a",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "A step with no worktree now brings the folder its conversation works in (repos the conversation worked in), and a new machine also signs in to GitHub by itself (gh device code, explained on a page that opens here). Verified on artium-codex-vm: outcomes and wm3 arrived at the same commits, agent resumed in ~/src/open-horizon-labs, gh signed in as muness and git reaches a private repo. Commits ba948ee, cdf5fbd and the one after."
+    },
+    {
+      "at": "2026-12-21T01:52:01Z",
+      "id": "3e24e46144",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "State after this session: delivered and verified on two machines, tether-9950x (Linux container on 9950x-columbus) and artium-codex-vm (macOS), from the command line and in a Tern tab. Open before calling it done: clicking Continue in the pane menu end to end, and a fresh agent doing the whole move from the sentence 'keep going on Z' through the skill (the commands were run by the agent that built them)."
+    },
+    {
+      "at": "2026-12-21T02:07:52Z",
+      "id": "d273b54c87",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Continuing on another machine seems to work fine! ... It's working as intended."
+    },
+    {
+      "at": "2026-12-21T02:07:52Z",
+      "id": "d6d182a770",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Closed on the user's word after they continued this step on tether-9950x themselves: the agent there had the step, its context pack and the tree, and started without the earlier chat, which is the intent. The pane-menu click was also checked end to end on artium-codex-vm."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "Uses Tern's built-in remote hosts instead of a second peering layer. Code, tree, work and conversation are pushed from this computer, so the new machine needs no GitHub access to arrive; it then signs in by itself, with logins of its own, so its agent can use the models and push.",
+  "parentId": "tether-swarm-coder-replacement",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Saying 'let's keep going on machine Z' is enough: if Z accepts your SSH it gets omp, Tern and the Outcomes plugins, receives the step's tree and work in progress, and the step's agent opens there inside your Tern window.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "One command, outcomes swarm continue STEP --on HOST (short form: outcomes continue): tern remote setup, an idempotent install of omp, the Outcomes plugins and the skill, the machine's own sign-ins with the asks passed on to the user, then the tree, the step's worktrees or its conversation's folder (uncommitted work included), the conversation, and the step's agent started in Tern there and opened in the user's window.",
+  "title": "Keep going on another machine in one step",
+  "updatedAt": "2026-12-21T02:07:52Z"
+}

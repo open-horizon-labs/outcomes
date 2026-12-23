@@ -1,0 +1,46 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-23T02:09:14Z",
+  "depth": 2,
+  "disposition": "selected",
+  "id": "readers-get-what-was-written-for-the-112d5e",
+  "invalidationSignal": "Notes people wrote turn out to be the main leak, or someone needs a published trace to resume work.",
+  "necessity": "A tree in exactly the right place still publishes those traces, and its first push is approved once for everything after it.",
+  "notes": [
+    {
+      "at": "2026-12-23T08:24:14Z",
+      "id": "e46f07983a",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Built, not pushed yet. A push now publishes steps, notes and verdicts by named field. Rehearsed on a copy of the public repository: 1035 trace fields reachable before replacing its history, none after, and the private tree unchanged. 139 tests pass."
+    },
+    {
+      "at": "2026-12-23T08:24:14Z",
+      "id": "384ceaf282",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Not covered: written text is not filtered, so a preview has to be read. Nothing notices when a repository's audience widens, for example private to public. Questions waiting on the owner are kept in checkpoints, so readers do not see them."
+    }
+  ],
+  "ohStage": "execute",
+  "owner": "muness",
+  "parallelAssumption": "Cleaning text by pattern cannot judge prose. Assumes collaborators do not need the traces to resume work.",
+  "parentId": "work-lands-in-the-tree-it-belongs-to-4c6040",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "active",
+  "strategy": "The people who can read a tree see the reasoning written for them, and the owner knows who gains sight of what beforehand, because a published note cannot be taken back.",
+  "sufficiency": "",
+  "sufficiencyGroup": "kept-and-readable",
+  "tactic": "Keep written steps and notes apart from captured traces such as reply lines, folders, machines and session ids, and ask again when readers or visible text widen.",
+  "title": "Readers get what was written for them, not traces of how agents ran",
+  "updatedAt": "2026-12-23T08:24:14Z"
+}

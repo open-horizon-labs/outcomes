@@ -1,0 +1,14 @@
+[
+  {
+    "childIds": [
+      "st-step-model-n-levels",
+      "append-only-checkpoints-and-packs"
+    ],
+    "coverageClaim": "N-level Step schema plus append-only checkpoints & Context Packs cover durable operational S&T state.",
+    "id": "sg-st-core",
+    "knownGap": "",
+    "mode": "all_required",
+    "parentId": "st-core-and-context-packs",
+    "updatedAt": "2026-12-20T13:42:37Z"
+  }
+]

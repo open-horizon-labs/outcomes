@@ -1,0 +1,136 @@
+{
+  "adversarialChecks": [
+    {
+      "at": "2026-12-22T14:30:37Z",
+      "id": "339b3f9c",
+      "kind": "review",
+      "stage": "execute",
+      "summary": "52 tests passed. Tern clicks at two widths: assigned rows, icon-only Play and Pause, Solution only, countdown 5s to 3s then cancellation. Real pre-update omp agent acknowledged, ran Solution, picked up Build after the delay and stopped before Ship.",
+      "verdict": "aligned"
+    },
+    {
+      "at": "2026-12-22T15:00:28Z",
+      "id": "a8265d07",
+      "kind": "review",
+      "stage": "execute",
+      "summary": "58 tests passed. Both themes show compact icon hints and no stage popups. Tern keyboard selection delivered each check to its session; stale targets refused. A real omp agent ran Review and recorded a verdict at Aim without moving the stage.",
+      "verdict": "aligned"
+    },
+    {
+      "at": "2026-12-22T15:05:40Z",
+      "id": "889245c4",
+      "kind": "review",
+      "stage": "execute",
+      "summary": "Tern wide/dark and narrow/light: checks right aligned, icon hint Autopilot, Pause without a redundant status chip or toast. All three direct clicks delivered, two-worker Review went only to the chosen second session. No-agent and layout/type checks passed.",
+      "verdict": "aligned"
+    }
+  ],
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-22T14:21:46Z",
+  "depth": 2,
+  "disposition": "selected",
+  "id": "run-the-workflow-directly-under-an-a-0369a6",
+  "invalidationSignal": "Assignment starts work without a click, Play only runs one stage or bypasses a stop, or a click runs on a different step.",
+  "necessity": "Seeing a worker alone does not let me start the workflow.",
+  "notes": [
+    {
+      "at": "2026-12-22T14:22:50Z",
+      "id": "7d9e6bd13f",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Play = Auto-play mode (if we ported it from the OCC Console already)"
+    },
+    {
+      "at": "2026-12-22T14:26:48Z",
+      "id": "ae8d214d2e",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Icon-only Play toggles to Pause. Five seconds between automatic stages, with a visible countdown and time to pause."
+    },
+    {
+      "at": "2026-12-22T14:30:52Z",
+      "id": "53c1204d20",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Shipped daea58a on main. Reloaded Tern. Live Solution reply to Build prompt 5.702s including worker pickup. No automatic Ship."
+    },
+    {
+      "at": "2026-12-22T14:54:02Z",
+      "id": "f6fd68d6a3",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Remove once from the workflow labels and reduce the size of their hover hints."
+    },
+    {
+      "at": "2026-12-22T14:55:30Z",
+      "id": "8269ba18b7",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Dissent, Salvage and Review should be available on each individual agent session regardless of the current stage."
+    },
+    {
+      "at": "2026-12-22T14:55:54Z",
+      "id": "36cd6c2651",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "No tooltips repeating stage names. Keep short hints only on icon controls."
+    },
+    {
+      "at": "2026-12-22T15:00:36Z",
+      "id": "17b178d934",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Shipped c7f7bbf, reloaded Tern. The agent menu runs checks in the existing session while the step menu offers fresh sessions."
+    },
+    {
+      "at": "2026-12-22T15:03:11Z",
+      "id": "40347a7683",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Replace the session ellipsis with distinct right-aligned Dissent, Review and Salvage actions on the workflow row."
+    },
+    {
+      "at": "2026-12-22T15:04:33Z",
+      "id": "0ce025d4e5",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Use Autopilot, not Play Autopilot, for the triangle hint."
+    },
+    {
+      "at": "2026-12-22T15:04:53Z",
+      "id": "839f3e1454",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "The Pause icon already communicates Autopilot is on. Remove redundant status text."
+    },
+    {
+      "at": "2026-12-22T15:05:48Z",
+      "id": "618812e8a3",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Shipped 729f446. The right side of the workflow row now exposes session checks, and Pause indicates Autopilot."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "Reuse the same owner-checked stage requests as the detail view. A collapsed ancestor must not control a child worker.",
+  "parentId": "see-who-is-working-on-a-step-on-any--1f70d9",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "After assignment I can start Autopilot or choose a specific stage directly in the tree, without navigating or typing.",
+  "sufficiency": "",
+  "sufficiencyGroup": "operate-assigned-steps",
+  "tactic": "An icon beneath each assigned step starts or pauses Autopilot. Show the next stage and a 5-second countdown before automatic advances. Stage labels request one skill.",
+  "title": "Run the workflow directly under an assigned step",
+  "updatedAt": "2026-12-22T15:05:48Z"
+}

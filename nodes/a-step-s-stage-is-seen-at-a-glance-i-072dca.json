@@ -1,0 +1,47 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-21T20:29:11Z",
+  "depth": 1,
+  "disposition": "provisional",
+  "id": "a-step-s-stage-is-seen-at-a-glance-i-072dca",
+  "invalidationSignal": "",
+  "necessity": "",
+  "notes": [
+    {
+      "at": "2026-12-21T20:29:11Z",
+      "id": "809f618b6a",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "it looked like outcomes aren't getting updated along the way at a glance. maybe we move the pill to the text rather the right?"
+    },
+    {
+      "at": "2026-12-21T20:29:11Z",
+      "id": "9f9607efc7",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Shipped on main (568c4cc). Seen in an isolated Tern with steps at Aim, Problem and Build, one paused, one rejected and one deferred."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "",
+  "parentId": "outcome-driven-ui-a911b5",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Looking down the tree you can tell which steps moved and which options were turned down, without reading the far right edge or opening each step.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "The stage is a pill beside the title and stays while an agent works on the step. Rejected and deferred options say so there and are dimmed.",
+  "title": "A step's stage is seen at a glance in the tree",
+  "updatedAt": "2026-12-21T20:29:11Z"
+}

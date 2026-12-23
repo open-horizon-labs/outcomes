@@ -1,0 +1,40 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-21T01:51:32Z",
+  "depth": 2,
+  "disposition": "provisional",
+  "id": "ask-the-agent-in-plain-words-to-put--360ee3",
+  "invalidationSignal": "",
+  "necessity": "",
+  "notes": [
+    {
+      "at": "2026-12-21T01:51:45Z",
+      "id": "07601463f4",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Delivered and checked: the skill is loaded by omp with the plugin and linked into ~/.agents/skills and ~/.claude/skills by outcomes install (run here; both machines re-added and the link is there); in a fresh omp session /outcomes with a request reached the agent, which read the skill and answered, and /outcomes alone opened the browser. Commits 326d6d1, 74a4b05. Not checked: /outcomes record what this session did through the command in a restarted session; the first use of that section is the update that wrote this note, done by the agent directly."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "",
+  "parentId": "tern-outcomes-block-omp-overlay-f68ab1",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "A user adds a running project to the tree, or records what a session did, by asking the agent, without learning the tree browser or the CLI.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "An outcomes skill tells any agent how to find or create the step, bind the session, write each workflow answer where it lives, and bring the tree up to date from a session. One install (outcomes install) links the omp plugin, the Tern pane and the skill; swarm add does the same on other machines. In omp, /outcomes followed by a request goes to the agent with the skill; /outcomes alone opens the browser.",
+  "title": "Ask the agent in plain words to put work on the tree",
+  "updatedAt": "2026-12-21T01:52:09Z"
+}

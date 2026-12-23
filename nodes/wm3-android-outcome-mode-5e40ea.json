@@ -1,0 +1,31 @@
+{
+  "capabilityTags": [],
+  "conceptRefs": [],
+  "createdAt": "2026-12-20T01:18:02Z",
+  "depth": 1,
+  "disposition": "rejected",
+  "id": "wm3-android-outcome-mode-5e40ea",
+  "invalidationSignal": "Superseded: Tern iOS already renders outcomes.tree Luau block natively with zero Swift/Java duplication.",
+  "necessity": "Away-from-desk steering happens on Duo/phone, not at a PC",
+  "notes": [],
+  "ohStage": "review",
+  "owner": "muness",
+  "parallelAssumption": "Incubating on Android first avoids doubling Swift+Java churn before schema settles",
+  "parentId": "outcome-driven-ui-a911b5",
+  "repos": [
+    {
+      "branch": "",
+      "name": "wm3",
+      "origin": "",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "archived",
+  "strategy": "Enable away-from-desk <5s glance, steer, and peer moves from Android via Tether.",
+  "sufficiency": "Mobile step cards + Tether Swarm move cover phone-first steering.",
+  "sufficiencyGroup": "v1-surfaces",
+  "tactic": "Expose Outcome S&T steps alongside Tether chats and wire Swarm peer moves directly to Tether HTTP.",
+  "title": "wm3 Android Outcome mode",
+  "updatedAt": "2026-12-20T13:38:55Z"
+}

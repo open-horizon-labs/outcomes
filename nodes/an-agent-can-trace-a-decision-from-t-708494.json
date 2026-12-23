@@ -1,0 +1,95 @@
+{
+  "adversarialChecks": [
+    {
+      "at": "2026-12-22T11:47:35Z",
+      "id": "e09571fb",
+      "kind": "dissent",
+      "stage": "aim",
+      "summary": "No new always-visible tools. Start with the wm3 skill and the existing lookup that fits the clue, reveal source and concept actions on hits, and check originals and corrections. A thought search returned session-transfer but open_concepts could not resolve that key. A path would not settle why we abandoned filtering. Revisit bounded traversal only for repeated multi-hop questions with resolvable endpoints where manual expansion is the demonstrated cost.",
+      "verdict": "ADJUST"
+    },
+    {
+      "at": "2026-12-22T12:16:39Z",
+      "id": "cf84e497",
+      "kind": "review",
+      "stage": "execute",
+      "summary": "8 CLI and 10 Outcomes tests passed. Live lookup reached the original at ordinal zero despite a colliding thought id, followed local map links, read a newer correction past the standing reader snapshot, and opened named-thing provenance. No additional tools or automatic graph traversal. Skill selection itself depends on the agent in a fresh session.",
+      "verdict": "aligned"
+    }
+  ],
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [
+    "wm3-tether"
+  ],
+  "createdAt": "2026-12-22T11:39:42Z",
+  "depth": 1,
+  "disposition": "selected",
+  "id": "an-agent-can-trace-a-decision-from-t-708494",
+  "invalidationSignal": "If ordinary agents already trace real decisions with the existing tools at comparable cost, add nothing. A path without original evidence does not establish why a decision was made.",
+  "necessity": "The skill and CLI work today, but standalone agents have to discover them and translate between snippets, concept keys, and source positions.",
+  "notes": [
+    {
+      "at": "2026-12-22T11:39:42Z",
+      "id": "856fd5f997",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "User asked: are wm3 features available natively to an agent too? Especially search and concept map. Proposed, not accepted."
+    },
+    {
+      "at": "2026-12-22T11:43:25Z",
+      "id": "9148dff84e",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "wm explore would be better as a graph traversal primitive no? seems useless as is. tools are chill but we should only use what we need"
+    },
+    {
+      "at": "2026-12-22T11:47:35Z",
+      "id": "b05eb565c7",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "/dissent on how useful each tool would be. we are judicious with them. also we lean on progressive discovery"
+    },
+    {
+      "at": "2026-12-22T12:09:16Z",
+      "id": "8500cdee90",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "got it. yep do it"
+    },
+    {
+      "at": "2026-12-22T12:16:47Z",
+      "id": "b57e62d41a",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Shipped wm3 main df41f55. Verified local CLI and skill links. The live stale-tag check confirmed archive message positions beyond the snapshot; the correction ordering check used a fixture. New omp sessions load the updated recall guidance."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "Progressive discovery should start from a clue and expose only applicable next actions, without adding a persistent tool catalog.",
+  "parentId": "outcome-driven-ui-a911b5",
+  "repos": [
+    {
+      "branch": "",
+      "name": "wm3",
+      "origin": "https://github.com/open-horizon-labs/wm3.git",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "In an ordinary omp session, find what was decided and why, including corrections, without being told which command or pane to use.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "Improve recall triggering in the existing wm\u00b3 skill. Surface ready-to-run evidence and map lookups with results, and resolve concept keys reliably without guessing identities. No new agent tools or path traversal.",
+  "title": "An agent can trace a decision from the concept map to the original conversation",
+  "updatedAt": "2026-12-22T12:16:48Z"
+}

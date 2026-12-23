@@ -1,0 +1,32 @@
+{
+  "capabilityTags": [],
+  "conceptRefs": [],
+  "createdAt": "2026-12-23T02:10:50Z",
+  "depth": 2,
+  "disposition": "rejected",
+  "id": "option-a-fix-each-wrong-guess-where--111b20",
+  "invalidationSignal": "Another place that guesses turns up after these are fixed.",
+  "necessity": "",
+  "notes": [
+    {
+      "at": "2026-12-23T02:10:50Z",
+      "id": "3d9dd767ea",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Not chosen as the whole answer: leaves trees inside checkouts and the next guess waiting. Its checks are the first slice of option C."
+    }
+  ],
+  "ohStage": "aim",
+  "owner": "muness",
+  "parallelAssumption": "Smallest change, and each part is needed anyway.",
+  "parentId": "work-lands-in-the-tree-it-belongs-to-4c6040",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "active",
+  "strategy": "Stop the known mixing with the least change.",
+  "sufficiency": "",
+  "sufficiencyGroup": "approach",
+  "tactic": "Match agents by conversation as well as tab, refuse to combine different trees when continuing, and look a project up by its origin.",
+  "title": "Option A: fix each wrong guess where it happens",
+  "updatedAt": "2026-12-23T02:10:50Z"
+}

@@ -1,0 +1,54 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-21T19:50:55Z",
+  "depth": 1,
+  "disposition": "provisional",
+  "id": "a-step-moves-forward-without-typing--46b18d",
+  "invalidationSignal": "The extension cannot message its own idle agent, or cannot notice a request made outside the session.",
+  "necessity": "Three of the five gaps against the OCC console are this one missing piece: nothing can ask a step's running agent to do something.",
+  "notes": [
+    {
+      "at": "2026-12-21T19:50:55Z",
+      "id": "63c19fbf1d",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "\u25b6 Next runs the next skill in the same Claude, autopilot, close button/wrap-up"
+    },
+    {
+      "at": "2026-12-21T19:56:32Z",
+      "id": "81aa228bba",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "can we now have an agent go down each tree, perhaps? I am thinking at this grain we can have a sonnet do it"
+    },
+    {
+      "at": "2026-12-21T20:29:10Z",
+      "id": "871b3c0506",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "All three parts shipped; 83 tests pass. Side effect to know: a question an agent raises now stays open until the agent clears it (before, the end-of-turn checkpoint wiped it)."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "Chosen over the pane typing into the tab (blind and Tern-only) and over a fresh headless agent per stage (loses the conversation). It is omp-only: other agents keep typing skill names.",
+  "parentId": "outcome-driven-ui-a911b5",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "From a step you press Next and its own agent runs the next stage, you can let it carry on by itself until it needs you, and one button finishes the work and closes it. The OCC console has all three; here Next only changes a label and the rest does not exist.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "The step's own session takes requests. A request (next, autopilot on or off, wrap up) is written on the step; the omp extension in that session delivers it to its own agent. The pane button, the CLI and a chat command all write the same request.",
+  "title": "A step moves forward without typing skill names",
+  "updatedAt": "2026-12-21T20:29:10Z"
+}

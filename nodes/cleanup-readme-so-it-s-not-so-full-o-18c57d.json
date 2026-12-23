@@ -1,0 +1,40 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-22T18:55:04Z",
+  "depth": 1,
+  "disposition": "provisional",
+  "id": "cleanup-readme-so-it-s-not-so-full-o-18c57d",
+  "invalidationSignal": "",
+  "necessity": "",
+  "notes": [
+    {
+      "at": "2026-12-22T19:14:41Z",
+      "id": "5e96fb80fc",
+      "source": "omp-agent",
+      "stance": "note",
+      "text": "Rewrote outcomes/README.md (editorial cut to 120 lines / 7.5 KB) leaning into Tern (free) + omp and Custom integrations with wm3 Tern pane screenshots (docs/tern-wm3-map.png, docs/tern-wm3-thoughts.png). Verified links, anchors, images, markdown balance, and anti-slop scan. Committed fe477e6 and pushed to origin/main."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "",
+  "parentId": "outcome-driven-ui-a911b5",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Cleanup README so it's not so full of slop.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "",
+  "title": "Cleanup README so it's not so full of slop.",
+  "updatedAt": "2026-12-22T19:14:42Z"
+}

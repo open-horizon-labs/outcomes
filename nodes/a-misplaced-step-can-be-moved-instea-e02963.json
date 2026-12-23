@@ -1,0 +1,46 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-23T02:07:38Z",
+  "depth": 2,
+  "disposition": "selected",
+  "id": "a-misplaced-step-can-be-moved-instea-e02963",
+  "invalidationSignal": "Agents still archive and recreate steps to correct their place.",
+  "necessity": "Placement will sometimes be wrong however well it is chosen; without a correction every mistake leaves a duplicate and splits the step's history.",
+  "notes": [
+    {
+      "at": "2026-12-23T02:07:38Z",
+      "id": "d9ffda6c3e",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "\"Steps can't be moved, so I archived those and recreated them.\" That also needs to be fixed."
+    },
+    {
+      "at": "2026-12-23T02:07:38Z",
+      "id": "f40458cfe3",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Built, not committed: edit with a parent moves the step and its whole branch, leaves the old group, and refuses a place under itself; also in the omp tool. Agents are told to move, never archive and recreate."
+    }
+  ],
+  "ohStage": "execute",
+  "owner": "muness",
+  "parallelAssumption": "A move inside one tree is small, certain and useful now; it does not wait for the harder question of steps in different trees.",
+  "parentId": "work-lands-in-the-tree-it-belongs-to-4c6040",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "active",
+  "strategy": "When a step is put in the wrong place, it can be corrected with its history, sub-steps and notes intact. Before, a step's place was fixed when it was added, so the only correction was to archive it and create it again: an agent just left 13 hidden duplicates behind that way.",
+  "sufficiency": "",
+  "sufficiencyGroup": "belonging",
+  "tactic": "Let a step, with everything below it, be moved under another step or to the top of the same tree. Moving to another tree is a separate question.",
+  "title": "A misplaced step can be moved instead of copied and hidden",
+  "updatedAt": "2026-12-23T02:09:14Z"
+}

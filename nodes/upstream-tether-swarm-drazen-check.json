@@ -1,0 +1,52 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-20T13:40:01Z",
+  "depth": 2,
+  "disposition": "candidate",
+  "id": "upstream-tether-swarm-drazen-check",
+  "invalidationSignal": "Elixir Hive diverges before we reconcile N-peer Python Swarm.",
+  "necessity": "Dra\u017een owns wm3 main and TestFlight; surprise PRs create drift.",
+  "notes": [
+    {
+      "at": "2026-12-20T18:05:46Z",
+      "id": "cb6af43d76",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Ported to native Tether and merged: https://github.com/open-horizon-labs/wm3/pull/5 (main c30359d). The pair stays the only replication partner; further enrolled Tethers take chat handoffs and upgrades. Untested on real hosts. Dra\u017een to look, not approve."
+    },
+    {
+      "at": "2026-12-21T01:52:02Z",
+      "id": "3b14894a8f",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "wm3 PR #5 (native Tether hands chats off to several enrolled peers) is merged. Upstream then retired the Python Tether (cc28e7f), so the two Python-only commits left on the laptop's local feat/n-peer-swarm cannot be rebased or merged; they stay only because the laptop's Tether service still runs from that branch."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "Keeping everything isolated on a clean branch makes review easy.",
+  "parentId": "tether-swarm-coder-replacement",
+  "repos": [
+    {
+      "name": "wm3",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Agree with Dra\u017een on upstreaming N-peer Swarm vs. waiting for Elixir Hive.",
+  "sufficiency": "Settles long-term maintenance ownership.",
+  "sufficiencyGroup": "sg-tether-swarm",
+  "tactic": "Walk Dra\u017een through the feat/n-peer-swarm diff before touching wm3 main.",
+  "title": "Align feat/n-peer-swarm with Dra\u017een & Hive",
+  "updatedAt": "2026-12-21T01:52:02Z"
+}

@@ -1,0 +1,32 @@
+{
+  "capabilityTags": [],
+  "conceptRefs": [],
+  "createdAt": "2026-12-21T19:53:39Z",
+  "depth": 2,
+  "disposition": "rejected",
+  "id": "each-stage-runs-in-a-fresh-headless--7431c1",
+  "invalidationSignal": "",
+  "necessity": "",
+  "notes": [
+    {
+      "at": "2026-12-21T19:53:41Z",
+      "id": "2e8560c95f",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Rejected: the ask is the same Claude. A fresh agent per stage loses the conversation and cannot be steered midway."
+    }
+  ],
+  "ohStage": "aim",
+  "owner": "muness",
+  "parallelAssumption": "",
+  "parentId": "a-step-moves-forward-without-typing--46b18d",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "active",
+  "strategy": "Stages run unattended and survive restarts, because the tree carries everything between them.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "outcomes run STEP starts a non-interactive omp per stage with the context pack and loops.",
+  "title": "Each stage runs in a fresh headless agent",
+  "updatedAt": "2026-12-21T19:53:41Z"
+}

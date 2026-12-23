@@ -1,0 +1,32 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-22T15:10:43Z",
+  "depth": 3,
+  "disposition": "selected",
+  "id": "keep-local-work-current-when-a-peer--a70e12",
+  "invalidationSignal": "Disconnect a busy peer and change a local session. The local change waits for the peer, an older response reverses a newer one, or the old worker stays live indefinitely.",
+  "necessity": "A slow peer can hold back a local change, and a previously correct report can outlive a session.",
+  "notes": [],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "Local worker inspection already runs without peers. Configured machines are discoverable separately, though readiness says nothing about response time.",
+  "parentId": "read-live-worker-lists-from-configur-c62af8",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "I can see local work change immediately and tell when a remote observation is too old to act on.",
+  "sufficiency": "",
+  "sufficiencyGroup": "trustworthy-worker-visibility",
+  "tactic": "Let each configured machine report independently through bounded read-only checks. Separate last seen from current activity and expire old evidence even if no new result arrives.",
+  "title": "Keep local work current when a peer goes quiet",
+  "updatedAt": "2026-12-22T17:12:45Z"
+}

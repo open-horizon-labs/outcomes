@@ -1,0 +1,15 @@
+[
+  {
+    "childIds": [
+      "tie-an-intentional-helper-handoff-to-205433",
+      "ground-helper-activity-in-current-ev-4d23ef",
+      "make-the-named-helper-s-activity-rea-5968a6"
+    ],
+    "coverageClaim": "Intentional exact-step attribution, current evidence for that run, and a readable named signal jointly let the user decide whether to wait or intervene without contacting the parent or opening another tab.",
+    "id": "delegated-step-trustworthy-activity",
+    "knownGap": "Candidate coverage, not proof: verify dispatch intent and stable run identity, liveness after interruption or restart, and an honest response to uncertain activity. General agent presence, cross-peer discovery, and task history are out of scope.",
+    "mode": "all_required",
+    "parentId": "work-handed-to-a-helper-agent-shows--255c95",
+    "updatedAt": "2026-12-22T15:09:58Z"
+  }
+]

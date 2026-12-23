@@ -1,0 +1,37 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-20T13:40:01Z",
+  "depth": 2,
+  "disposition": "selected",
+  "id": "tether-npeer-core-upgrade",
+  "invalidationSignal": "Upstream wm3 tests break or proxy streaming drops.",
+  "necessity": "Homelab hosts use tag:fleet, exceed 2 boxes, and run repo-bound sessions.",
+  "notes": [],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "Legacy 2-peer BIND mode stays intact so all upstream wm3 tests stay green.",
+  "parentId": "tether-swarm-coder-replacement",
+  "repos": [
+    {
+      "name": "wm3",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Remove 2-node, no-tag, BIND-only, and neutral-only limits without breaking upstream wm3.",
+  "sufficiency": "18/18 tests + api/check.sh verify discovery, transfer, mapping, and proxying.",
+  "sufficiencyGroup": "sg-tether-swarm",
+  "tactic": "Add Tailscale discovery, allowed_tags, inline SHA-256 bundle transfer, and workspace path mapping.",
+  "title": "Upgrade wm3/tether for N peers & tag:fleet",
+  "updatedAt": "2026-12-20T13:52:35Z"
+}

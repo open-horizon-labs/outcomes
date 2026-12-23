@@ -1,0 +1,40 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-21T01:51:31Z",
+  "depth": 3,
+  "disposition": "provisional",
+  "id": "the-folder-a-conversation-works-in-c-fe04b7",
+  "invalidationSignal": "",
+  "necessity": "",
+  "notes": [
+    {
+      "at": "2026-12-21T01:51:44Z",
+      "id": "98c1c5c219",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Delivered and checked on artium-codex-vm: outcomes and wm3 arrived at the same commits as here, the earlier run carried the same three uncommitted files, about 30 other repos in the folder stayed, the agent resumed this conversation in ~/src/open-horizon-labs. Commit ba948ee. Not built: a copy over there that is merely behind is left alone with a warning instead of being fast-forwarded."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "",
+  "parentId": "keep-going-on-another-machine-in-one-1eb39b",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Continuing a step that names no repositories still brings the code its conversation worked in, so the agent on the other machine is not left without the repo.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "For a step with no worktree here, bring the conversation folder to the same place under home on the other machine: the checkout it is in, or, for a folder of checkouts, the ones the agent's own tool calls name at least five times. Uncommitted work included; a checkout with work of its own over there is left alone and said so. The conversation is brought up to date unless the other machine has turns of its own.",
+  "title": "The folder a conversation works in comes along",
+  "updatedAt": "2026-12-21T01:52:08Z"
+}

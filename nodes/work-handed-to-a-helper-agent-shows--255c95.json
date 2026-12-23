@@ -1,0 +1,91 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [
+    "outcomes"
+  ],
+  "createdAt": "2026-12-22T01:23:27Z",
+  "depth": 1,
+  "disposition": "selected",
+  "id": "work-handed-to-a-helper-agent-shows--255c95",
+  "invalidationSignal": "I still have to ask the parent agent who is working or whether work is active, or I learn not to trust the tree because it still shows a helper as building after the helper finishes or dies.",
+  "necessity": "A helper has no Tern tab, so today its steps look like nothing is happening.",
+  "notes": [
+    {
+      "at": "2026-12-22T15:07:17Z",
+      "id": "0696bb10e2",
+      "source": "omp-agent",
+      "stance": "note",
+      "text": "Problem space \u2014 Objective: the user can tell from the delegated step whether a helper is actively building it and which helper, without asking the parent or opening another tab. Hard constraints: assignment, workflow stage, and live work are distinct; the helper may have no Tern pane; reporting helper activity must not replace the parent agent binding, route user requests to the helper, or advance the stage. A finished, failed, cancelled, or lost run must not keep looking active. Scope preference: delegated execution on a known step, not general agent presence, task history, or cross-peer discovery. Evidence: the installed omp plugin models pane presence and working state separately; a prior real-session check found a helper inheriting the parent pane ID and replacing its session ID (wm\u00b3 Outcomes precedent, d4a3285). No helper lifecycle hooks were verified in this stage. Open questions: when is a handoff mapped to one exact step and a human-recognizable helper/run identity? Which runtime observes queued, running, ended, and lost runs, including parent interruption or restart? Can attempts overlap or retry on one step, and how are late events attributed? What delay or unknown state is acceptable when liveness is uncertain? Revisit if observing live work requires impersonating a pane, if an old completion clears a newer run, if loss leaves a false active mark, or if normal handoffs lack an exact step identity."
+    },
+    {
+      "at": "2026-12-22T15:10:13Z",
+      "id": "216d162529",
+      "source": "omp-agent",
+      "stance": "note",
+      "text": "Problem weave \u2014 Three independent passes (workflow, lifecycle evidence, and user interpretation) converge on this frame: for a known step, the tree must attribute live delegated work without treating assignment, queueing, or uncertainty as proof of activity. Exact handoff attribution scopes the lifecycle evidence; both are required before the row can make a named building claim. Preserve the following tensions: explicit intent avoids labeling routine calls but may add friction if dispatch context already identifies step and run; keeping the last mark avoids flicker but can make users wait on dead work. Review owners/triggers: delegation workflow maintainer compares intentional handoff, routine call, and same-name retry; helper-runtime maintainer traces start, finish, cancellation/loss, late events, and parent restart for one run; Outcomes surface maintainer checks whether an exact-step row lets the user decide without asking, even when activity is unconfirmed. The prior inherited-pane incident establishes the routing risk; it does not establish what helper lifecycle evidence exists. If reliable per-step and per-run evidence already reaches the read model, this may be display-only. If ordinary handoffs do not identify the exact step, address delegation first. If the runtime cannot prove continued execution, do not label it building. Next: trace one pane-less handoff end to end and include loss and retry before selecting a mechanism. Candidate wiring only: exact attribution and current-run evidence as capabilities; the no-ask decision and stale indicator as signals; separate routing and stage as guardrails. No external records or planning issues before selection."
+    },
+    {
+      "at": "2026-12-22T15:13:19Z",
+      "id": "785a42b809",
+      "source": "omp-agent",
+      "stance": "note",
+      "text": "Solution-space \u2014 Existing coverage: the green HELPER pill in the screenshot is a real bound Tern agent, also present in Open agent tabs. The installed plugin deliberately excludes headless registrations and the worker collector requires a live registered pane/session match. Preserve both views; add only pane-less task evidence on the exact row. Selected mechanism: tagged task-run activity in the existing row. The three delegated-step-trustworthy-activity children are acceptance requirements of this one change, not three new surfaces. Rejected: pane-pill-only as a complete solution and a parent mark cleared only on report. Deferred: create an independent agent session per helper. Risk retirement (planned, not yet run): (1) Dispatch one intentional handoff and an unrelated helper under the same parent, then a same-name retry. Only the intended exact row/run is attributed; fails inherited parent context, name-keying, or all-helper inference. (2) Observe queued vs executing, normal end, abrupt loss without a report, and an old completion after retry. Only the matching active attempt counts; fails start-on-dispatch, clear-on-report-only, and unkeyed clear. (3) Interrupt the parent and interrupt observation separately: if the helper is verifiably running, show it; if its status cannot be verified, it must not appear active or be falsely reported as idle. Fails assuming the parent\u2019s lifecycle is the helper\u2019s or retaining a stale active mark. (4) With the parent and pane-less helper both present, verify the same old pill still focuses the parent tab, the helper has no fake tab or routing authority, assignment/stage are unchanged, and a person can tell who is building from the correct row without asking. Fails fake-pane registration and a drawer-only signal. Accepted: local known-step delegation only, no new worker directory, progress/ETA, or cross-peer discovery; truthful uncertainty is preferable to false Building. Triggered: stop and reconsider if existing local runtime evidence cannot identify or observe ordinary pane-less runs, if reliable helper activity is already present upstream (reuse it), or if a public protocol/persistent model turns out necessary (run dissent first). Owners/review: delegation owner for exact dispatch, task-runtime owner for loss/retry, Outcomes surface owner for existing-navigation regression and at-a-glance decision."
+    },
+    {
+      "at": "2026-12-22T15:18:22Z",
+      "id": "25803c5fa9",
+      "source": "omp-agent",
+      "stance": "note",
+      "text": "User question: \u201chmm, I thiunk you\u2019re misunderstanding omp. an agent can be brought forth no?\u201d Fact check: yes for an ordinary local subagent. In omp 19.8.9 Agent Hub activates focusAgentSession; SessionFocusController switches the transcript, prompts and interrupts to the child within the existing TUI. No separate Tern pane is needed. Correct the earlier inference: no separate pane does not mean no addressable conversation. Keep identity, visible focus, and actual work distinct: focus can revive a parked agent and is not evidence of building. Outcomes focus-worker currently focuses a pane, not an agent id. Direct Tern-to-omp child focus is not established by the agent_view_changed notification. The extension job snapshot alone is also insufficient to distinguish queued from running. Reassess the non-navigable assumption before editing."
+    },
+    {
+      "at": "2026-12-22T15:20:58Z",
+      "id": "19c9072c7b",
+      "source": "omp-agent",
+      "stance": "note",
+      "text": "Execution evidence: isolated omp 19.8.9 task with ColorTrace and SumTrace recorded per-child ctx.agent.id, distinct child session IDs, the exact tagged task prompt at before_agent_start, and agent_start/agent_end with independent idle state. Use child turn events, not the parent job snapshot (queued tasks can be present) or visible focus (which can revive a parked agent). Preserve the real pane pill. Use a short-lived local observation per run, scoped to its store and separate from sessions and workflow state; a missed stop cannot keep it green. Use the native omp Agent Hub for child focus rather than synthesizing keypresses or inventing a child pane."
+    },
+    {
+      "at": "2026-12-22T15:26:55Z",
+      "id": "1ea2908eba",
+      "source": "omp-agent",
+      "stance": "note",
+      "text": "Execute \u2014 local commit 06cc856dba in outcomes. A named task whose own first line is [outcome-build:STEP_ID] publishes its actual child turn, independently of Tern pane ownership. The exact row and focus card show Building: name, clear normally, and show Unconfirmed briefly on lost observation. The main pane remains the focus/assignment target; local child focus is available in omp\u2019s Agent Hub, not by clicking the status label. Retired by evidence: an isolated real omp 19.8.9 dispatch with tagged ColorTrace and routine SumTrace plus Tern shots showed only ColorTrace on the intended child and its detail view, none after completion, no stage or assignment mutation. Hook checks distinguished dispatch vs start, same-name overlap, late end, idle, shutdown, heartbeat and focus-only revival. CLI tests exercised stale evidence, dead writer, malformed and foreign records, live pane focus and session isolation; separate same-step and different-step parent focus checks passed. Both Tern stage scenarios passed. Review: aligned with visible step activity, no pane impersonation. Accepted: explicit tags for intentional builds only; a user must judge whether the label alone is enough to decide when to intervene. Not shipped, and direct click-through to the child is not verified or implemented."
+    },
+    {
+      "at": "2026-12-22T17:39:01Z",
+      "id": "1e1c248262",
+      "source": "omp-agent",
+      "stance": "note",
+      "text": "Ship verified: 06cc856dba is on origin/main at a912879. Both installed plugins link to the published checkout; the running Tern UI bundle reports ready and contains helper support. Three worker, tab and focus regressions passed. A fresh omp with installed plugin discovery ran a tagged ReleaseCheck alongside untagged Routine against an isolated store. Rendered Tern row and focus card both showed Building: ReleaseCheck on the exact child, no fabricated worker pane; completion cleared activity and left stage/assignment unchanged. Sessions started before the extension update should be restarted before delegating. Direct focus uses omp Agent Hub, not a click on the helper status."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "The existing worker source requires a live registered Tern pane and already handles the agent shown in the screenshot. Only the pane-less task evidence is missing. Reusing the row avoids duplicate UI; runtime evidence avoids a stuck parent-written mark. Validate the runtime source locally before changing a public API, persistence model, or cross-peer protocol.",
+  "parentId": "outcome-driven-ui-a911b5",
+  "repos": [
+    {
+      "branch": "",
+      "name": "outcomes",
+      "origin": "https://github.com/open-horizon-labs/outcomes.git",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "When the agent I\u2019m talking to hands a step to a helper, I need to see on that step whether it\u2019s being built right now and by whom, so I know whether to wait or intervene without asking. Today the step can look idle while a helper without a Tern tab is building it.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "Keep the existing Tern worker pill and tab list for real panes. For an intentional step delegation, associate the exact step with a distinct, named task run and project supported current task-runtime activity onto that same row without inventing a tab or changing assignment or stage. If activity cannot be confirmed, do not show Building.",
+  "title": "Work handed to a helper agent shows on its step",
+  "updatedAt": "2026-12-22T17:39:01Z"
+}

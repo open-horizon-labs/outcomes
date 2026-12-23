@@ -1,0 +1,39 @@
+{
+  "capabilityTags": [],
+  "conceptRefs": [],
+  "createdAt": "2026-12-21T19:53:41Z",
+  "depth": 2,
+  "disposition": "rejected",
+  "id": "ask-stencil-for-a-tab-filter-plugins-d30c5f",
+  "invalidationSignal": "",
+  "necessity": "",
+  "notes": [
+    {
+      "at": "2026-12-21T19:53:43Z",
+      "id": "21b22c6ce3",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Deferred: it goes to people outside, so it waits for the user's word."
+    },
+    {
+      "at": "2026-12-21T22:12:16Z",
+      "id": "b1b46a25b9",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Not chosen. The owner accepted worker visibility and direct navigation in the Outcomes tree instead of filtering or reorganizing sessions."
+    }
+  ],
+  "ohStage": "aim",
+  "owner": "muness",
+  "parallelAssumption": "",
+  "parentId": "find-a-step-s-terminals-without-hunt-e3a9cb",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "active",
+  "strategy": "Tern's tab strip itself filters by a tag a plugin sets.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "Send a feature request with tern report feature.",
+  "title": "Ask Stencil for a tab filter plugins can drive",
+  "updatedAt": "2026-12-21T22:12:16Z"
+}

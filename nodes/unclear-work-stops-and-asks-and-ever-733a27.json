@@ -1,0 +1,39 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-23T02:09:13Z",
+  "depth": 2,
+  "disposition": "selected",
+  "id": "unclear-work-stops-and-asks-and-ever-733a27",
+  "invalidationSignal": "People dismiss the question by habit, or misfiled work is still found late although its destination was shown.",
+  "necessity": "Naming the tree at handoffs cannot help work that starts with none. Most work recorded here so far began in a folder that is in no repository.",
+  "notes": [
+    {
+      "at": "2026-12-23T02:17:03Z",
+      "id": "98fa4d060c",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Part built: adding a step names the tree it went to, and a project without a tree is refused. Waiting for the owner: where work started in a folder outside any repository should go."
+    }
+  ],
+  "ohStage": "execute",
+  "owner": "muness",
+  "parallelAssumption": "Asking is rare enough to be read; if most starts would ask, a stated default for that folder is needed instead.",
+  "parentId": "work-lands-in-the-tree-it-belongs-to-4c6040",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "active",
+  "strategy": "A wrong destination is noticed before anything is written, or at the latest in the confirmation, because a silent guess looks like success.",
+  "sufficiency": "",
+  "sufficiencyGroup": "belonging",
+  "tactic": "No answer, or two answers, about where work belongs means asking. Every confirmation names the tree and who can read it.",
+  "title": "Unclear work stops and asks, and every record says where it landed",
+  "updatedAt": "2026-12-23T02:17:03Z"
+}

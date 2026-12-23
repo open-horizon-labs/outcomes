@@ -1,0 +1,39 @@
+{
+  "capabilityTags": [],
+  "conceptRefs": [],
+  "createdAt": "2026-12-23T02:26:09Z",
+  "depth": 2,
+  "disposition": "selected",
+  "id": "option-e-trees-stay-where-they-are-w-201ebd",
+  "invalidationSignal": "The copy falls behind unnoticed, or the two disagree about which is right.",
+  "necessity": "",
+  "notes": [
+    {
+      "at": "2026-12-23T08:11:55Z",
+      "id": "f651ee9fd6",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Built. The real linux tree was restored into a new checkout, identical. With copying made to fail, the step was still recorded and the CLI and pane said so; it caught up afterwards. A copy that is ahead is never overwritten."
+    },
+    {
+      "at": "2026-12-23T08:19:38Z",
+      "id": "4e68545f38",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Shipped in f68fe7f and 1bbb44e on main, CI passed. One lock per tree now covers changes and copies, tested with 12 writers that each had their own TMPDIR."
+    }
+  ],
+  "ohStage": "aim",
+  "owner": "muness",
+  "parallelAssumption": "Tested: 7 ms per change, and a deleted and re-cloned repository got its unpublished step back. Nothing moves, so it can be undone by deleting the copy.",
+  "parentId": "work-lands-in-the-tree-it-belongs-to-4c6040",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "A tree survives losing its checkout, without moving anyone's notes.",
+  "sufficiency": "",
+  "sufficiencyGroup": "approach",
+  "tactic": "After every change the tree is also saved to a copy outside every checkout. Any checkout of the project can bring it back from there, and a project whose tree went missing is told so instead of being given an empty one.",
+  "title": "Option E: trees stay where they are, with an automatic second copy",
+  "updatedAt": "2026-12-23T08:19:38Z"
+}

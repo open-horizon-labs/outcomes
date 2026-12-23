@@ -1,0 +1,63 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-20T13:40:00Z",
+  "depth": 1,
+  "disposition": "selected",
+  "id": "tether-swarm-coder-replacement",
+  "invalidationSignal": "Work on 9950x, nuc14, or Mac still needs Coder or manual SSH.",
+  "necessity": "Upstream Tether was locked to 2 untagged nodes, BIND port 5354, and neutral-only moves.",
+  "notes": [
+    {
+      "at": "2026-12-21T01:52:02Z",
+      "id": "dccf476b20",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Direction after 2026-12-20: 'keep going on machine Z' is delivered by Outcomes over Tern remote hosts. The Tether work for it (tailnet-wide discovery, a Tern agent on the swarm) was abandoned and its partial code removed. Open: this laptop still runs the retired Python Tether; moving it to native Tether touches the live Tether and the phone bridge and has not been started. Open idea from the user and Dra\u017een: make Outcomes a first-class part of wm3."
+    },
+    {
+      "at": "2026-12-21T02:08:32Z",
+      "id": "ffc8d5e2b4",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "this? (asked whether it is done too, with the step open in the pane)"
+    },
+    {
+      "at": "2026-12-21T02:08:32Z",
+      "id": "03c3dc9b13",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Closed as done: every step under it is done or archived, and work now runs and moves across tailnet machines without Coder (tether-9950x and artium-codex-vm; one homelab box was declared enough). It was delivered by Outcomes over Tern remote hosts, not by the Tether tactic written here. Left open on purpose and not part of this outcome: this laptop still runs the retired Python Tether."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "Upgrading Tether keeps session migration, context packs, and proxying in one service.",
+  "parentId": "outcome-driven-ui-a911b5",
+  "repos": [
+    {
+      "name": "wm3",
+      "role": "primary"
+    },
+    {
+      "name": "outcomes",
+      "role": "reach"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Run and move omp sessions natively across Tailnet hosts instead of using Coder.",
+  "sufficiency": "Core upgrade + local standup + homelab rollout + live move proof replace Coder.",
+  "sufficiencyGroup": "sg-root-v1",
+  "tactic": "Upgrade wm3/tether on feat/n-peer-swarm for N peers, tag:fleet, optional BIND, and workspace moves.",
+  "title": "N-peer Tether Swarm (replace Coder)",
+  "updatedAt": "2026-12-21T02:08:32Z"
+}

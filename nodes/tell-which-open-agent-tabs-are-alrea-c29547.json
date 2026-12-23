@@ -1,0 +1,57 @@
+{
+  "adversarialChecks": [
+    {
+      "at": "2026-12-22T15:23:47Z",
+      "id": "406094f8",
+      "kind": "review",
+      "stage": "execute",
+      "summary": "Tern dark wide and light narrow: two working agents, visible-but-unfocused is muted, Already visible appears on hover, exactly one focus action for the other pane, and Review targets that pane after it becomes visible. Two Python tab tests and native stage action scenarios passed. Final UI scenarios use HEAD CLI isolated from an unrelated in-progress helper edit.",
+      "verdict": "aligned"
+    }
+  ],
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-22T15:21:29Z",
+  "depth": 3,
+  "disposition": "selected",
+  "id": "tell-which-open-agent-tabs-are-alrea-c29547",
+  "invalidationSignal": "A visible row jumps, another row cannot jump, or checks become unavailable.",
+  "necessity": "A redundant jump looks broken.",
+  "notes": [
+    {
+      "at": "2026-12-22T15:21:30Z",
+      "id": "154035a287",
+      "source": "omp-agent",
+      "stance": "steer",
+      "text": "grey out the currently open one maybe/make it not clickable (already visible on hover?)"
+    },
+    {
+      "at": "2026-12-22T15:24:39Z",
+      "id": "880cb5d479",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Shipped 872b711 on main. Tern reloaded ready; both native scenarios also passed with the current shared CLI after concurrent edits settled. Visible row does not jump, other row does, then Review targets the newly visible agent."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "step-tabs already reports onScreen independently of activity and focus.",
+  "parentId": "the-pane-lists-a-step-s-open-agent-t-4ba5ab",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "I can identify the agents on screen and jump to the others.",
+  "sufficiency": "",
+  "sufficiencyGroup": "visible-tab-affordance",
+  "tactic": "Mute visible names and remove their jumps. Give the reason on hover and preserve session checks.",
+  "title": "Tell which open agent tabs are already visible",
+  "updatedAt": "2026-12-22T15:24:40Z"
+}

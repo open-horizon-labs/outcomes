@@ -1,0 +1,86 @@
+{
+  "adversarialChecks": [
+    {
+      "at": "2026-12-22T13:58:58Z",
+      "id": "850e7d96",
+      "kind": "review",
+      "stage": "execute",
+      "summary": "45 tests passed plus offscreen Tern stage scenarios. Clicked highlighted Solution in a rendered Tern pane using isolated Tern inspection data for a real omp 19.8.9 worker; that conversation read skill://solution-space, updated the isolated tree and answered. Also verified busy and fresh assignment turns, duplicate suppression, and live worker binding recovery.",
+      "verdict": "aligned"
+    },
+    {
+      "at": "2026-12-22T14:17:36Z",
+      "id": "83fc025a",
+      "kind": "review",
+      "stage": "execute",
+      "summary": "47 tests passed plus Tern stage click and visual checks. Real omp 19.8.8 with pre-update hooks, idle and busy, and the current extension all acknowledged in the chosen conversation then ran Solution once. No claim or unrelated turn counts as a reply.",
+      "verdict": "aligned"
+    }
+  ],
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-22T13:46:13Z",
+  "depth": 2,
+  "disposition": "selected",
+  "id": "the-selected-agent-acknowledges-the--fba892",
+  "invalidationSignal": "A different agent can acknowledge it, a repeated focus triggers another reply, or acknowledgement starts work or advances the stage.",
+  "necessity": "A tab notification confirms that the plugin changed a binding, not that the selected agent received the goal.",
+  "notes": [
+    {
+      "at": "2026-12-22T13:47:38Z",
+      "id": "098e84d6be",
+      "source": "omp-agent",
+      "stance": "steer",
+      "text": "Sigh. I selected Solution and nothing happened either. these are not meant to be decorative."
+    },
+    {
+      "at": "2026-12-22T13:58:58Z",
+      "id": "b109a9568e",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "The new extension is linked locally. Already-running omp processes require a restart to load assignment reply hooks; /reload does not reload extension hooks."
+    },
+    {
+      "at": "2026-12-22T14:10:53Z",
+      "id": "a1447d032c",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "fix the assignment delivery first. that outcome should be reopened and fixed."
+    },
+    {
+      "at": "2026-12-22T14:10:53Z",
+      "id": "eea969dad7",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Live failure: Solution 5f1da86578 and assignment 970ed5ff were both unclaimed on the correct pane. Its running extension watches node.request but cannot opt in to the separate assignment protocol. Previous isolated check only covered a newly started extension."
+    },
+    {
+      "at": "2026-12-22T14:17:43Z",
+      "id": "aa40350a73",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Shipped b77cba8. Confirmed the live CLI path and shared revision watcher. Reloaded Tern. No omp restart needed for running request-watching workers."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "The tab owns turn boundaries and the context pack. Store delivery keeps a busy session intact without typing into its terminal.",
+  "parentId": "see-who-is-working-on-a-step-on-any--1f70d9",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "When I select a worker for an outcome, I hear back from that specific agent about the goal and its next step, without typing a prompt or starting the work.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "Target an acknowledgement at the selected agent. Route stage buttons through explicit skill requests, not label updates.",
+  "title": "The selected agent acknowledges the assignment in its own conversation",
+  "updatedAt": "2026-12-22T14:17:43Z"
+}

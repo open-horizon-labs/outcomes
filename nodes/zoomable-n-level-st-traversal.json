@@ -1,0 +1,37 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-20T13:31:28Z",
+  "depth": 2,
+  "disposition": "selected",
+  "id": "zoomable-n-level-st-traversal",
+  "invalidationSignal": "Zooming up and down feels slower than a flat list.",
+  "necessity": "Showing all fields and sibling branches turns the pane into a wall of text.",
+  "notes": [],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "Progressive disclosure keeps everyday scanning fast while keeping full S&T proof 1 key away.",
+  "parentId": "tern-outcomes-block-omp-overlay-f68ab1",
+  "repos": [
+    {
+      "name": "outcomes",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Focus on local work while keeping the path back up to the root visible.",
+  "sufficiency": "Tree spine + inline editor + mobile clarity cover navigation and editing.",
+  "sufficiencyGroup": "sg-tern-ui",
+  "tactic": "Compress ancestors into a vertical tree spine, hide parent siblings, and fold reasoning behind `i`.",
+  "title": "Zoomable tree traversal & plain-language UI",
+  "updatedAt": "2026-12-20T13:52:34Z"
+}

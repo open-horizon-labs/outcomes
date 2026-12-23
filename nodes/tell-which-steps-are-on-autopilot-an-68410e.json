@@ -1,0 +1,57 @@
+{
+  "adversarialChecks": [
+    {
+      "at": "2026-12-21T20:48:31Z",
+      "id": "d7f00ae5",
+      "kind": "review",
+      "stage": "execute",
+      "summary": "18 notes and flow tests passed. The native Tern tree at split-pane width distinguishes on, waiting, paused, off, done, not chosen, and for later; toggling off immediately removes the tree badge. The Ship wait explains itself without a redundant waiting prefix.",
+      "verdict": "aligned"
+    }
+  ],
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-21T20:46:20Z",
+  "depth": 2,
+  "disposition": "provisional",
+  "id": "tell-which-steps-are-on-autopilot-an-68410e",
+  "invalidationSignal": "A tree row with Autopilot on is indistinguishable from one with it off, or a set-aside option still reads as failed.",
+  "necessity": "",
+  "notes": [
+    {
+      "at": "2026-12-21T20:46:20Z",
+      "id": "0b044863a0",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "I don't see an auto-pilot indicator. I don't follow what rejected means."
+    },
+    {
+      "at": "2026-12-21T20:49:10Z",
+      "id": "2cbbc71ec2",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Pushed f41cbc9 to main and reloaded the local Outcomes pane. Verified rendered states in a separate Tern window and passed 18 focused tests."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "",
+  "parentId": "a-step-s-stage-is-seen-at-a-glance-i-072dca",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "See whether a step is set to advance itself and tell an unchosen option from a failed step, without opening every card.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "Show enabled Autopilot beside the stage in Tern and name alternatives in plain language.",
+  "title": "Tell which steps are on Autopilot and which options were set aside",
+  "updatedAt": "2026-12-21T20:49:10Z"
+}

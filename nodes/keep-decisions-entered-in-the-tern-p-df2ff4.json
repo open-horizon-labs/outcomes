@@ -1,0 +1,66 @@
+{
+  "adversarialChecks": [
+    {
+      "at": "2026-12-22T18:52:01Z",
+      "id": "6a98f2b7",
+      "kind": "review",
+      "stage": "execute",
+      "summary": "Tern Save and Enter each persisted exactly one steer in a new CLI process, including a literal rejected answer. Proposal Accept changed only disposition. The latest checkpoint cleared while the old question survived. Stale revisions rejected. 46 Python checks and five Tern scenarios passed.",
+      "verdict": "aligned"
+    }
+  ],
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [
+    "outcomes"
+  ],
+  "createdAt": "2026-12-22T18:49:00Z",
+  "depth": 1,
+  "disposition": "selected",
+  "id": "keep-decisions-entered-in-the-tern-p-df2ff4",
+  "invalidationSignal": "The saved text is missing on reload, or a typed answer changes the proposal disposition.",
+  "necessity": "The handler for proposal choices intercepted every free-text answer and silently dropped it.",
+  "notes": [
+    {
+      "at": "2026-12-22T18:49:35Z",
+      "id": "ac12fa035b",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "A simple action rename would leave the checkpoint question open in the pane and autopilot. Have an explicit decision also answer the current checkpoint without erasing its history or clearing it for ordinary notes."
+    },
+    {
+      "at": "2026-12-22T18:52:38Z",
+      "id": "e3dbd6cdcc",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Pushed a50120b271 to main. The installed Tern pane was reloaded from this checkout and its header mounted. Isolated Tern cases verified persisted answers and proposal acceptance without touching a real question."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "A unique action identifies the intent even when someone types selected as their answer.",
+  "parentId": "outcome-driven-ui-a911b5",
+  "repos": [
+    {
+      "branch": "",
+      "name": "outcomes",
+      "origin": "https://github.com/open-horizon-labs/outcomes.git",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "People answering a step\u2019s question can trust Save to keep their words for the next agent.",
+  "sufficiency": "",
+  "sufficiencyGroup": "pane-decisions",
+  "tactic": "Send free-text decisions and proposal choices through distinct actions. Test both against an isolated store.",
+  "title": "Keep decisions entered in the Tern pane",
+  "updatedAt": "2026-12-22T18:52:38Z"
+}

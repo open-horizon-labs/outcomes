@@ -1,0 +1,32 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-22T15:10:44Z",
+  "depth": 3,
+  "disposition": "selected",
+  "id": "keep-a-remote-worker-from-targeting--263e24",
+  "invalidationSignal": "With matching identifiers on two machines or after a handoff, a remote choice invokes a local action, or a local choice stops working.",
+  "necessity": "Correctly labelled workers can still be unsafe if actions discard the machine or substitute another session.",
+  "notes": [],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "Local actions already check the live session. The current action target does not carry a machine, so display and authority need separate checks.",
+  "parentId": "read-live-worker-lists-from-configur-c62af8",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "I can inspect a remote worker without risking a command, jump or assignment landing in the wrong conversation.",
+  "sufficiency": "",
+  "sufficiencyGroup": "trustworthy-worker-visibility",
+  "tactic": "Separate observation from permission to act. Keep remote observations read-only here and require the actual local owner for local actions, including actions offered on a parent row.",
+  "title": "Keep a remote worker from targeting a local lookalike",
+  "updatedAt": "2026-12-22T17:12:45Z"
+}

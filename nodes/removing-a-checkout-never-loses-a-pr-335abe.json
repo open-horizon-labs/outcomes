@@ -1,0 +1,46 @@
+{
+  "capabilityTags": [],
+  "conceptRefs": [],
+  "createdAt": "2026-12-23T02:09:14Z",
+  "depth": 2,
+  "disposition": "selected",
+  "id": "removing-a-checkout-never-loses-a-pr-335abe",
+  "invalidationSignal": "Another complete copy turns out to exist.",
+  "necessity": "An unpublished tree has exactly one copy, inside one checkout's Git data, and one real tree already lives in a removable checkout.",
+  "notes": [
+    {
+      "at": "2026-12-23T02:26:09Z",
+      "id": "b848f8fd78",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Shown in trials: removing an ovnfs checkout deletes its outcomes history without a warning, and deleting and re-cloning a repository loses it and starts an empty tree. All three real trees were copied to ~/.outcomes/copies by hand; those copies do not update themselves yet."
+    },
+    {
+      "at": "2026-12-23T08:11:55Z",
+      "id": "4b33e24ae2",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Covered by the second copy: a test deletes the checkout, clones again and gets the unpublished step back. ovnfs rm itself still gives no warning."
+    },
+    {
+      "at": "2026-12-23T08:19:39Z",
+      "id": "1bd5f5cd40",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Shipped in f68fe7f and 1bbb44e on main, CI passed. One lock per tree now covers changes and copies, tested with 12 writers that each had their own TMPDIR."
+    }
+  ],
+  "ohStage": "aim",
+  "owner": "muness",
+  "parallelAssumption": "Does not depend on the other steps, so it can go first.",
+  "parentId": "work-lands-in-the-tree-it-belongs-to-4c6040",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "A tree that must stay private still survives cleanup of the checkout it was started in, because nothing else holds a copy.",
+  "sufficiency": "",
+  "sufficiencyGroup": "kept-and-readable",
+  "tactic": "Keep a second copy that does not require publishing.",
+  "title": "Removing a checkout never loses a project's outcomes",
+  "updatedAt": "2026-12-23T08:19:39Z"
+}

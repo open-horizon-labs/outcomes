@@ -1,0 +1,47 @@
+{
+  "capabilityTags": [
+    "linux-cuda"
+  ],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-20T13:40:01Z",
+  "depth": 3,
+  "disposition": "provisional",
+  "id": "verify-live-cross-host-move",
+  "invalidationSignal": "Moved session fails omp resume or drops its context pack.",
+  "necessity": "Unit tests mock omp; one real move tests auth, blobs, and Tailnet latency.",
+  "notes": [
+    {
+      "at": "2026-12-21T01:52:01Z",
+      "id": "ef5b219569",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Done by a different route than planned: live work was moved to the container on 9950x-columbus and to the Mac VM with outcomes swarm continue over Tern remote hosts, not with a Tether chat move. Checked: tree synced, uncommitted work arrived with matching checksums, the conversation resumed there, the agent shows in the user's Tern window, a rerun changes nothing."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "One live trial catches any real provider or path mismatch fast.",
+  "parentId": "rollout-homelab-tether-peers",
+  "repos": [
+    {
+      "name": "wm3",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Prove a real omp session migrates to 9950x with context intact and proxies back.",
+  "sufficiency": "Confirms live parity with Coder.",
+  "sufficiencyGroup": "sg-homelab-rollout",
+  "tactic": "Move an active outcome chat from workstation to 9950x and verify exact session resume + proxy.",
+  "title": "Verify live move to 9950x-columbus",
+  "updatedAt": "2026-12-21T01:52:09Z"
+}

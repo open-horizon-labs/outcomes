@@ -1,0 +1,40 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-21T01:51:31Z",
+  "depth": 3,
+  "disposition": "provisional",
+  "id": "a-new-machine-signs-itself-in-nothin-3a101c",
+  "invalidationSignal": "",
+  "necessity": "Copying a login gives two machines one refresh token: the first to refresh wins and the other needs a manual sign-in.",
+  "notes": [
+    {
+      "at": "2026-12-21T01:51:43Z",
+      "id": "eb762aea97",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Delivered and checked. artium-codex-vm and tether-9950x are each signed in to Claude, ChatGPT, Stencil and GitHub with their own logins; a headless omp run on the VM answered; gh on the VM is muness and reaches a private repo; gh was installed on the container by the step. 62 tests pass. Commits 388ee38, cdf5fbd, fcfcc55, cb564dc, 6cddccc. Learned the hard way: omp login gives up 300 s after it makes its address, and three Claude approvals for the container were lost to that, to a hidden address in a form, and to a leftover browser tab, all since fixed."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "Same model as wm3 Tether (each peer signs in itself). No browser opening, notifications or clipboard: those assumed a desktop the user was not looking at.",
+  "parentId": "keep-going-on-another-machine-in-one-1eb39b",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "A machine added to the swarm ends up signed in to what this computer uses (Claude, ChatGPT, Stencil, GitHub) with logins of its own, so no login is copied and no two machines fight over one refresh token. The user only approves.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "The machine runs its own omp login and gh auth login (gh installed without sudo if missing). The command prints one ask per sign-in: the full address, and a code for GitHub. Whoever runs the command passes the asks on; an agent puts them in its reply or its question form, addresses written out in full. The sign-ins run in a background process so add and continue carry on. A provider address is good for 5 minutes (omp's own limit); the browser's return is caught on this computer or the pasted address is passed back.",
+  "title": "A new machine signs itself in, nothing copied",
+  "updatedAt": "2026-12-21T01:52:08Z"
+}

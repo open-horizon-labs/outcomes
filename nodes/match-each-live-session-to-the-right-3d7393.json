@@ -1,0 +1,32 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-22T15:10:44Z",
+  "depth": 3,
+  "disposition": "selected",
+  "id": "match-each-live-session-to-the-right-3d7393",
+  "invalidationSignal": "Two same-named workers merge, a transferred session stays attributed to a closed pane, or an unrelated tree with a matching step ID gains the worker.",
+  "necessity": "A tab label, pane number or copied conversation alone cannot establish where the work is running or which project owns it.",
+  "notes": [],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "Local worker lookup already requires a live pane and matching registered session. Carrying that evidence with its source is more informative than matching by name.",
+  "parentId": "read-live-worker-lists-from-configur-c62af8",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "I can distinguish workers with identical names or copied conversations without misattributing them to another step.",
+  "sufficiency": "",
+  "sufficiencyGroup": "trustworthy-worker-visibility",
+  "tactic": "Check the project and step association against the owning machine\u2019s live session and registration. Keep machine and pane context through aggregation; leave ambiguous associations unclaimed.",
+  "title": "Match each live session to the right machine and step",
+  "updatedAt": "2026-12-22T17:12:45Z"
+}

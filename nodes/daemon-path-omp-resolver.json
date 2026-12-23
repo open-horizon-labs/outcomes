@@ -1,0 +1,37 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-20T13:31:29Z",
+  "depth": 3,
+  "disposition": "selected",
+  "id": "daemon-path-omp-resolver",
+  "invalidationSignal": "Any node still errors when launching from Tern.",
+  "necessity": "Tern daemon PATH lacked ~/.local/share/tern/omp/bin, breaking Open session.",
+  "notes": [],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "Verified live under stripped PATH with full launch -> focus -> close round-trip.",
+  "parentId": "per-level-session-binding-resume",
+  "repos": [
+    {
+      "name": "outcomes",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Stop session launches from failing under Tern daemon's stripped PATH or empty git repos.",
+  "sufficiency": "Eliminates all three observed launch bugs.",
+  "sufficiencyGroup": "sg-session-bind",
+  "tactic": "Resolve absolute omp/tern paths, parse `block` ID from Tern JSON, and fall back on unborn HEAD.",
+  "title": "Daemon PATH omp fix & unborn repo fallback",
+  "updatedAt": "2026-12-20T13:52:34Z"
+}

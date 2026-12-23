@@ -1,0 +1,66 @@
+{
+  "adversarialChecks": [
+    {
+      "at": "2026-12-22T11:40:53Z",
+      "id": "36fc3bd6",
+      "kind": "review",
+      "stage": "ship",
+      "summary": "Three memory entry points shipped and both local Tern plugins reloaded. Direct read-only tools for standalone agents are a separate proposal.",
+      "verdict": "aligned"
+    }
+  ],
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [
+    "wm3-tether"
+  ],
+  "createdAt": "2026-12-22T00:52:03Z",
+  "depth": 1,
+  "disposition": "selected",
+  "id": "new-work-starts-from-what-was-alread-a6890d",
+  "invalidationSignal": "New sessions still ask for or re-propose things wm3 had recorded, or I never open the earlier material.",
+  "necessity": "wm3 already holds the decisions; today they reach a new session only if someone thinks to ask.",
+  "notes": [
+    {
+      "at": "2026-12-22T00:52:03Z",
+      "id": "bf09d47ef0",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "1,2,3:. let's put them through an outcome lens as proposed in the tree."
+    },
+    {
+      "at": "2026-12-22T01:10:44Z",
+      "id": "a2d3d12a9a",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "That was excellent. accepted those."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "",
+  "parentId": "outcome-driven-ui-a911b5",
+  "repos": [
+    {
+      "branch": "",
+      "name": "wm3",
+      "origin": "https://github.com/open-horizon-labs/wm3.git",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "When I pick up a subject, I and my agent start with what was decided, tried and dropped before, instead of re-explaining it or proposing a discarded idea again.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "Bring wm3's memory to the places work starts in Tern: an outcome step, the concept map, and search.",
+  "title": "New work starts from what was already decided",
+  "updatedAt": "2026-12-22T11:40:53Z"
+}

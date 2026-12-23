@@ -1,0 +1,39 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-23T02:09:13Z",
+  "depth": 2,
+  "disposition": "selected",
+  "id": "continuing-on-another-machine-carrie-8af962",
+  "invalidationSignal": "Each machine only ever serves one project.",
+  "necessity": "Unrelated trees merge there today without any objection, in both directions.",
+  "notes": [
+    {
+      "at": "2026-12-23T02:17:03Z",
+      "id": "90ff37bc77",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Built and committed: different trees are refused with nothing changed on either side, unless the user says they are the same work. Checked with local stand-ins for the other machine, not over SSH. Still open: a project's tree sent to a machine with no tree becomes that machine's computer-wide tree."
+    }
+  ],
+  "ohStage": "execute",
+  "owner": "muness",
+  "parallelAssumption": "Assumes a machine can hold several trees side by side.",
+  "parentId": "work-lands-in-the-tree-it-belongs-to-4c6040",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "active",
+  "strategy": "A step continued elsewhere arrives in its own tree and comes back to it, because a merge spreads one mistake to both machines.",
+  "sufficiency": "",
+  "sufficiencyGroup": "belonging",
+  "tactic": "The other machine is told which tree is coming and refuses to combine it with a different one.",
+  "title": "Continuing on another machine carries one tree and never mixes in another",
+  "updatedAt": "2026-12-23T02:17:03Z"
+}
