@@ -24,9 +24,10 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from .hydration import (
     SessionRegistry,
@@ -662,15 +663,48 @@ if ''' + _py_on_host(_SKILL_LINK_PY) + r'''then :; else echo "skill failed"; fi
 '''
 
 
+def _is_checkout(source: Path) -> bool:
+    """Whether `source` is itself a checkout. A folder merely inside one is not: a copy
+    under ~/.config must not stand for the dotfiles repository around it."""
+    top = _git(source, "rev-parse", "--show-toplevel", check=False)
+    return bool(top) and Path(top).resolve() == source.resolve()
+
+
+@contextmanager
+def _code_to_send(source: Path) -> Iterator[Tuple[Path, str]]:
+    """The repository and commit that carry Outcomes to a host. `tern plugin install`
+    leaves plain files, so those become a commit in a temporary repository: the same
+    files always make the same commit, which is how a rerun sees nothing changed."""
+    if _is_checkout(source):
+        yield source, _git(source, "rev-parse", "HEAD")
+        return
+    with tempfile.TemporaryDirectory(prefix="outcomes-send-") as tmp:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update({"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        for who in ("AUTHOR", "COMMITTER"):
+            env.update({f"GIT_{who}_NAME": "outcomes", f"GIT_{who}_EMAIL": "outcomes@local",
+                        f"GIT_{who}_DATE": "2000-01-01T00:00:00Z"})
+        repo = Path(tmp)
+        _git(repo, "init", "-q", env=env)
+        files = (f"--git-dir={repo / '.git'}", "--work-tree=.")
+        _git(source, *files, "add", "-A", "--", ".", ":!.tern-origin.json", env=env)
+        tree = _git(source, *files, "write-tree", env=env)
+        yield repo, _git(repo, "commit-tree", tree, "-m", "Outcomes as installed through Tern", env=env)
+
+
 def push_outcomes_code(transport: Transport, ctx: HostContext, *, source_repo: Path) -> Tuple[str, str]:
-    head = _git(source_repo, "rev-parse", "HEAD")
+    with _code_to_send(source_repo) as (repo, head):
+        return _push_code(transport, ctx, repo, head)
+
+
+def _push_code(transport: Transport, ctx: HostContext, repo: Path, head: str) -> Tuple[str, str]:
     prep = transport.run(_CODE_PREP_SCRIPT, timeout=60)
     if not prep.ok:
         raise StepFailed(f"Could not prepare ~/{OUTCOMES_REL} on {ctx.host}: {prep.error}")
     info = _fields(prep.stdout)
     updated = info.get("head") != head
     if updated:
-        pushed = transport.push(source_repo, [f"+{head}:refs/heads/{info.get('branch') or 'main'}"], OUTCOMES_REL)
+        pushed = transport.push(repo, [f"+{head}:refs/heads/{info.get('branch') or 'main'}"], OUTCOMES_REL)
         if not pushed.ok:
             raise StepFailed(
                 f"Could not update Outcomes on {ctx.host} ({pushed.error}). "
@@ -1552,7 +1586,7 @@ def _run_steps(report: Dict[str, Any], actions: List[Tuple[str, Action]], emit: 
 
 
 def _dry_add(host: str, source_repo: Path) -> List[Tuple[str, Action]]:
-    head = _git(source_repo, "rev-parse", "HEAD", check=False)[:12] or "HEAD"
+    head = _git(source_repo, "rev-parse", "HEAD")[:12] if _is_checkout(source_repo) else "as installed here"
     plan = [
         ("reach", f"would check that your ssh gets into {host}"),
         ("tern-host", f"would run `tern remote setup {host}` unless `tern remote hosts` lists it"),

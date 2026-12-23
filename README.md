@@ -79,7 +79,7 @@ outcomes project pull
 
 **What readers see.** Anyone who can read the repository can read what you push: steps with their strategy, tactic, notes and verdicts. How your agents ran stays on your own machines: checkpoints, context packs, session and pane ids, local folders, and which machine a step continued on. Your own wording is not filtered, so read the preview.
 
-**Updating.** Installed through Tern: `tern plugin install github.com/open-horizon-labs/outcomes --force`. Running from a checkout: `git pull`, then `tern plugin reload outcomes`. For a machine Outcomes set up over SSH, update your own checkout, then run `outcomes swarm add HOST` from it; Tern refuses `--force` there because the plugin is linked.
+**Updating.** Installed through Tern: `tern plugin install github.com/open-horizon-labs/outcomes --force`. Running from a checkout: `git pull`, then `tern plugin reload outcomes`. For a machine Outcomes set up over SSH, update this computer, then run `outcomes swarm add HOST`; Tern refuses `--force` there because the plugin is linked.
 
 **Upgrading from 0.6.1 or earlier.** Those versions published how your agents ran, too. If you pushed a tree with one, update every machine, then run `outcomes project push --replace-history` to leave only the current outcomes on the remote. GitHub can keep serving old commits to anyone who has their exact id.
 
@@ -87,7 +87,7 @@ outcomes project pull
 
 **Where trees live.** A project's tree is in its repository at `refs/outcomes/tree`, separate from code branches and tags. After every change it is also saved to `~/.outcomes/copies`: if you delete the checkout, run `outcomes project init` in a new one to bring its outcomes back, unpublished steps included.
 
-**Another machine.** To hand an active step to another machine over SSH, pick **Continue on …** in the step menu or run `outcomes continue STEP_ID --on studio`. Outcomes syncs the tree, uncommitted work, and conversation, then opens the agent on the remote host. For now this works only when Outcomes runs from a Git checkout, not from the copy `tern plugin install` makes.
+**Another machine.** To hand an active step to another machine over SSH, pick **Continue on …** in the step menu or run `outcomes continue STEP_ID --on studio`. Outcomes syncs the tree, uncommitted work, and conversation, then opens the agent on the remote host.
 
 ## Custom integrations
 

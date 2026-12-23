@@ -367,6 +367,33 @@ class ContinueTests(unittest.TestCase):
         self.assertEqual(status, "skipped", detail)
         self.assertEqual((self.home / "omp-calls.log").read_text().count("plugin link"), 1)
 
+    def test_a_copy_installed_through_tern_is_sent_and_nothing_around_it(self) -> None:
+        install_fake(self.home, "omp", FAKE_OMP)
+        ctx = HostContext("z", home=str(self.home))
+        there = self.home / ".local" / "share" / "outcomes"
+        # The host already has a version that came from a checkout.
+        push_outcomes_code(self.transport, ctx, source_repo=self.source)
+
+        # Tern leaves plain files, here inside somebody's dotfiles repository.
+        dotfiles = self.root / "dotfiles"
+        installed = dotfiles / "tern" / "plugins" / "outcomes"
+        shutil.copytree(self.source, installed, ignore=shutil.ignore_patterns(".git"))
+        (installed / ".tern-origin.json").write_text("{}")
+        (installed / "cli" / "new.py").write_text("# newer\n")
+        (dotfiles / "secret").write_text("private\n")
+        subprocess.run(["git", "init", "-q", "-b", "main", str(dotfiles)], check=True, env=GIT_ENV)
+        git(dotfiles, "add", "-A")
+        git(dotfiles, "commit", "-q", "-m", "dotfiles")
+
+        status, detail = push_outcomes_code(self.transport, ctx, source_repo=installed)
+        self.assertEqual(status, "done", detail)
+        self.assertEqual(git(there, "status", "--porcelain"), "")
+        sent = set(git(there, "ls-files").splitlines())
+        self.assertEqual(sent, set(git(self.source, "ls-files").splitlines()) | {"cli/new.py"})
+
+        status, detail = push_outcomes_code(self.transport, ctx, source_repo=installed)
+        self.assertEqual(status, "skipped", detail)
+
     # -- e. the tree ---------------------------------------------------------
 
     def test_store_sync_keeps_work_from_both_sides(self) -> None:
