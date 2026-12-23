@@ -8,7 +8,7 @@ Track coding-agent work by goal in a Git-backed Strategy & Tactics tree. Inside 
 
 ## Get started
 
-Requires [Tern](https://build.stencil.so/tern) (free), [`omp`](https://github.com/can1357/oh-my-pi), Python 3.9+, and Git.
+Requires [Tern](https://build.stencil.so/tern) 1.0.2 or later (free), [`omp`](https://github.com/can1357/oh-my-pi), Python 3.9+, and Git.
 
 Install the plugin in Tern (or paste `github.com/open-horizon-labs/outcomes` into **Preferences › Plugins**):
 

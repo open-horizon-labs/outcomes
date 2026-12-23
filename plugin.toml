@@ -3,8 +3,12 @@ id = "outcomes"
 name = "Outcomes"
 version = "0.6.1"
 description = "Spatial Strategy & Tactic tree and agent workspace for Tern."
+icon = "outcomes"
 service = "tern-plugin/host.luau"
 window = "tern-plugin/window.luau"
+
+[icons]
+outcomes = "tern-plugin/icon.svg"
 
 [ui.main]
 entry = "tern-plugin/ui.luau"
@@ -13,7 +17,7 @@ styles = ["tern-plugin/pane.css"]
 [[blocks]]
 id = "tree"
 title = "Outcomes"
-icon = "target"
+icon = "outcomes"
 ui = "main"
 
 [[lenses]]

@@ -26,11 +26,47 @@ end
 tern.command({
 	id = "open",
 	title = "Open Outcomes S&T Tree",
-	icon = "target",
+	icon = "outcomes",
 	run = function(cx)
 		cx:new_block("outcomes.tree", { focusedFolder(cx) }, "beside")
 	end,
 })
+
+-- Tern (1.0.2) draws every plugin block on tabs as a plain shell and offers no icon for
+-- one block, so the panes that show Outcomes are given the plugin's icon by their ids.
+local marked = ""
+local function markTabs(cx)
+	local ids = {}
+	for _, pane in cx.session:panes() do
+		if pane.block == "outcomes.tree" then
+			table.insert(ids, tostring(pane.pane))
+		end
+	end
+	table.sort(ids)
+	local now = table.concat(ids, " ")
+	if now == marked then return end
+	local ok, svg = pcall(tern.fs.read, tern.plugin.dir .. "/tern-plugin/icon.svg")
+	if not ok then return end
+	marked = now
+	local function image(source: string): string
+		local data = string.gsub(source, "[^%w ]", function(c) return string.format("%%%02X", string.byte(c)) end)
+		return "url(\"data:image/svg+xml," .. data .. "\")"
+	end
+	local mask = image(svg) .. " center / contain no-repeat"
+	local tile = image((string.gsub(svg, "currentColor", "white"))) .. " center / 68% no-repeat #17191e"
+	local rules = {}
+	for _, id in ids do
+		-- Text-only tabs draw a flat symbol in the text's color, the others an app tile.
+		local face = string.format(".tn-face[data-pane='%s'] svg.ico", id)
+		local card = string.format(".tn-dk-c[data-pane='%s']", id)
+		table.insert(rules, face .. " { background: currentColor; -webkit-mask: " .. mask .. "; mask: " .. mask .. "; }")
+		table.insert(rules, face .. " > * { visibility: hidden; }")
+		table.insert(rules, card .. " { background: " .. tile .. "; border-radius: 24%; }")
+		table.insert(rules, card .. " svg.ico { visibility: hidden; }")
+	end
+	tern.css("tabs", table.concat(rules, "\n"))
+end
+tern.on("focus", function(_, cx) markTabs(cx) end) -- a new pane takes the focus
 
 -- Only the window knows which peers are connected. Publish observations to its
 -- local tree blocks, never as registrations or command targets.
@@ -67,6 +103,7 @@ end
 
 local function pollWorkers(cx)
 	tern.timer(4500, pollWorkers)
+	markTabs(cx)
 	round += 1
 	local turn = round
 	local started = tern.now()
@@ -138,7 +175,7 @@ tern.timer(300, pollWorkers)
 tern.command({
 	id = "check-workers",
 	title = "Check worker visibility",
-	icon = "target",
+	icon = "eye",
 	run = function(cx)
 		local cli, store = resolvePaths()
 		tern.process.run({ "python3", "-B", cli, "--store", store, "--json", "worker-scope" },
@@ -200,12 +237,12 @@ tern.command({
 	icon = "plus",
 	run = function(cx)
 		local cli, folder = resolvePaths(), focusedFolder(cx)
-		cx:prompt({ placeholder = "Step title…", icon = "target", action = "next" }):next(function(title, err, wcx)
+		cx:prompt({ placeholder = "Step title…", icon = "tree", action = "next" }):next(function(title, err, wcx)
 			if err or not title or title == "" then
 				return
 			end
 			local nextCx = wcx or cx
-			nextCx:prompt({ placeholder = "Strategy: what objective and why? (optional)", icon = "target", action = "next" }):next(function(strategy, serr, scx)
+			nextCx:prompt({ placeholder = "Strategy: what objective and why? (optional)", icon = "tree", action = "next" }):next(function(strategy, serr, scx)
 				local tacticCx = scx or nextCx
 				tacticCx:prompt({ placeholder = "Tactic: how will you advance this strategy? (optional)", icon = "git-branch", action = "create" }):next(function(tactic, terr, tcx)
 					local argv = { "python3", cli, "add", title }
