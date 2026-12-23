@@ -1,0 +1,34 @@
+{
+  "adversarialChecks": [
+    {
+      "at": "2026-12-23T20:42:34Z",
+      "id": "5b0accc9",
+      "kind": "dissent",
+      "stage": "aim",
+      "summary": "Keep the tree's responsibilities and do not move any to issues; issues are for people without the CLI, joined to steps by references only, and built when a first real issue needs it rather than now.",
+      "verdict": "ADJUST"
+    }
+  ],
+  "capabilityTags": [],
+  "conceptRefs": [],
+  "createdAt": "2026-12-23T20:42:34Z",
+  "depth": 1,
+  "disposition": "candidate",
+  "id": "a-step-and-the-github-issues-it-answ-9943c5",
+  "invalidationSignal": "Three months on, no step carries an issue reference, or people ask for issue state to move steps.",
+  "necessity": "",
+  "notes": [],
+  "ohStage": "aim",
+  "owner": "muness",
+  "parallelAssumption": "Not moving notes, proposals or small steps into issues: an issue comment is public the moment it is written, needs the network, and gives every step two places that say whether it is done.",
+  "parentId": "outcome-driven-ui-a911b5",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "active",
+  "strategy": "People who do not run the outcomes CLI ask for work and follow it through GitHub issues. Someone reading a step should see which issues it answers, and someone holding an issue number should find the steps that answer it, without either side copying the other's state.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "A list of owner/repo#N references on the step (many steps may name one issue, one step may name many), shown in the context pack, the record and the pane. Issue state is read from GitHub when shown, never stored or synced. Nothing is written to GitHub. Build it when the first step answers a real issue.",
+  "title": "A step and the GitHub issues it answers point at each other",
+  "updatedAt": "2026-12-23T20:42:34Z"
+}

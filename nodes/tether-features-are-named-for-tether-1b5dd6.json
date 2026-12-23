@@ -1,0 +1,54 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-23T16:11:48Z",
+  "depth": 1,
+  "disposition": "provisional",
+  "id": "tether-features-are-named-for-tether-1b5dd6",
+  "invalidationSignal": "",
+  "necessity": "",
+  "notes": [
+    {
+      "at": "2026-12-23T16:11:48Z",
+      "id": "d38699b8f3",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "i think things that need tether should be explicitly named tether-swarm and ideally only available in tether enabled setups"
+    },
+    {
+      "at": "2026-12-23T16:11:49Z",
+      "id": "b67fc15d41",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Built and committed locally, not pushed or released. Checked: 140 tests, the real commands on a computer with Tether, and a home without it. A swarm.key file was rejected as the sign of Tether because tether-9950x runs Tether without one."
+    },
+    {
+      "at": "2026-12-23T16:19:45Z",
+      "id": "4f009ab457",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Released in v0.8.0 (38b79ac). CI passed; a clean Tern install was checked with and without Tether. 'tether-swarm move' was checked against a stand-in Tether only."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "",
+  "parentId": "outcome-driven-ui-a911b5",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Someone without Tether never meets a command they cannot use, and someone with it can tell which commands move work through Tether and which only need SSH.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "Put the Tether commands under 'outcomes tether-swarm' and offer them only where wm3's Tether service is installed or WMMM_TETHER is set.",
+  "title": "Tether features are named for Tether and appear only where it is set up",
+  "updatedAt": "2026-12-23T16:19:46Z"
+}

@@ -1,0 +1,53 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space"
+  ],
+  "conceptRefs": [],
+  "createdAt": "2026-12-23T08:40:14Z",
+  "depth": 2,
+  "disposition": "provisional",
+  "id": "outcomes-panels-are-recognisable-by--e0477a",
+  "invalidationSignal": "",
+  "necessity": "",
+  "notes": [
+    {
+      "at": "2026-12-23T08:40:15Z",
+      "id": "af30cfd559",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Desktop built and checked in top and side tabs, dark and light; terminals keep their icon. The phone still shows Tern's icon: Tern 1.0.2 treats every plugin block as a plain shell there. A report to Tern is drafted for the owner to send."
+    },
+    {
+      "at": "2026-12-23T08:43:24Z",
+      "id": "627b13f4f2",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Phone: a stylesheet in the plugin's manifest travels to attached devices and matches our panels by their label, so nothing is installed on the phone. Checked in Tern's phone emulation with the desktop code switched off; not yet seen on a real iPhone."
+    },
+    {
+      "at": "2026-12-23T08:47:52Z",
+      "id": "f66ef540d7",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Seen working on the owner's iPhone. Released in v0.7.0."
+    }
+  ],
+  "ohStage": "execute",
+  "owner": "muness",
+  "parallelAssumption": "",
+  "parentId": "tern-outcomes-block-omp-overlay-f68ab1",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "done",
+  "strategy": "Someone with several agents and panels open finds the Outcomes panel at a glance, on the desktop and on the phone, instead of seeing Tern's generic icon.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "The plugin brings its own icon and gives it to Outcomes panes on desktop tabs. The phone needs Tern to use the icon a block declares.",
+  "title": "Outcomes panels are recognisable by their own icon",
+  "updatedAt": "2026-12-23T08:47:52Z"
+}

@@ -21,6 +21,13 @@
       "source": "pc-plugin",
       "stance": "note",
       "text": "Built and committed. Checked by driving the real omp extension: a new conversation and another repository's agent in a reused tab start without the old step; fork and resume keep it; a helper leaves its parent's tab alone. The same check fails on the previous commit. Not covered: an agent's shell keeps the tree it was opened with after it is moved to a step in another tree."
+    },
+    {
+      "at": "2026-12-23T08:33:37Z",
+      "id": "b33be7ea6a",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Shipped to main in 3a0c1b4, CI passed."
     }
   ],
   "ohStage": "execute",
@@ -29,11 +36,11 @@
   "parentId": "work-lands-in-the-tree-it-belongs-to-4c6040",
   "repos": [],
   "reviewTrigger": "",
-  "status": "active",
+  "status": "done",
   "strategy": "Work stays with the step and tree it started in when its tab is reused, its conversation is resumed, a helper takes part of it, or a panel hands it over, because nobody re-checks at every move.",
   "sufficiency": "",
   "sufficiencyGroup": "belonging",
   "tactic": "Whoever hands work on says which tree and step it belongs to, and that beats any clue from the tab, folder or shell.",
   "title": "A conversation keeps its step and tree wherever it goes",
-  "updatedAt": "2026-12-23T02:17:03Z"
+  "updatedAt": "2026-12-23T08:33:37Z"
 }

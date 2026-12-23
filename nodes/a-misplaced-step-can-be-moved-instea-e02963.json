@@ -28,6 +28,13 @@
       "source": "pc-plugin",
       "stance": "note",
       "text": "Built, not committed: edit with a parent moves the step and its whole branch, leaves the old group, and refuses a place under itself; also in the omp tool. Agents are told to move, never archive and recreate."
+    },
+    {
+      "at": "2026-12-23T08:33:37Z",
+      "id": "9281fcaa5e",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Shipped to main in 3a0c1b4, CI passed."
     }
   ],
   "ohStage": "execute",
@@ -36,11 +43,11 @@
   "parentId": "work-lands-in-the-tree-it-belongs-to-4c6040",
   "repos": [],
   "reviewTrigger": "",
-  "status": "active",
+  "status": "done",
   "strategy": "When a step is put in the wrong place, it can be corrected with its history, sub-steps and notes intact. Before, a step's place was fixed when it was added, so the only correction was to archive it and create it again: an agent just left 13 hidden duplicates behind that way.",
   "sufficiency": "",
   "sufficiencyGroup": "belonging",
   "tactic": "Let a step, with everything below it, be moved under another step or to the top of the same tree. Moving to another tree is a separate question.",
   "title": "A misplaced step can be moved instead of copied and hidden",
-  "updatedAt": "2026-12-23T02:09:14Z"
+  "updatedAt": "2026-12-23T08:33:37Z"
 }

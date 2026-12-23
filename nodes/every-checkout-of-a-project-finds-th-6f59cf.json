@@ -21,6 +21,13 @@
       "source": "pc-plugin",
       "stance": "note",
       "text": "Built and committed: found by the project's origin. 23 of 23 real checkouts find their tree, 4 before. A fork whose origin differs is not matched."
+    },
+    {
+      "at": "2026-12-23T08:33:37Z",
+      "id": "db4ce0672c",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Shipped to main in 3a0c1b4, CI passed."
     }
   ],
   "ohStage": "execute",
@@ -29,11 +36,11 @@
   "parentId": "work-lands-in-the-tree-it-belongs-to-4c6040",
   "repos": [],
   "reviewTrigger": "",
-  "status": "active",
+  "status": "done",
   "strategy": "Work done in a second clone or a separate checkout reaches the project's existing tree, or is told that one exists, so a project never ends up with two.",
   "sufficiency": "",
   "sufficiencyGroup": "belonging",
   "tactic": "A tree is recognised by what it is, not by the folder it was found in.",
   "title": "Every checkout of a project finds the same tree",
-  "updatedAt": "2026-12-23T02:17:03Z"
+  "updatedAt": "2026-12-23T08:33:37Z"
 }

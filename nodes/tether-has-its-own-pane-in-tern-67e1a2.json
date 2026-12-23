@@ -1,0 +1,31 @@
+{
+  "capabilityTags": [],
+  "conceptRefs": [],
+  "createdAt": "2026-12-23T21:23:01Z",
+  "depth": 1,
+  "disposition": "candidate",
+  "id": "tether-has-its-own-pane-in-tern-67e1a2",
+  "invalidationSignal": "The step menu row turns out to be all anyone uses.",
+  "necessity": "",
+  "notes": [],
+  "ohStage": "aim",
+  "owner": "muness",
+  "parallelAssumption": "",
+  "parentId": "outcome-driven-ui-a911b5",
+  "repos": [
+    {
+      "branch": "",
+      "name": "wm3",
+      "origin": "https://github.com/open-horizon-labs/wm3.git",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "active",
+  "strategy": "Someone in Tern who wants to know which machines there are, where each chat runs, and whether a machine is signed in, should see it in one place and act on it there, the way the wm\u00b3 pane shows the map. Today the only Tether control in Tern is a row in the Outcomes step menu.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "A Tether plugin for Tern, built like the wm\u00b3 pane: peers and their state, chats by machine, move and sign-in as actions. The Outcomes pane keeps only the link from a step to its chat's machine.",
+  "title": "Tether has its own pane in Tern",
+  "updatedAt": "2026-12-23T21:23:01Z"
+}

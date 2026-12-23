@@ -28,6 +28,20 @@
       "source": "pc-plugin",
       "stance": "note",
       "text": "Not covered: written text is not filtered, so a preview has to be read. Nothing notices when a repository's audience widens, for example private to public. Questions waiting on the owner are kept in checkpoints, so readers do not see them."
+    },
+    {
+      "at": "2026-12-23T08:33:36Z",
+      "id": "8daa905e8f",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Yes: push the code and replace the public history."
+    },
+    {
+      "at": "2026-12-23T08:33:36Z",
+      "id": "5296f106a8",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Shipped in 4202457, CI passed. Public history replaced: a fresh fetch finds one commit and no trace fields. GitHub still serves the old commit to anyone with its exact id. Machines on 0.6.1 or older must be updated before they run project push."
     }
   ],
   "ohStage": "execute",
@@ -36,11 +50,11 @@
   "parentId": "work-lands-in-the-tree-it-belongs-to-4c6040",
   "repos": [],
   "reviewTrigger": "",
-  "status": "active",
+  "status": "done",
   "strategy": "The people who can read a tree see the reasoning written for them, and the owner knows who gains sight of what beforehand, because a published note cannot be taken back.",
   "sufficiency": "",
   "sufficiencyGroup": "kept-and-readable",
   "tactic": "Keep written steps and notes apart from captured traces such as reply lines, folders, machines and session ids, and ask again when readers or visible text widen.",
   "title": "Readers get what was written for them, not traces of how agents ran",
-  "updatedAt": "2026-12-23T08:24:14Z"
+  "updatedAt": "2026-12-23T08:33:37Z"
 }

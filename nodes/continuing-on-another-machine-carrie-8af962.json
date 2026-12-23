@@ -21,6 +21,20 @@
       "source": "pc-plugin",
       "stance": "note",
       "text": "Built and committed: different trees are refused with nothing changed on either side, unless the user says they are the same work. Checked with local stand-ins for the other machine, not over SSH. Still open: a project's tree sent to a machine with no tree becomes that machine's computer-wide tree."
+    },
+    {
+      "at": "2026-12-23T14:53:41Z",
+      "id": "6bfa6e1dd1",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Outcomes 0.7.0 (b9208f9) is now on tether-9950x and artium-codex-vm, updated over real SSH with 'swarm add' from 0.5.0. The trees on both were left unchanged. Not checked yet: 'swarm continue' of a step over SSH."
+    },
+    {
+      "at": "2026-12-23T16:06:06Z",
+      "id": "9eeedf64e4",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "v0.7.1 fixes setting up another machine from a copy installed through Tern, which failed in 0.7.0 and earlier. Checked by updating tether-9950x over SSH from such a copy. Still not checked: 'swarm continue' of a step over SSH."
     }
   ],
   "ohStage": "execute",
@@ -35,5 +49,5 @@
   "sufficiencyGroup": "belonging",
   "tactic": "The other machine is told which tree is coming and refuses to combine it with a different one.",
   "title": "Continuing on another machine carries one tree and never mixes in another",
-  "updatedAt": "2026-12-23T02:17:03Z"
+  "updatedAt": "2026-12-23T16:06:06Z"
 }

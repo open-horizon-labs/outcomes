@@ -1,0 +1,71 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "conceptRefs": [
+    "outcomes",
+    "wm3-tether"
+  ],
+  "createdAt": "2026-12-23T21:01:48Z",
+  "depth": 1,
+  "disposition": "selected",
+  "id": "outcomes-leaves-machines-to-tether-e3ce0c",
+  "invalidationSignal": "We find ourselves re-adding SSH setup or sign-in to Outcomes because Tether cannot be installed where a step has to run.",
+  "necessity": "Two systems each kept machines, sign-ins and session moves; the copy in Outcomes was never the intent.",
+  "notes": [
+    {
+      "at": "2026-12-23T21:01:48Z",
+      "id": "bf3736dd84",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "we can remove swarming and require Tether for it. I like the proposed split."
+    },
+    {
+      "at": "2026-12-23T21:14:57Z",
+      "id": "ecd576b8d4",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Built, not committed. Removed: swarm machines/add/continue/sign-in/pair, the short continue, remote.py's SSH code, signin.py and their tests. Kept the tree merge as treemerge.py. The step menu in Tern now lists Tether peers and asks Tether for the move. Checked: 95 Python tests pass, the three Tern pane tests pass, and a headless run of the pane showed the Move row, the tether-swarm move call and the Running on pill."
+    },
+    {
+      "at": "2026-12-23T21:14:57Z",
+      "id": "05111f680e",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Left as it was: tether-swarm keeps its name (Tether features are named for Tether), and dispatch-plan still plans SSH runs by capability tag. Open: whether dispatch-plan goes too, and a version number for the release."
+    },
+    {
+      "at": "2026-12-23T21:23:01Z",
+      "id": "24d1a9b2e0",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "yeah, remove dispatch-plan too. then commit and push. also, the stuff we need from Tether we can add. it's our repo too! interoperability is desirable too and we may want a Tether Tern plugin (we already did the wm3 after all)"
+    },
+    {
+      "at": "2026-12-23T21:23:01Z",
+      "id": "eba7553dc8",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "dispatch-plan removed as well. Committed as bd29cab: 94 Python tests pass, no new lint findings. The capability tags on steps stay; nothing reads them to place work any more."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "Not a separate open machines package: that would keep a second machine layer alive beside Tether's.",
+  "parentId": "outcome-driven-ui-a911b5",
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "active",
+  "strategy": "Outcomes answers what we intend and why; Tether answers where it is running. Someone who wants to keep going on a step on another machine uses Tether, and Outcomes stops keeping its own list of machines, its own way of setting them up, signing them in and carrying work to them. One place to look for machines, and a tree tool about 40% smaller.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "Remove the swarm commands (machines, add, continue, sign-in, pair), the SSH carrying code and the sign-in code from Outcomes. Keep what the tree itself needs (merging two copies of a tree). Moving a step's conversation goes through Tether's move and says so when Tether is not there.",
+  "title": "Outcomes leaves machines to Tether",
+  "updatedAt": "2026-12-23T21:23:01Z"
+}
