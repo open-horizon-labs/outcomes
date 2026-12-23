@@ -11,7 +11,7 @@ import os
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from .copies import TREE_REF, keep_copy, origin_address, saved_copy
+from .copies import TREE_REF, origin_address, saved_copy
 from .remote import StepFailed, _different_work, _git, _git_ok, _save_uncommitted, merge_store
 from .store import OutcomeStore
 
@@ -179,8 +179,9 @@ def start(path: Path, *, home: Optional[Path] = None, adopt: Optional[Path] = No
                 raise ProjectError(f"{TREE_REF} is not an Outcomes tree.")
         elif _is_tree(repo, _LEGACY):
             _git(repo, "worktree", "add", "-q", str(dest), "outcomes")
-            _migrate(OutcomeStore(dest))
-            keep_copy(dest)
+            store = OutcomeStore(dest)
+            _migrate(store)
+            store.keep_copy()
             return how, dest
         elif saved and not origin_address(repo):
             raise ProjectError(f"A repository that was at {repo} before kept outcomes, and their copy is in {saved}. This one has "
@@ -204,7 +205,7 @@ def start(path: Path, *, home: Optional[Path] = None, adopt: Optional[Path] = No
                 first = _git(dest, "commit-tree", _git(dest, "write-tree"), "-m", "Initialize outcomes store")
                 _git(dest, "update-ref", "--no-deref", "HEAD", first)
                 _link(dest)
-                keep_copy(dest)
+                OutcomeStore(dest).keep_copy()
                 return "new", dest
             _git(repo, "update-ref", TREE_REF, tree or legacy, "")
             how = "cloned"
@@ -218,7 +219,7 @@ def start(path: Path, *, home: Optional[Path] = None, adopt: Optional[Path] = No
             if not _different_work(dest, _COPY_REF):
                 merge_store(OutcomeStore(dest), _COPY_REF, "the saved copy")
             _git(repo, "update-ref", "-d", _COPY_REF)
-        keep_copy(dest)
+        OutcomeStore(dest).keep_copy()
     except StepFailed as exc:
         raise ProjectError(str(exc)) from exc
     return how, dest
@@ -274,6 +275,7 @@ def share(store_dir: Path, *, push: bool = True, publish: bool = False, remote: 
         with store.exclusive():
             _migrate(store)
             _save_uncommitted(store_dir)
+            store.keep_copy()
             before = _git(store_dir, "rev-parse", "HEAD")
             if theirs:
                 merge_store(store, theirs, "the remote")

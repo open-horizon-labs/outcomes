@@ -11,12 +11,11 @@ Storage layout inside the Outcome Store repo:
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import json
 import os
 import re
 import subprocess
-import tempfile
+import sys
 import threading
 import time
 import uuid
@@ -24,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
-from .copies import keep_copy
+from .copies import copy_is_current, save_copy
 
 try:  # POSIX; the lock that keeps two processes from taking one request is skipped elsewhere
     import fcntl
@@ -216,9 +215,12 @@ class OutcomeStore:
             depth = getattr(self, "_exclusive_depth", 0)
             fd = None
             if depth == 0 and fcntl is not None:
-                # Beside the tree, not in it: the tree is a git repository that is shared.
-                name = "outcomes-" + hashlib.sha1(str(self.root).encode("utf-8")).hexdigest()[:16] + ".lock"
-                fd = os.open(os.path.join(tempfile.gettempdir(), name), os.O_CREAT | os.O_RDWR, 0o600)
+                path = self._lock_path()
+                try:
+                    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+                except FileNotFoundError as exc:
+                    raise OutcomeError(f"The repository that holds the tree at {self.root} is gone ({path.parent}). Run "
+                                       "`outcomes project init` in a checkout of the project to bring its copy back.") from exc
                 fcntl.flock(fd, fcntl.LOCK_EX)
             self._exclusive_depth = depth + 1
             try:
@@ -227,6 +229,28 @@ class OutcomeStore:
                 self._exclusive_depth = depth
                 if fd is not None:
                     os.close(fd)
+
+    def _lock_path(self) -> Path:
+        """In the tree's git directory: the same file for every process whatever its
+        environment, and never part of the tree, which is shared."""
+        git = self.root / ".git"
+        if git.is_file():  # a linked worktree: "gitdir: PATH"
+            git = self.root / git.read_text(encoding="utf-8").removeprefix("gitdir:").strip()
+        return (git if git != self.root / ".git" or git.is_dir() else self.root) / "outcomes.lock"
+
+    def save_copy(self) -> str:
+        """Bring the tree's second copy up to date. Returns "" when it is, else why not.
+        Waits for other writers only when there is something to copy."""
+        if copy_is_current(self.root):
+            return ""
+        with self.exclusive():
+            return save_copy(self.root)
+
+    def keep_copy(self) -> None:
+        """After a commit. The change itself is recorded, so a failed copy is a warning."""
+        problem = self.save_copy()
+        if problem:
+            print(f"warning: {problem}", file=sys.stderr)
 
     def revision(self) -> int:
         with self._lock:
@@ -254,7 +278,7 @@ class OutcomeStore:
             status = _git(self.root, "status", "--porcelain", check=False).stdout.strip()
             if status:
                 _git(self.root, "commit", "-m", message, check=False)
-            keep_copy(self.root)
+            self.keep_copy()
         return nxt
 
     # -- Read helpers -----------------------------------------------------------

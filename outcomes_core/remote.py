@@ -36,7 +36,6 @@ from .hydration import (
     resolve_session_state,
     resolve_tern_bin,
 )
-from .copies import keep_copy
 from .store import OutcomeError, OutcomeStore
 
 OUTCOMES_REL = ".local/share/outcomes"
@@ -819,7 +818,6 @@ def _save_uncommitted(root: Path) -> None:
     if _git(root, "status", "--porcelain"):
         _git(root, "add", "-A")
         _git(root, "commit", "-q", "-m", "outcomes: save before sync")
-        keep_copy(root)
 
 
 def merge_store(store: OutcomeStore, theirs_ref: str, host: str) -> str:
@@ -833,7 +831,7 @@ def merge_store(store: OutcomeStore, theirs_ref: str, host: str) -> str:
         return "nothing new there"
     if _git_ok(root, "merge-base", "--is-ancestor", ours, theirs):
         _git(root, "merge", "-q", "--ff-only", theirs)
-        keep_copy(root)
+        store.keep_copy()
         return f"brought in {host}'s changes"
     base = _git(root, "merge-base", ours, theirs, check=False) or None
     changed_ours = set(_changed(root, base, ours))
@@ -871,7 +869,7 @@ def merge_store(store: OutcomeStore, theirs_ref: str, host: str) -> str:
             _git(root, "merge", "--abort", check=False)
             _git(root, "reset", "-q", "--hard", ours, check=False)
             raise
-    keep_copy(root)
+    store.keep_copy()
     return f"merged {host}'s changes with this machine's"
 
 
@@ -890,6 +888,7 @@ def sync_store(store: OutcomeStore, transport: Transport, ctx: HostContext, *, a
         raise StepFailed(f"The tree on this machine ({root}) is not kept in git, so it cannot be shared with {ctx.host}.")
     with store.exclusive():
         _save_uncommitted(root)
+        store.keep_copy()
     ref = f"refs/outcomes/hosts/{_host_slug(ctx.host)}"
     for attempt in range(attempts):
         prep = transport.run(_STORE_PREP_SCRIPT, timeout=60)
@@ -906,7 +905,8 @@ def sync_store(store: OutcomeStore, transport: Transport, ctx: HostContext, *, a
                 _git(root, "update-ref", "-d", ref)
                 raise StepFailed(f"{ctx.host} keeps a different outcomes tree in ~/{STORE_REL}, so nothing was combined. "
                                  "If both are the same work, run `outcomes swarm continue` once with --join.")
-            what = merge_store(store, ref, ctx.host)
+            with store.exclusive():  # what is compared must still be true when it is merged
+                what = merge_store(store, ref, ctx.host)
         local_head = _git(root, "rev-parse", "HEAD")
         count = len(store.list_nodes(include_archived=True))
         steps = f"{count} step{'' if count == 1 else 's'}"

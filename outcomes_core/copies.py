@@ -9,19 +9,12 @@ tree does not have, it is left alone and the difference is reported.
 
 from __future__ import annotations
 
-import contextlib
 import os
 import re
 import subprocess
-import sys
 from pathlib import Path
-from typing import Iterator, Optional
+from typing import Optional
 from urllib.parse import quote
-
-try:
-    import fcntl
-except ImportError:  # Windows
-    fcntl = None  # type: ignore[assignment]
 
 TREE_REF = "refs/outcomes/tree"
 
@@ -59,30 +52,24 @@ def saved_copy(checkout: Path, outcomes_home: Path) -> Optional[Path]:
     return copy if copy.is_dir() and _ask(copy, "rev-parse", "-q", "--verify", TREE_REF) else None
 
 
-@contextlib.contextmanager
-def _locked(copy: Path) -> Iterator[None]:
-    with open(copy.with_suffix(".lock"), "w", encoding="utf-8") as handle:
-        if fcntl is not None:
-            fcntl.flock(handle, fcntl.LOCK_EX)
-        yield
+def copy_is_current(root: Path) -> bool:
+    """A tree that is a repository of its own is in no checkout and needs no copy."""
+    if root.parent.name != "projects" or not (root / ".git").is_file():
+        return True
+    copy, head = _copy_path(root, root.parent.parent), _ask(root, "rev-parse", "HEAD")
+    return bool(head) and copy.is_dir() and _ask(copy, "rev-parse", "-q", "--verify", TREE_REF) == head
 
 
 def save_copy(root: Path) -> str:
-    """Bring the copy of the tree at `root` up to date. Returns "" when it is, else why not.
-    A tree that is a repository of its own is in no checkout and needs no copy."""
-    if root.parent.name != "projects" or not (root / ".git").is_file():
-        return ""
+    """Fetch the tree at `root` into its copy. Returns "" or why that failed. Called by
+    `OutcomeStore.save_copy`, whose lock keeps two of these from running at once."""
     copy = _copy_path(root, root.parent.parent)
-    head = _ask(root, "rev-parse", "HEAD")
-    if head and copy.is_dir() and _ask(copy, "rev-parse", "-q", "--verify", TREE_REF) == head:
-        return ""
     try:
         copy.parent.mkdir(parents=True, exist_ok=True)
-        with _locked(copy):
-            res = _run(copy.parent, "init", "-q", "--bare", str(copy)) if not (copy / "HEAD").exists() else None
-            if res is None or res.returncode == 0:
-                # Fetched from the copy's side: a push would run the project's own push hooks.
-                res = _run(copy, "fetch", "--no-tags", "--no-write-fetch-head", str(root), f"HEAD:{TREE_REF}")
+        res = _run(copy.parent, "init", "-q", "--bare", str(copy)) if not (copy / "HEAD").exists() else None
+        if res is None or res.returncode == 0:
+            # Fetched from the copy's side: a push would run the project's own push hooks.
+            res = _run(copy, "fetch", "--no-tags", "--no-write-fetch-head", str(root), f"HEAD:{TREE_REF}")
         why = "" if res.returncode == 0 else (res.stderr or res.stdout).strip()
         if "non-fast-forward" in why:
             why = "it holds steps this tree does not have"
@@ -90,10 +77,3 @@ def save_copy(root: Path) -> str:
     except OSError as exc:
         failed, why = True, str(exc)
     return f"The second copy of this tree is not up to date ({copy}): {why}" if failed else ""
-
-
-def keep_copy(root: Path) -> None:
-    """After a commit. The change itself is recorded, so a failed copy is a warning."""
-    problem = save_copy(root)
-    if problem:
-        print(f"warning: {problem}", file=sys.stderr)

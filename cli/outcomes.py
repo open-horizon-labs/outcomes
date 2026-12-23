@@ -50,7 +50,7 @@ from outcomes_core import record as step_record  # noqa: E402
 from outcomes_core.hydration import OUTCOMES_PANE_PROGRAM  # noqa: E402
 from outcomes_core.memory import earlier_decisions  # noqa: E402
 from outcomes_core.install import install  # noqa: E402
-from outcomes_core.copies import save_copy, saved_copy  # noqa: E402
+from outcomes_core.copies import saved_copy  # noqa: E402
 from outcomes_core.project import TREE_REF, ProjectError, adopt_machine_store, project_store, repository_id  # noqa: E402
 from outcomes_core.project import share as share_project  # noqa: E402
 from outcomes_core.project import start as start_project  # noqa: E402
@@ -172,10 +172,11 @@ def _project_cmd(args: argparse.Namespace) -> int:
             print(exc)
         return 0 if action == "status" else 1
     if action == "status":
-        count = len(OutcomeStore(store_dir).list_nodes(include_archived=True))
+        store = OutcomeStore(store_dir)
+        count = len(store.list_nodes(include_archived=True))
         print(f"This repository keeps its own outcomes: {count} step{'' if count == 1 else 's'} in {store_dir}. "
               f"`outcomes project push` shares them through {TREE_REF} on its remote.")
-        problem = save_copy(store_dir)
+        problem = store.save_copy()
         print(problem or f"A second copy is up to date in {saved_copy(store_dir, store_dir.parent.parent)}.")
         return 1 if problem else 0
     status, detail = share_project(store_dir, push=action == "push", publish=getattr(args, "publish", False))
@@ -1450,7 +1451,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             if args.json:
                 snap["now"] = time.time()
                 if not fast:
-                    snap["copyProblem"] = save_copy(store.root)
+                    snap["copyProblem"] = store.save_copy()
                 print(json.dumps(snap, indent=2))
             else:
                 print("\n".join(_format_tree_lines(snap)))

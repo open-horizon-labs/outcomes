@@ -12,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from outcomes_core.copies import save_copy, saved_copy  # noqa: E402
+from outcomes_core.copies import saved_copy  # noqa: E402
 from outcomes_core.project import TREE_REF, ProjectError, adopt_machine_store, project_store, share, start  # noqa: E402
 from outcomes_core.hydration import default_host_id  # noqa: E402
 from outcomes_core.remote import HostContext, LocalHomeTransport, record_note, sync_store  # noqa: E402
@@ -132,9 +132,9 @@ class ProjectStoreTests(unittest.TestCase):
         # A worktree opened for a step stays with the tree that holds the step.
         self.assertEqual(cli(self.repo, "project", "where", str(bound)).stdout.strip(), str(machine))
 
-    def cli(self, folder: Path, *args: str) -> subprocess.CompletedProcess:
+    def cli(self, folder: Path, *args: str, **extra: str) -> subprocess.CompletedProcess:
         env = {k: v for k, v in GIT_ENV.items() if not k.startswith("OUTCOMES_")}
-        env["HOME"] = str(self.home)
+        env.update(extra, HOME=str(self.home))
         tool = Path(__file__).resolve().parent.parent / "cli" / "outcomes.py"
         return subprocess.run([sys.executable, str(tool), *args], cwd=folder, env=env, capture_output=True, text=True)
 
@@ -173,8 +173,11 @@ class ProjectStoreTests(unittest.TestCase):
 
     def test_agents_writing_at_the_same_moment_all_get_recorded_and_copied(self) -> None:
         _, tree = start(self.repo, home=self.home)
+        temps = [self.root / f"tmp{n}" for n in range(12)]  # agents need not share a TMPDIR
+        for temp in temps:
+            temp.mkdir()
         with ThreadPoolExecutor(12) as pool:
-            done = list(pool.map(lambda n: self.cli(self.repo, "add", f"Step {n:02}"), range(12)))
+            done = list(pool.map(lambda n: self.cli(self.repo, "add", f"Step {n:02}", TMPDIR=str(temps[n])), range(12)))
         self.assertEqual([(r.returncode, r.stderr) for r in done], [(0, "")] * 12)
         self.assertEqual(self.titles(tree), [f"Step {n:02}" for n in range(12)])
         self.assertEqual(OutcomeStore(tree).revision(), 12)
@@ -189,12 +192,12 @@ class ProjectStoreTests(unittest.TestCase):
         copy = saved_copy(self.repo, self.home / ".outcomes")
         tip = git(copy, "rev-parse", TREE_REF)
         git(tree, "reset", "-q", "--hard", older)
-        self.assertIn("holds steps this tree does not have", save_copy(tree))
+        self.assertIn("holds steps this tree does not have", OutcomeStore(tree).save_copy())
         self.assertEqual(git(copy, "rev-parse", TREE_REF), tip)
         # Checking the tree out again brings in what only the copy had.
         shutil.rmtree(tree)
         how, tree = start(self.repo, home=self.home)
-        self.assertEqual((how, self.titles(tree), save_copy(tree)), ("attached", ["Only in the copy"], ""))
+        self.assertEqual((how, self.titles(tree), OutcomeStore(tree).save_copy()), ("attached", ["Only in the copy"], ""))
 
     def test_another_repository_at_the_same_path_does_not_get_the_old_notes(self) -> None:
         git(self.repo, "remote", "remove", "origin")
