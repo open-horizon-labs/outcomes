@@ -8,10 +8,6 @@
     "solution-space",
     "execute"
   ],
-  "conceptRefs": [
-    "outcomes",
-    "wm3-tether"
-  ],
   "createdAt": "2026-12-23T21:01:48Z",
   "depth": 1,
   "disposition": "selected",
@@ -122,6 +118,10 @@
   "owner": "muness",
   "parallelAssumption": "Not a separate open machines package: that would keep a second machine layer alive beside Tether's.",
   "parentId": "outcome-driven-ui-a911b5",
+  "refs": [
+    "concept:outcomes",
+    "concept:wm3-tether"
+  ],
   "repos": [],
   "reviewTrigger": "",
   "status": "done",

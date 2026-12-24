@@ -1,6 +1,5 @@
 {
   "capabilityTags": [],
-  "conceptRefs": [],
   "createdAt": "2026-12-21T19:53:39Z",
   "depth": 2,
   "disposition": "rejected",
@@ -20,6 +19,7 @@
   "owner": "muness",
   "parallelAssumption": "",
   "parentId": "a-step-moves-forward-without-typing--46b18d",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "active",

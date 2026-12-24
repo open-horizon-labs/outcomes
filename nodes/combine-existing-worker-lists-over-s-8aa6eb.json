@@ -1,6 +1,5 @@
 {
   "capabilityTags": [],
-  "conceptRefs": [],
   "createdAt": "2026-12-22T15:16:15Z",
   "depth": 3,
   "disposition": "rejected",
@@ -12,6 +11,7 @@
   "owner": "muness",
   "parallelAssumption": "Reuses existing ownership checks and host configuration. Requires working unattended SSH and a complete report.",
   "parentId": "read-live-worker-lists-from-configur-c62af8",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "active",

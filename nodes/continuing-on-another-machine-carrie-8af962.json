@@ -7,7 +7,6 @@
     "problem-weave",
     "solution-space"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-23T02:09:13Z",
   "depth": 2,
   "disposition": "selected",
@@ -41,6 +40,7 @@
   "owner": "muness",
   "parallelAssumption": "Assumes a machine can hold several trees side by side.",
   "parentId": "work-lands-in-the-tree-it-belongs-to-4c6040",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "active",

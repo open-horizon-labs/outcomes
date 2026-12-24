@@ -10,7 +10,6 @@
     "solution-space",
     "execute"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-20T13:40:01Z",
   "depth": 3,
   "disposition": "provisional",
@@ -30,6 +29,7 @@
   "owner": "muness",
   "parallelAssumption": "One live trial catches any real provider or path mismatch fast.",
   "parentId": "rollout-homelab-tether-peers",
+  "refs": [],
   "repos": [
     {
       "name": "wm3",

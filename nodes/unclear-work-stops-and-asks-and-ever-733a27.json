@@ -7,7 +7,6 @@
     "problem-weave",
     "solution-space"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-23T02:09:13Z",
   "depth": 2,
   "disposition": "selected",
@@ -27,6 +26,7 @@
   "owner": "muness",
   "parallelAssumption": "Asking is rare enough to be read; if most starts would ask, a stated default for that folder is needed instead.",
   "parentId": "work-lands-in-the-tree-it-belongs-to-4c6040",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "active",

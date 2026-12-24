@@ -1,6 +1,5 @@
 {
   "capabilityTags": [],
-  "conceptRefs": [],
   "createdAt": "2026-12-22T16:09:32Z",
   "depth": 3,
   "disposition": "deferred",
@@ -12,6 +11,7 @@
   "owner": "muness",
   "parallelAssumption": "It can reach a host without connecting a Tern window, but needs a compatible reporting CLI and independent SSH access; it is not a silent fallback.",
   "parentId": "read-live-worker-lists-from-configur-c62af8",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "active",

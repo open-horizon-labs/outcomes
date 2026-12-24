@@ -1,6 +1,5 @@
 {
   "capabilityTags": [],
-  "conceptRefs": [],
   "createdAt": "2026-12-20T01:18:02Z",
   "depth": 1,
   "disposition": "rejected",
@@ -12,6 +11,7 @@
   "owner": "muness",
   "parallelAssumption": "Incubating on Android first avoids doubling Swift+Java churn before schema settles",
   "parentId": "outcome-driven-ui-a911b5",
+  "refs": [],
   "repos": [
     {
       "branch": "",

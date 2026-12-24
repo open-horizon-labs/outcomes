@@ -1,6 +1,5 @@
 {
   "capabilityTags": [],
-  "conceptRefs": [],
   "createdAt": "2026-12-20T20:40:44Z",
   "depth": 0,
   "disposition": "provisional",
@@ -12,6 +11,7 @@
   "owner": "muness",
   "parallelAssumption": "",
   "parentId": null,
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "archived",

@@ -10,7 +10,6 @@
     "problem-weave",
     "solution-space"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-20T13:40:01Z",
   "depth": 2,
   "disposition": "candidate",
@@ -51,6 +50,7 @@
   "owner": "muness",
   "parallelAssumption": "Tailscale discovery + inline HTTP moves need no per-host BIND or rsync setup.",
   "parentId": "tether-swarm-coder-replacement",
+  "refs": [],
   "repos": [
     {
       "name": "wm3",

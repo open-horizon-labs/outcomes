@@ -7,7 +7,6 @@
     "problem-weave",
     "solution-space"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-23T02:09:13Z",
   "depth": 2,
   "disposition": "selected",
@@ -34,6 +33,7 @@
   "owner": "muness",
   "parallelAssumption": "One project with one audience is the lasting unit; one tree per repository is the usual case of it.",
   "parentId": "work-lands-in-the-tree-it-belongs-to-4c6040",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "done",

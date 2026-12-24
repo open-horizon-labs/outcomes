@@ -7,7 +7,6 @@
     "problem-weave",
     "solution-space"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-21T19:53:38Z",
   "depth": 2,
   "disposition": "selected",
@@ -41,6 +40,7 @@
   "owner": "muness",
   "parallelAssumption": "The session delivers it to itself, so nothing is typed into a terminal from outside and it works wherever the session runs, including other machines and the phone.",
   "parentId": "a-step-moves-forward-without-typing--46b18d",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "done",

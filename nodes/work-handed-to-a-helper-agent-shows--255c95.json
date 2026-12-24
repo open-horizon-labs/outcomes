@@ -8,9 +8,6 @@
     "solution-space",
     "execute"
   ],
-  "conceptRefs": [
-    "outcomes"
-  ],
   "createdAt": "2026-12-22T01:23:27Z",
   "depth": 1,
   "disposition": "selected",
@@ -72,6 +69,9 @@
   "owner": "muness",
   "parallelAssumption": "The existing worker source requires a live registered Tern pane and already handles the agent shown in the screenshot. Only the pane-less task evidence is missing. Reusing the row avoids duplicate UI; runtime evidence avoids a stuck parent-written mark. Validate the runtime source locally before changing a public API, persistence model, or cross-peer protocol.",
   "parentId": "outcome-driven-ui-a911b5",
+  "refs": [
+    "concept:outcomes"
+  ],
   "repos": [
     {
       "branch": "",

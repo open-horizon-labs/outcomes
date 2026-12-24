@@ -1,6 +1,5 @@
 {
   "capabilityTags": [],
-  "conceptRefs": [],
   "createdAt": "2026-12-23T02:09:14Z",
   "depth": 2,
   "disposition": "selected",
@@ -34,6 +33,7 @@
   "owner": "muness",
   "parallelAssumption": "Does not depend on the other steps, so it can go first.",
   "parentId": "work-lands-in-the-tree-it-belongs-to-4c6040",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "done",

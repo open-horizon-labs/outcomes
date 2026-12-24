@@ -17,9 +17,6 @@
     "problem-weave",
     "solution-space"
   ],
-  "conceptRefs": [
-    "outcomes"
-  ],
   "createdAt": "2026-12-23T01:55:27Z",
   "depth": 1,
   "disposition": "provisional",
@@ -228,6 +225,9 @@
   "owner": "muness",
   "parallelAssumption": "Every wrong-tree bug came from working the tree out from a place. Fixing places one by one leaves the next one; naming the tree but keeping it inside a checkout still loses it with that checkout. 4 of 23 real checkouts find their tree today; 23 of 23 would by origin.",
   "parentId": "outcome-driven-ui-a911b5",
+  "refs": [
+    "concept:outcomes"
+  ],
   "repos": [
     {
       "branch": "",

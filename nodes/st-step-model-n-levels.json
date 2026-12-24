@@ -8,7 +8,6 @@
     "solution-space",
     "execute"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-20T13:39:59Z",
   "depth": 2,
   "disposition": "selected",
@@ -20,6 +19,7 @@
   "owner": "muness",
   "parallelAssumption": "Fast 1-line capture plus inline editing keeps rigor without slowing capture.",
   "parentId": "st-core-and-context-packs",
+  "refs": [],
   "repos": [
     {
       "name": "outcomes",

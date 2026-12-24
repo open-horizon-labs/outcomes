@@ -1,6 +1,5 @@
 {
   "capabilityTags": [],
-  "conceptRefs": [],
   "createdAt": "2026-12-22T15:16:16Z",
   "depth": 3,
   "disposition": "deferred",
@@ -12,6 +11,7 @@
   "owner": "muness",
   "parallelAssumption": "Decision counts already exist. A separate attention surface would be cheaper than full presence only if workers without blockers do not matter.",
   "parentId": "read-live-worker-lists-from-configur-c62af8",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "active",

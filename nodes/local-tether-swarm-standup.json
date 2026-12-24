@@ -8,7 +8,6 @@
     "solution-space",
     "execute"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-20T13:40:01Z",
   "depth": 3,
   "disposition": "selected",
@@ -20,6 +19,7 @@
   "owner": "muness",
   "parallelAssumption": "Reuses existing wmmm-tether.service with zero extra daemon.",
   "parentId": "tether-npeer-core-upgrade",
+  "refs": [],
   "repos": [
     {
       "name": "wm3",

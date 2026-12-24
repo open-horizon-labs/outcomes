@@ -1,6 +1,5 @@
 {
   "capabilityTags": [],
-  "conceptRefs": [],
   "createdAt": "2026-12-22T15:12:49Z",
   "depth": 2,
   "disposition": "deferred",
@@ -12,6 +11,7 @@
   "owner": "muness",
   "parallelAssumption": "Makes the existing session/presence story authoritative and could support direct interaction or continuation if those become requirements.",
   "parentId": "work-handed-to-a-helper-agent-shows--255c95",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "active",

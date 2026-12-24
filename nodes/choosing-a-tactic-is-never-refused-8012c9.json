@@ -7,7 +7,6 @@
     "problem-weave",
     "solution-space"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-21T19:50:54Z",
   "depth": 1,
   "disposition": "provisional",
@@ -34,6 +33,7 @@
   "owner": "muness",
   "parallelAssumption": "",
   "parentId": "outcome-driven-ui-a911b5",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "done",

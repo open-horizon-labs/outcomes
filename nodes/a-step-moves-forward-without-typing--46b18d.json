@@ -8,7 +8,6 @@
     "solution-space",
     "execute"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-21T19:50:55Z",
   "depth": 1,
   "disposition": "provisional",
@@ -42,6 +41,7 @@
   "owner": "muness",
   "parallelAssumption": "Chosen over the pane typing into the tab (blind and Tern-only) and over a fresh headless agent per stage (loses the conversation). It is omp-only: other agents keep typing skill names.",
   "parentId": "outcome-driven-ui-a911b5",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "done",

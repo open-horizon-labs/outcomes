@@ -8,7 +8,6 @@
     "solution-space",
     "execute"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-20T13:40:00Z",
   "depth": 1,
   "disposition": "selected",
@@ -42,6 +41,7 @@
   "owner": "muness",
   "parallelAssumption": "Upgrading Tether keeps session migration, context packs, and proxying in one service.",
   "parentId": "outcome-driven-ui-a911b5",
+  "refs": [],
   "repos": [
     {
       "name": "wm3",

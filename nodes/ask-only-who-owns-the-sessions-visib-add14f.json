@@ -1,6 +1,5 @@
 {
   "capabilityTags": [],
-  "conceptRefs": [],
   "createdAt": "2026-12-22T16:09:31Z",
   "depth": 3,
   "disposition": "deferred",
@@ -12,6 +11,7 @@
   "owner": "muness",
   "parallelAssumption": "The native API supplied an actual remote idle agent and its session metadata. The lookup would avoid sending unrelated worker records.",
   "parentId": "read-live-worker-lists-from-configur-c62af8",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "active",

@@ -8,7 +8,6 @@
     "solution-space",
     "execute"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-21T19:50:56Z",
   "depth": 1,
   "disposition": "provisional",
@@ -49,6 +48,7 @@
   "owner": "muness",
   "parallelAssumption": "Reuse Outcomes and Tern pane state rather than reorganize sessions or ask Stencil for new tab controls. The current green marker alone only says a pane is live.",
   "parentId": "outcome-driven-ui-a911b5",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "done",

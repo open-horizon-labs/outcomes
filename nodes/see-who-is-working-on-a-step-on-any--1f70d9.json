@@ -6,7 +6,6 @@
     "problem-statement",
     "problem-weave"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-22T01:26:22Z",
   "depth": 1,
   "disposition": "selected",
@@ -26,6 +25,7 @@
   "owner": "muness",
   "parallelAssumption": "Tern and the session registry already identify the working tab on each host. Polling those sources avoids stale Git heartbeats and a new Tether service.",
   "parentId": "outcome-driven-ui-a911b5",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "active",

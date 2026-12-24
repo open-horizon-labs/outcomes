@@ -8,7 +8,6 @@
     "solution-space",
     "execute"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-21T12:38:37Z",
   "depth": 1,
   "disposition": "provisional",
@@ -252,6 +251,7 @@
   "owner": "muness",
   "parallelAssumption": "",
   "parentId": "outcome-driven-ui-a911b5",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "done",

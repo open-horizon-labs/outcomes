@@ -1,0 +1,31 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space"
+  ],
+  "createdAt": "2026-12-24T03:05:29Z",
+  "depth": 2,
+  "disposition": "selected",
+  "id": "choose-the-machine-when-opening-an-a-c1ece4",
+  "invalidationSignal": "He opens agents on other machines by going to them anyway, or the started agent lands on a different machine than the one chosen.",
+  "necessity": "",
+  "notes": [],
+  "ohStage": "execute",
+  "owner": "muness",
+  "parallelAssumption": "This is what replaces a remote workspace manager: placement is one choice at launch. It needs the step to be portable first.",
+  "parentId": "tether-has-its-own-pane-in-tern-67e1a2",
+  "refs": [],
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "active",
+  "strategy": "Someone opening an agent on a step should be able to say which of his machines runs it, and see at that moment which ones can: reachable, signed in, with quota left, not busy. Machine facts show where a decision uses them, not in a pane of their own.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "Open agent offers the machines Tether knows, each with what Tether says about it now and, for one that cannot take the work, the reason. Choosing one starts a new agent there on the step, from its context pack; no chat is moved. Tether is asked over the interface it already serves.",
+  "title": "Choose the machine when opening an agent",
+  "updatedAt": "2026-12-24T15:03:07Z"
+}

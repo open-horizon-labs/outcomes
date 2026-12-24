@@ -1,6 +1,5 @@
 {
   "capabilityTags": [],
-  "conceptRefs": [],
   "createdAt": "2026-12-23T02:10:50Z",
   "depth": 2,
   "disposition": "rejected",
@@ -20,6 +19,7 @@
   "owner": "muness",
   "parallelAssumption": "The only option that questions whether separate trees are needed at all.",
   "parentId": "work-lands-in-the-tree-it-belongs-to-4c6040",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "active",

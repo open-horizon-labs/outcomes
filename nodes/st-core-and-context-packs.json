@@ -8,7 +8,6 @@
     "solution-space",
     "execute"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-20T13:39:59Z",
   "depth": 1,
   "disposition": "selected",
@@ -20,6 +19,7 @@
   "owner": "muness",
   "parallelAssumption": "Plain Git files need no database and match wm3's packs layout.",
   "parentId": "outcome-driven-ui-a911b5",
+  "refs": [],
   "repos": [
     {
       "name": "outcomes",

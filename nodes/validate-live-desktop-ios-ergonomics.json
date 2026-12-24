@@ -7,7 +7,6 @@
     "problem-weave",
     "solution-space"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-20T13:40:00Z",
   "depth": 2,
   "disposition": "provisional",
@@ -27,6 +26,7 @@
   "owner": "muness",
   "parallelAssumption": "Testing on this real tree catches friction before rolling out further.",
   "parentId": "tern-outcomes-block-omp-overlay-f68ab1",
+  "refs": [],
   "repos": [
     {
       "name": "outcomes",

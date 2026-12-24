@@ -8,7 +8,6 @@
     "solution-space",
     "execute"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-21T01:51:31Z",
   "depth": 3,
   "disposition": "provisional",
@@ -35,6 +34,7 @@
   "owner": "muness",
   "parallelAssumption": "",
   "parentId": "keep-going-on-another-machine-in-one-1eb39b",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "done",

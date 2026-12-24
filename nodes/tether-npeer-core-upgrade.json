@@ -8,7 +8,6 @@
     "solution-space",
     "execute"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-20T13:40:01Z",
   "depth": 2,
   "disposition": "selected",
@@ -20,6 +19,7 @@
   "owner": "muness",
   "parallelAssumption": "Legacy 2-peer BIND mode stays intact so all upstream wm3 tests stay green.",
   "parentId": "tether-swarm-coder-replacement",
+  "refs": [],
   "repos": [
     {
       "name": "wm3",

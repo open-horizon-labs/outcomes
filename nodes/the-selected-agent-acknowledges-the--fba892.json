@@ -26,7 +26,6 @@
     "solution-space",
     "execute"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-22T13:46:13Z",
   "depth": 2,
   "disposition": "selected",
@@ -74,6 +73,7 @@
   "owner": "muness",
   "parallelAssumption": "The tab owns turn boundaries and the context pack. Store delivery keeps a busy session intact without typing into its terminal.",
   "parentId": "see-who-is-working-on-a-step-on-any--1f70d9",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "done",

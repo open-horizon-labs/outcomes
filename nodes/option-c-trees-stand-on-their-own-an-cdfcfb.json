@@ -1,6 +1,5 @@
 {
   "capabilityTags": [],
-  "conceptRefs": [],
   "createdAt": "2026-12-23T02:10:50Z",
   "depth": 2,
   "disposition": "deferred",
@@ -20,6 +19,7 @@
   "owner": "muness",
   "parallelAssumption": "Checked on real checkouts: 4 of 23 find their project's tree today, 23 of 23 would by the project's origin. In a trial, a tree in its own repository survived removing the checkout and today's did not.",
   "parentId": "work-lands-in-the-tree-it-belongs-to-4c6040",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "active",

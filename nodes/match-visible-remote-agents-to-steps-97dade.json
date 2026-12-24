@@ -1,6 +1,5 @@
 {
   "capabilityTags": [],
-  "conceptRefs": [],
   "createdAt": "2026-12-22T16:09:31Z",
   "depth": 3,
   "disposition": "rejected",
@@ -12,6 +11,7 @@
   "owner": "muness",
   "parallelAssumption": "The connected window already provides host, agent state and session name. No remote component would be needed.",
   "parentId": "read-live-worker-lists-from-configur-c62af8",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "active",

@@ -1,6 +1,5 @@
 {
   "capabilityTags": [],
-  "conceptRefs": [],
   "createdAt": "2026-12-22T15:12:48Z",
   "depth": 2,
   "disposition": "rejected",
@@ -12,6 +11,7 @@
   "owner": "muness",
   "parallelAssumption": "Already shown in the screenshot and sufficient for a real, bound tab. It is the lowest-cost baseline.",
   "parentId": "work-handed-to-a-helper-agent-shows--255c95",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "active",

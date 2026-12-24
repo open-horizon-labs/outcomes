@@ -34,7 +34,6 @@
     "solution-space",
     "execute"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-22T14:21:46Z",
   "depth": 2,
   "disposition": "selected",
@@ -124,6 +123,7 @@
   "owner": "muness",
   "parallelAssumption": "Reuse the same owner-checked stage requests as the detail view. A collapsed ancestor must not control a child worker.",
   "parentId": "see-who-is-working-on-a-step-on-any--1f70d9",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "done",

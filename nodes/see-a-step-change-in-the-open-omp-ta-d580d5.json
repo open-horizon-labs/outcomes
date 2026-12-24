@@ -18,7 +18,6 @@
     "solution-space",
     "execute"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-22T13:37:50Z",
   "depth": 2,
   "disposition": "selected",
@@ -45,6 +44,7 @@
   "owner": "muness",
   "parallelAssumption": "The agent can observe its own assignment without injecting commands into a running conversation.",
   "parentId": "see-who-is-working-on-a-step-on-any--1f70d9",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "done",

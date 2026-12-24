@@ -7,7 +7,6 @@
     "problem-weave",
     "solution-space"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-23T02:09:13Z",
   "depth": 2,
   "disposition": "selected",
@@ -34,6 +33,7 @@
   "owner": "muness",
   "parallelAssumption": "The conversation is the work; the tab and folder are only where it happens to be. Assumes a conversation is recognisable after it is resumed.",
   "parentId": "work-lands-in-the-tree-it-belongs-to-4c6040",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "done",

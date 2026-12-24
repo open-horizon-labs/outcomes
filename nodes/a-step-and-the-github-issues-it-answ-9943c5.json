@@ -10,18 +10,26 @@
     }
   ],
   "capabilityTags": [],
-  "conceptRefs": [],
   "createdAt": "2026-12-23T20:42:34Z",
   "depth": 1,
   "disposition": "candidate",
   "id": "a-step-and-the-github-issues-it-answ-9943c5",
   "invalidationSignal": "Three months on, no step carries an issue reference, or people ask for issue state to move steps.",
   "necessity": "",
-  "notes": [],
+  "notes": [
+    {
+      "at": "2026-12-24T02:54:34Z",
+      "id": "334e0cb876",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Worked out further. In the owner's repositories issues are mostly his and his collaborator's own work items with their own parent and sub-issue trees, not requests from others, and the repositories on this tree have almost none. Three positions compared: a convention with no code (name the issue in the tactic), a list of references on the step read from GitHub when shown with a lookup from issue to steps (about 155 lines), and that list plus a rule that in issue-run repositories the pieces of work under a step are issues. All three keep state in one place and write nothing to GitHub. Found on the way: the push preview does not print a change that only touches a step's references. Waiting on the owner's choice."
+    }
+  ],
   "ohStage": "aim",
   "owner": "muness",
   "parallelAssumption": "Not moving notes, proposals or small steps into issues: an issue comment is public the moment it is written, needs the network, and gives every step two places that say whether it is done.",
   "parentId": "outcome-driven-ui-a911b5",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "active",
@@ -30,5 +38,5 @@
   "sufficiencyGroup": "",
   "tactic": "A list of owner/repo#N references on the step (many steps may name one issue, one step may name many), shown in the context pack, the record and the pane. Issue state is read from GitHub when shown, never stored or synced. Nothing is written to GitHub. Build it when the first step answers a real issue.",
   "title": "A step and the GitHub issues it answers point at each other",
-  "updatedAt": "2026-12-23T20:42:34Z"
+  "updatedAt": "2026-12-24T02:54:34Z"
 }

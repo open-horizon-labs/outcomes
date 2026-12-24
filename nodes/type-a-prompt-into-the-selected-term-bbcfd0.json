@@ -1,6 +1,5 @@
 {
   "capabilityTags": [],
-  "conceptRefs": [],
   "createdAt": "2026-12-22T13:48:33Z",
   "depth": 3,
   "disposition": "rejected",
@@ -12,6 +11,7 @@
   "owner": "muness",
   "parallelAssumption": "Could reach a terminal without an extension but risks mixing with user input.",
   "parentId": "the-selected-agent-acknowledges-the--fba892",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "active",

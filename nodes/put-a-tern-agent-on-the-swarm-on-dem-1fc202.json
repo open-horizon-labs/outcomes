@@ -1,6 +1,5 @@
 {
   "capabilityTags": [],
-  "conceptRefs": [],
   "createdAt": "2026-12-20T19:34:02Z",
   "depth": 2,
   "disposition": "candidate",
@@ -27,6 +26,7 @@
   "owner": "muness",
   "parallelAssumption": "Keeps one owner per session at a time; listing sessions Tether does not run would need a new notion in Tether.",
   "parentId": "tether-swarm-coder-replacement",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "archived",

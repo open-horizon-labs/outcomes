@@ -1,6 +1,5 @@
 {
   "capabilityTags": [],
-  "conceptRefs": [],
   "createdAt": "2026-12-22T14:09:57Z",
   "depth": 2,
   "disposition": "rejected",
@@ -12,6 +11,7 @@
   "owner": "muness",
   "parallelAssumption": "Easy to inspect later, but sync lag can present a closed tab as working and adds commits on each heartbeat.",
   "parentId": "see-who-is-working-on-a-step-on-any--1f70d9",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "active",

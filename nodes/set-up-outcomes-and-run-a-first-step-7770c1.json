@@ -18,9 +18,6 @@
     "solution-space",
     "execute"
   ],
-  "conceptRefs": [
-    "outcomes"
-  ],
   "createdAt": "2026-12-22T18:38:51Z",
   "depth": 1,
   "disposition": "selected",
@@ -75,6 +72,9 @@
   "owner": "muness",
   "parallelAssumption": "A repeatable task shows what the developer should see at each point.",
   "parentId": "outcome-driven-ui-a911b5",
+  "refs": [
+    "concept:outcomes"
+  ],
   "repos": [
     {
       "branch": "",

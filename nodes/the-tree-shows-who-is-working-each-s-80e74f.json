@@ -1,0 +1,39 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space"
+  ],
+  "createdAt": "2026-12-24T03:05:30Z",
+  "depth": 2,
+  "disposition": "selected",
+  "id": "the-tree-shows-who-is-working-each-s-80e74f",
+  "invalidationSignal": "The lists of unaligned work are too long to act on, or nobody looks at them.",
+  "necessity": "",
+  "notes": [
+    {
+      "at": "2026-12-24T15:03:07Z",
+      "id": "323d9c4075",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Built and on main on this computer (not pushed, not released): a step now points at wm\u00b3 subjects, Tether chats and GitHub issues through one list, read live with outcomes refs; outcomes unaligned and the pane's Serves no step section list chats and open issues no step points at. Nothing is written to GitHub. On the real tree it found one chat and two open wm3 issues that no step points at. A review found that a machine still on 0.9.1 can erase these links, and that a chat on an offline machine can read as working; both are being fixed, and every machine has to be updated before the tree is pushed."
+    }
+  ],
+  "ohStage": "execute",
+  "owner": "muness",
+  "parallelAssumption": "Oversight and alignment are the reason the tree exists; a link that only goes one way cannot show unaligned work. GitHub issue mapping is one layer of this, not a feature of its own.",
+  "parentId": "tether-has-its-own-pane-in-tern-67e1a2",
+  "refs": [],
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "active",
+  "strategy": "Someone overseeing the work should see on the tree itself, for each step, the agents on it and their machines, the GitHub issues it answers and their state, and what was said about it; and should be shown the reverse: chats on any machine and open issues that serve no step, and steps under way with nobody on them.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "One kind of reference on a step, many to many, for the three things a step can point at: a subject in wm\u00b3, a chat in Tether, an issue on GitHub. Each is read from its own system when shown and never copied. The same readings give the list of work that no step points at. Tether's part of this is where the machines appear.",
+  "title": "The tree shows who is working each step, where, and what is worked for no step",
+  "updatedAt": "2026-12-24T15:03:07Z"
+}

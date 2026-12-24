@@ -1,6 +1,5 @@
 {
   "capabilityTags": [],
-  "conceptRefs": [],
   "createdAt": "2026-12-22T15:09:58Z",
   "depth": 2,
   "disposition": "selected",
@@ -12,6 +11,7 @@
   "owner": "muness",
   "parallelAssumption": "Run-specific evidence separates real activity from stale state without requiring a pane. Whether the parent can supply that evidence across interruption or restart is unverified.",
   "parentId": "work-handed-to-a-helper-agent-shows--255c95",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "active",

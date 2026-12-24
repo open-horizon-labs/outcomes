@@ -34,7 +34,6 @@
     "solution-space",
     "execute"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-22T14:09:57Z",
   "depth": 2,
   "disposition": "selected",
@@ -187,6 +186,7 @@
   "owner": "muness",
   "parallelAssumption": "Both connected peers returned a missing-handler error, not a transport failure. Building the matching host half is testable locally. Existing window metadata cannot establish ownership and the old worker scan misses detached panes. One compatible peer must prove the result without relying on tab names, new logins or persistent heartbeats.",
   "parentId": "see-who-is-working-on-a-step-on-any--1f70d9",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "done",

@@ -8,7 +8,6 @@
     "solution-space",
     "execute"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-20T13:31:28Z",
   "depth": 2,
   "disposition": "selected",
@@ -20,6 +19,7 @@
   "owner": "muness",
   "parallelAssumption": "Using Tern pane focus and `omp --resume` avoids building a custom multiplexer.",
   "parentId": "tern-outcomes-block-omp-overlay-f68ab1",
+  "refs": [],
   "repos": [
     {
       "name": "outcomes",

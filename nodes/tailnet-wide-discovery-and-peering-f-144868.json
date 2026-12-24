@@ -7,7 +7,6 @@
     "problem-weave",
     "solution-space"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-20T19:34:02Z",
   "depth": 2,
   "disposition": "candidate",
@@ -34,6 +33,7 @@
   "owner": "muness",
   "parallelAssumption": "Reuses native Tether's handoff and routing over BEAM distribution; a second HTTP transport between peers would duplicate them.",
   "parentId": "tether-swarm-coder-replacement",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "archived",

@@ -7,7 +7,6 @@
     "problem-weave",
     "solution-space"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-23T02:09:14Z",
   "depth": 2,
   "disposition": "selected",
@@ -48,6 +47,7 @@
   "owner": "muness",
   "parallelAssumption": "Cleaning text by pattern cannot judge prose. Assumes collaborators do not need the traces to resume work.",
   "parentId": "work-lands-in-the-tree-it-belongs-to-4c6040",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "done",

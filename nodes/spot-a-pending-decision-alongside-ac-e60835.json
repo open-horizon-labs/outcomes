@@ -1,6 +1,5 @@
 {
   "capabilityTags": [],
-  "conceptRefs": [],
   "createdAt": "2026-12-22T15:10:45Z",
   "depth": 3,
   "disposition": "deferred",
@@ -12,6 +11,7 @@
   "owner": "muness",
   "parallelAssumption": "The pane already has separate decision counts and worker pills; their coexistence may suffice without a new indicator.",
   "parentId": "read-live-worker-lists-from-configur-c62af8",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "active",

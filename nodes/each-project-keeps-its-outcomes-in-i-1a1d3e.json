@@ -8,7 +8,6 @@
     "solution-space",
     "execute"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-21T02:17:59Z",
   "depth": 1,
   "disposition": "provisional",
@@ -63,6 +62,7 @@
   "owner": "muness",
   "parallelAssumption": "A separate branch instead of files beside the code: step states change many times a day and must be the same whichever code branch is checked out; files on code branches would fork the tree per branch and fill code commits with status edits.",
   "parentId": "outcome-driven-ui-a911b5",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "done",

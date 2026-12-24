@@ -17,7 +17,6 @@
     "problem-weave",
     "solution-space"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-23T21:23:01Z",
   "depth": 1,
   "disposition": "selected",
@@ -87,12 +86,27 @@
       "source": "pc-plugin",
       "stance": "pause",
       "text": "Stopped on the user's word: chats do not move between machines. Work continues elsewhere by opening an agent on the step there, which starts from the context pack."
+    },
+    {
+      "at": "2026-12-24T02:54:34Z",
+      "id": "c285897a0c",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Worked out again without moving chats. Three positions compared: a read-only Swarm tab in the wm\u00b3 pane (computers, their sign-ins, their chats; about 150 lines), a separate plugin that also restarts and signs in (about 675 lines), and building nothing. All three agree the one thing no screen shows today is chats grouped by computer, and that restart and sign-in are rare and already on the phone. Today all chats are on one computer, so the pane would show little. Waiting on the owner's choice."
+    },
+    {
+      "at": "2026-12-24T14:28:28Z",
+      "id": "82cb3b73ba",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "b, c, d GO"
     }
   ],
   "ohStage": "execute",
   "owner": "muness",
-  "parallelAssumption": "",
+  "parallelAssumption": "A console would show the machines without changing what has to be managed on them. Making the step portable removes most of the need to look, and placement at launch covers the rest.",
   "parentId": "outcome-driven-ui-a911b5",
+  "refs": [],
   "repos": [
     {
       "branch": "",
@@ -102,11 +116,11 @@
     }
   ],
   "reviewTrigger": "",
-  "status": "paused",
+  "status": "active",
   "strategy": "Someone in Tern who wants to know which machines there are, where each chat runs, and whether a machine is signed in, should see it in one place and act on it there, the way the wm\u00b3 pane shows the map. Today the only Tether control in Tern is a row in the Outcomes step menu.",
   "sufficiency": "",
   "sufficiencyGroup": "",
-  "tactic": "A Tether plugin for Tern, built like the wm\u00b3 pane: peers and their state, chats by machine, move and sign-in as actions. The Outcomes pane keeps only the link from a step to its chat's machine.",
+  "tactic": "No machines pane. The step carries its own state of play so any machine can pick it up; Open agent offers Tether's machines and starts a new agent there; and one kind of reference shows, per step, the wm\u00b3 subject, Tether chat and GitHub issue it points at, plus the work no step points at. No chat moves and Tether's server is not changed.",
   "title": "Tether has its own pane in Tern",
-  "updatedAt": "2026-12-24T02:53:42Z"
+  "updatedAt": "2026-12-24T14:28:28Z"
 }

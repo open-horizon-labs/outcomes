@@ -1,0 +1,39 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space"
+  ],
+  "createdAt": "2026-12-24T03:05:29Z",
+  "depth": 2,
+  "disposition": "selected",
+  "id": "any-machine-can-pick-up-any-step-d89356",
+  "invalidationSignal": "An agent opened cold on a second machine still has to be told by hand where the work stands, or starts from the wrong code without saying so.",
+  "necessity": "",
+  "notes": [
+    {
+      "at": "2026-12-24T15:03:07Z",
+      "id": "5cf07e622b",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Built and on main on this computer (not pushed, not released): outcomes state records where a step stands, what comes next and the branch and commit; outcomes take brings another computer to that commit, cloning what is missing, and opening an agent now opens nothing when the recorded code is not there. 130 tests and five pane checks pass. A review reproduced ten defects, among them an ignored local file being overwritten and a wrong repository of the same name being used; they are being fixed before anything is released. Not yet tried on a second real machine."
+    }
+  ],
+  "ohStage": "execute",
+  "owner": "muness",
+  "parallelAssumption": "This makes the rule that work travels through the step, not the chat, true in the product. Once it holds, which machine runs a step stops mattering, and the question a machines pane answers mostly goes away.",
+  "parentId": "tether-has-its-own-pane-in-tern-67e1a2",
+  "refs": [],
+  "repos": [],
+  "reviewTrigger": "",
+  "status": "active",
+  "strategy": "Someone who leaves a step half done on one machine and opens an agent on it on another should find the agent knowing where the work stands and holding the code, with nothing carried by hand. Today the notes and decisions travel, but where the work stands, what comes next and the work branch stay on the machine that wrote them.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "The step holds its own state of play: one current statement of where the work stands, what comes next, and the branch and commit it is on, written for readers and published with the step. Opening an agent on a step first brings the tree and that branch up to date, fetches the repository if it is missing, and says so plainly when the recorded commit is not there, instead of starting from whatever is checked out.",
+  "title": "Any machine can pick up any step",
+  "updatedAt": "2026-12-24T15:03:07Z"
+}

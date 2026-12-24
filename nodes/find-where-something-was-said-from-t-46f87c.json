@@ -8,7 +8,6 @@
     "solution-space",
     "execute"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-22T00:52:03Z",
   "depth": 2,
   "disposition": "selected",
@@ -35,6 +34,7 @@
   "owner": "muness",
   "parallelAssumption": "Weakest of the three: any omp session can already search every session when asked.",
   "parentId": "new-work-starts-from-what-was-alread-a6890d",
+  "refs": [],
   "repos": [
     {
       "branch": "",

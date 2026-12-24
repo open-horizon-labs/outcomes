@@ -18,7 +18,6 @@
     "solution-space",
     "execute"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-21T20:46:20Z",
   "depth": 2,
   "disposition": "provisional",
@@ -45,6 +44,7 @@
   "owner": "muness",
   "parallelAssumption": "",
   "parentId": "a-step-s-stage-is-seen-at-a-glance-i-072dca",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "done",

@@ -7,7 +7,6 @@
     "problem-weave",
     "solution-space"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-23T08:40:14Z",
   "depth": 2,
   "disposition": "provisional",
@@ -41,6 +40,7 @@
   "owner": "muness",
   "parallelAssumption": "",
   "parentId": "tern-outcomes-block-omp-overlay-f68ab1",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "done",

@@ -8,7 +8,6 @@
     "solution-space",
     "execute"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-20T13:31:29Z",
   "depth": 3,
   "disposition": "selected",
@@ -20,6 +19,7 @@
   "owner": "muness",
   "parallelAssumption": "Restraint and plain language work across desktop and Tern iOS without separate layouts.",
   "parentId": "zoomable-n-level-st-traversal",
+  "refs": [],
   "repos": [
     {
       "name": "outcomes",

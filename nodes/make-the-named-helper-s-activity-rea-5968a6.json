@@ -1,6 +1,5 @@
 {
   "capabilityTags": [],
-  "conceptRefs": [],
   "createdAt": "2026-12-22T15:09:58Z",
   "depth": 2,
   "disposition": "selected",
@@ -12,6 +11,7 @@
   "owner": "muness",
   "parallelAssumption": "A step-local signal matches where the user decides whether to wait without claiming progress, success, or an ETA. Tolerable uncertainty is not yet known.",
   "parentId": "work-handed-to-a-helper-agent-shows--255c95",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "active",

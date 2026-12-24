@@ -1,6 +1,5 @@
 {
   "capabilityTags": [],
-  "conceptRefs": [],
   "createdAt": "2026-12-21T19:53:41Z",
   "depth": 2,
   "disposition": "rejected",
@@ -27,6 +26,7 @@
   "owner": "muness",
   "parallelAssumption": "",
   "parentId": "find-a-step-s-terminals-without-hunt-e3a9cb",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "active",

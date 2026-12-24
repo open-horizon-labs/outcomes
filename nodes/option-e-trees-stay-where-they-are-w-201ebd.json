@@ -1,6 +1,5 @@
 {
   "capabilityTags": [],
-  "conceptRefs": [],
   "createdAt": "2026-12-23T02:26:09Z",
   "depth": 2,
   "disposition": "selected",
@@ -27,6 +26,7 @@
   "owner": "muness",
   "parallelAssumption": "Tested: 7 ms per change, and a deleted and re-cloned repository got its unpublished step back. Nothing moves, so it can be undone by deleting the copy.",
   "parentId": "work-lands-in-the-tree-it-belongs-to-4c6040",
+  "refs": [],
   "repos": [],
   "reviewTrigger": "",
   "status": "done",

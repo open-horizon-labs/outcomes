@@ -8,7 +8,6 @@
     "solution-space",
     "execute"
   ],
-  "conceptRefs": [],
   "createdAt": "2026-12-20T01:18:02Z",
   "depth": 1,
   "disposition": "selected",
@@ -35,6 +34,7 @@
   "owner": "muness",
   "parallelAssumption": "Git worktrees + mise/venv hydrate in seconds without container rebuilds.",
   "parentId": "outcome-driven-ui-a911b5",
+  "refs": [],
   "repos": [
     {
       "name": "outcomes",

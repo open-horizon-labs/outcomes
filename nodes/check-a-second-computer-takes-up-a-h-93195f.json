@@ -1,0 +1,44 @@
+{
+  "capabilityTags": [],
+  "createdAt": "2026-12-24T15:34:33Z",
+  "depth": 3,
+  "disposition": "provisional",
+  "id": "check-a-second-computer-takes-up-a-h-93195f",
+  "invalidationSignal": "",
+  "necessity": "",
+  "notes": [],
+  "ohStage": "aim",
+  "owner": "muness",
+  "parallelAssumption": "",
+  "parentId": "any-machine-can-pick-up-any-step-d89356",
+  "refs": [],
+  "repos": [
+    {
+      "branch": "",
+      "name": "outcomes",
+      "origin": "https://github.com/open-horizon-labs/outcomes.git",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "stateOfPlay": {
+    "at": "2026-12-24T15:34:41Z",
+    "next": "Say which commit this folder is on and what the token in COLD-START-CHECK.txt is, then stop. Change nothing and push nothing.",
+    "seq": 1,
+    "stands": "One scratch commit adds COLD-START-CHECK.txt, which holds a token. Nothing else was done.",
+    "work": [
+      {
+        "branch": "outcome/check-a-second-computer-takes-up-a-h-93195f",
+        "commit": "b957505cd66186ed4039a6b44d32ea9855a661a6",
+        "repo": "outcomes"
+      }
+    ]
+  },
+  "status": "active",
+  "strategy": "Before portable steps are released, one real step left half done on one computer is taken up on another, to see that the agent there holds the same code and can say what comes next without being told.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "A scratch branch with one commit, a recorded state of play, and an agent started on the other computer from Open agent. The branch is deleted and this step closed once the check has been read.",
+  "title": "Check: a second computer takes up a half-done step",
+  "updatedAt": "2026-12-24T15:34:41Z"
+}
