@@ -13,6 +13,13 @@
       "source": "pc-plugin",
       "stance": "note",
       "text": "Check passed. The step was left on one computer with one scratch commit and a state of play. Started from there on a second computer that had no copy of the repository, a new agent was working eight seconds later in a fresh checkout on the same branch and commit, read the token from the scratch file correctly, and changed nothing. Before the branch and the tree were pushed, the start was refused on the first computer with both reasons and nothing was sent."
+    },
+    {
+      "at": "2026-12-24T15:56:40Z",
+      "id": "e52f9121bd",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Second pass with the final code, after the review fixes: a second commit and a new state of play were pushed, and a new agent started on the second computer came up on the newer commit and read the new line correctly. With the branch deleted from the remote in between, the start was refused with the reasons, including that the step above had unpushed notes."
     }
   ],
   "ohStage": "aim",
@@ -20,6 +27,7 @@
   "parallelAssumption": "",
   "parentId": "any-machine-can-pick-up-any-step-d89356",
   "refs": [
+    "chat:5d66b925b91b",
     "chat:b93526d4e7c1"
   ],
   "repos": [
@@ -44,11 +52,11 @@
       }
     ]
   },
-  "status": "active",
+  "status": "done",
   "strategy": "Before portable steps are released, one real step left half done on one computer is taken up on another, to see that the agent there holds the same code and can say what comes next without being told.",
   "sufficiency": "",
   "sufficiencyGroup": "",
   "tactic": "A scratch branch with one commit, a recorded state of play, and an agent started on the other computer from Open agent. The branch is deleted and this step closed once the check has been read.",
   "title": "Check: a second computer takes up a half-done step",
-  "updatedAt": "2026-12-24T15:55:37Z"
+  "updatedAt": "2026-12-24T15:56:41Z"
 }
