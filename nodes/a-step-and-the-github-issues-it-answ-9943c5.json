@@ -10,9 +10,17 @@
     }
   ],
   "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
   "createdAt": "2026-12-23T20:42:34Z",
   "depth": 1,
-  "disposition": "candidate",
+  "disposition": "selected",
   "id": "a-step-and-the-github-issues-it-answ-9943c5",
   "invalidationSignal": "Three months on, no step carries an issue reference, or people ask for issue state to move steps.",
   "necessity": "",
@@ -23,20 +31,34 @@
       "source": "pc-plugin",
       "stance": "note",
       "text": "Worked out further. In the owner's repositories issues are mostly his and his collaborator's own work items with their own parent and sub-issue trees, not requests from others, and the repositories on this tree have almost none. Three positions compared: a convention with no code (name the issue in the tactic), a list of references on the step read from GitHub when shown with a lookup from issue to steps (about 155 lines), and that list plus a rule that in issue-run repositories the pieces of work under a step are issues. All three keep state in one place and write nothing to GitHub. Found on the way: the push preview does not print a change that only touches a step's references. Waiting on the owner's choice."
+    },
+    {
+      "at": "2026-12-24T18:11:33Z",
+      "id": "439cf2a641",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "AND gh issue mapping. Then, of the four options laid out: b, c, d GO."
+    },
+    {
+      "at": "2026-12-24T18:11:33Z",
+      "id": "fc87f28b14",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Delivered in v0.10.0 as part of the step \u201cThe tree shows who is working each step, where, and what is worked for no step\u201d: outcomes ref STEP owner/repo#12 records the issue, many to many; outcomes refs STEP reads its state from GitHub when shown; outcomes refs --for owner/repo#12 lists the steps that name an issue. Nothing is written to GitHub, so an issue does not show its steps on GitHub itself. Checked on 24 Dec on a scratch tree: an issue was recorded and read back with its title and state from GitHub. No step on this tree points at an issue yet."
     }
   ],
-  "ohStage": "aim",
+  "ohStage": "ship",
   "owner": "muness",
   "parallelAssumption": "Not moving notes, proposals or small steps into issues: an issue comment is public the moment it is written, needs the network, and gives every step two places that say whether it is done.",
   "parentId": "outcome-driven-ui-a911b5",
   "refs": [],
   "repos": [],
   "reviewTrigger": "",
-  "status": "active",
+  "status": "archived",
   "strategy": "People who do not run the outcomes CLI ask for work and follow it through GitHub issues. Someone reading a step should see which issues it answers, and someone holding an issue number should find the steps that answer it, without either side copying the other's state.",
   "sufficiency": "",
   "sufficiencyGroup": "",
   "tactic": "A list of owner/repo#N references on the step (many steps may name one issue, one step may name many), shown in the context pack, the record and the pane. Issue state is read from GitHub when shown, never stored or synced. Nothing is written to GitHub. Build it when the first step answers a real issue.",
   "title": "A step and the GitHub issues it answers point at each other",
-  "updatedAt": "2026-12-24T02:54:34Z"
+  "updatedAt": "2026-12-24T19:45:11Z"
 }

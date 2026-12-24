@@ -35,13 +35,37 @@
       "source": "pc-plugin",
       "stance": "note",
       "text": "Released in v0.8.0 (38b79ac). CI passed; a clean Tern install was checked with and without Tether. 'tether-swarm move' was checked against a stand-in Tether only."
+    },
+    {
+      "at": "2026-12-24T19:45:09Z",
+      "id": "1812e88c7a",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "On what a command says where Tether is not set up: \u201cy, do all three. and say how to get Tether (contact us along with a brief pitch of why they would want it)\u201d, and for the contact, \u201chave them DM me on LinkedIn or X\u201d."
+    },
+    {
+      "at": "2026-12-24T19:45:09Z",
+      "id": "8944780d4f",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Folded in from a step of its own, which read as a task. Where Tether is not set up: starting an agent on another computer names Tether as the reason before any other; the list of machines, a step's references and the list of work no step points at say once what Tether gives and whom to DM; the step menu has one row that opens the same text; a mistyped chat reference says what a chat id looks like. Checked by running each command with no Tether and in a headless pane. The two profile addresses were written from the handle and not opened. Built on 24 Dec; it goes out with v0.10.1."
+    },
+    {
+      "at": "2026-12-24T19:51:18Z",
+      "id": "84ff473c1b",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Released in v0.10.1 on 24 Dec and running on all three computers: CI passed on the release, and each of the other two shows the new version, the new command and the new pane code, with its tree still reading."
     }
   ],
   "ohStage": "ship",
   "owner": "muness",
   "parallelAssumption": "",
   "parentId": "outcome-driven-ui-a911b5",
-  "refs": [],
+  "refs": [
+    "concept:outcomes",
+    "concept:wm3-tether"
+  ],
   "repos": [],
   "reviewTrigger": "",
   "status": "done",
@@ -50,5 +74,5 @@
   "sufficiencyGroup": "",
   "tactic": "Put the Tether commands under 'outcomes tether-swarm' and offer them only where wm3's Tether service is installed or WMMM_TETHER is set.",
   "title": "Tether features are named for Tether and appear only where it is set up",
-  "updatedAt": "2026-12-23T16:19:46Z"
+  "updatedAt": "2026-12-24T19:51:18Z"
 }

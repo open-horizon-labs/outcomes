@@ -1,0 +1,79 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "createdAt": "2026-12-24T18:12:01Z",
+  "depth": 2,
+  "disposition": "selected",
+  "id": "a-command-that-needs-tether-says-so--cfa7fc",
+  "invalidationSignal": "Nobody without Tether ever runs these commands, or the lines read as an advertisement inside a tool.",
+  "necessity": "Tried on 24 Dec with Tether not set up: nothing crashed, but no answer said how to get Tether, one named the wrong reason and the pane was silent.",
+  "notes": [
+    {
+      "at": "2026-12-24T18:12:02Z",
+      "id": "deacf906d3",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "y, do all three. and say how to get Tether (contact us along with a brief pitch of why they would want it)"
+    },
+    {
+      "at": "2026-12-24T18:12:02Z",
+      "id": "4de5f2f529",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Not built yet: the code was read and nothing is changed."
+    },
+    {
+      "at": "2026-12-24T18:29:44Z",
+      "id": "c75a8234fb",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Built and committed on main on this computer (7a19f80); not pushed and not released. Starting an agent on another computer now names Tether first when it is missing. The machine list, the references and the list of work no step points at add, once, what Tether gives and whom to ask. The step menu shows one row, \u201cOther machines need Tether \u00b7 How to get it\u201d, which opens the same text. A mistyped chat reference says what a chat id looks like. Checked: each command run for real with no Tether; all Python tests and all eight pane checks pass. The contact is the two names and the project's address, as the README has it: no address to write to is published."
+    },
+    {
+      "at": "2026-12-24T18:52:51Z",
+      "id": "52c358ceee",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "hmm, have them DM me on LinkedIn or X? muness"
+    },
+    {
+      "at": "2026-12-24T18:52:51Z",
+      "id": "b40eac558b",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "The line now reads: To get it, DM Muness on LinkedIn (linkedin.com/in/muness) or X (x.com/muness). Committed on this computer (0a7d1a5), not pushed. The two addresses are built from the handle the owner gave and were not opened to check."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "The features stay optional and the tree works without Tether; only the wording and the order of one check change. Not a setup command: Tether is closed source and is not installed from here.",
+  "parentId": "tether-has-its-own-pane-in-tern-67e1a2",
+  "refs": [
+    "concept:outcomes",
+    "concept:wm3-tether"
+  ],
+  "repos": [],
+  "reviewTrigger": "",
+  "stateOfPlay": {
+    "at": "2026-12-24T19:24:16Z",
+    "blocker": "Waits on the owner's answer about pushing and releasing.",
+    "next": "Goes out with release 0.10.1, on the same answer as the step about updating the tree; then close this step and, with it, the step above.",
+    "seq": 1,
+    "stands": "Built and committed, not pushed. Where Tether is not set up, starting an agent on another computer names Tether first; the machine list, the references and the list of work no step points at say once what Tether gives and to DM Muness on LinkedIn or X; the step menu has one row that opens the same text; a mistyped chat reference says what a chat id looks like. The two profile addresses were written from the handle and not opened.",
+    "work": []
+  },
+  "status": "archived",
+  "strategy": "Someone who uses Outcomes without Tether and reaches for a machine feature (the list of machines, starting an agent on another machine, chats in Serves no step, a chat reference) should learn at once that it needs Tether, what Tether would give them and whom to ask for it. Today the answers stop at \u201cTether is not set up on this computer\u201d, the start on another machine names an unrelated reason first, and the step menu shows nothing at all.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "One short text, used everywhere: what needs Tether, a two-line reason to want it, and whom to contact. The start on another machine checks for Tether before anything else. The step menu shows one line where the machines would be. A mistyped chat reference says what a chat id looks like.",
+  "title": "A command that needs Tether says so, and how to get it",
+  "updatedAt": "2026-12-24T19:45:09Z"
+}

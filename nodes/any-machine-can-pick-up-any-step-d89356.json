@@ -9,7 +9,7 @@
     "execute"
   ],
   "createdAt": "2026-12-24T03:05:29Z",
-  "depth": 2,
+  "depth": 1,
   "disposition": "selected",
   "id": "any-machine-can-pick-up-any-step-d89356",
   "invalidationSignal": "An agent opened cold on a second machine still has to be told by hand where the work stands, or starts from the wrong code without saying so.",
@@ -35,12 +35,19 @@
       "source": "pc-plugin",
       "stance": "note",
       "text": "Released in v0.10.0 and running on all three computers. Every review finding was fixed with a test; 176 tests, 10 extension tests and six pane checks pass, and CI passes."
+    },
+    {
+      "at": "2026-12-24T19:45:11Z",
+      "id": "e72c05312a",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Folded in from a check kept as a step of its own. A step was left on one computer with one scratch commit and a state of play; started from there on a second computer that had no copy of the repository, a new agent was working eight seconds later on the same branch and commit and read the scratch file. A second pass with the final code came up on the newer commit. With the branch not on the remote, the start was refused and nothing was sent."
     }
   ],
   "ohStage": "ship",
   "owner": "muness",
   "parallelAssumption": "This makes the rule that work travels through the step, not the chat, true in the product. Once it holds, which machine runs a step stops mattering, and the question a machines pane answers mostly goes away.",
-  "parentId": "tether-has-its-own-pane-in-tern-67e1a2",
+  "parentId": "outcome-driven-ui-a911b5",
   "refs": [],
   "repos": [],
   "reviewTrigger": "",
@@ -50,5 +57,5 @@
   "sufficiencyGroup": "",
   "tactic": "The step holds its own state of play: one current statement of where the work stands, what comes next, and the branch and commit it is on, written for readers and published with the step. Opening an agent on a step first brings the tree and that branch up to date, fetches the repository if it is missing, and says so plainly when the recorded commit is not there, instead of starting from whatever is checked out.",
   "title": "Any machine can pick up any step",
-  "updatedAt": "2026-12-24T16:01:31Z"
+  "updatedAt": "2026-12-24T19:45:12Z"
 }

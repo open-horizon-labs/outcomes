@@ -15,7 +15,8 @@
     "problem-space",
     "problem-statement",
     "problem-weave",
-    "solution-space"
+    "solution-space",
+    "execute"
   ],
   "createdAt": "2026-12-23T21:23:01Z",
   "depth": 1,
@@ -100,9 +101,23 @@
       "source": "pc-plugin",
       "stance": "steer",
       "text": "b, c, d GO"
+    },
+    {
+      "at": "2026-12-24T18:11:33Z",
+      "id": "c2a3ca9fd4",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "All three chosen parts are released in v0.10.0 and closed. The machines show in the step menu (\u00b7\u00b7\u00b7 beside Open agent) and in outcomes machines; there is no pane of their own. What keeps this step open is the console below it, set aside for later."
+    },
+    {
+      "at": "2026-12-24T18:29:57Z",
+      "id": "4939f91644",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "The console is not chosen, on the owner's answer. What keeps this step open now is the step below it on saying that a command needs Tether, which is built and not yet published."
     }
   ],
-  "ohStage": "execute",
+  "ohStage": "ship",
   "owner": "muness",
   "parallelAssumption": "A console would show the machines without changing what has to be managed on them. Making the step portable removes most of the need to look, and placement at launch covers the rest.",
   "parentId": "outcome-driven-ui-a911b5",
@@ -116,11 +131,11 @@
     }
   ],
   "reviewTrigger": "",
-  "status": "active",
+  "status": "archived",
   "strategy": "Someone in Tern who wants to know which machines there are, where each chat runs, and whether a machine is signed in, should see it in one place and act on it there, the way the wm\u00b3 pane shows the map. Today the only Tether control in Tern is a row in the Outcomes step menu.",
   "sufficiency": "",
   "sufficiencyGroup": "",
   "tactic": "No machines pane. The step carries its own state of play so any machine can pick it up; Open agent offers Tether's machines and starts a new agent there; and one kind of reference shows, per step, the wm\u00b3 subject, Tether chat and GitHub issue it points at, plus the work no step points at. No chat moves and Tether's server is not changed.",
   "title": "Tether has its own pane in Tern",
-  "updatedAt": "2026-12-24T14:28:28Z"
+  "updatedAt": "2026-12-24T19:45:13Z"
 }

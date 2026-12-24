@@ -31,6 +31,27 @@
       "source": "pc-plugin",
       "stance": "steer",
       "text": "zoomable tree ui done, commit outcomes repo done"
+    },
+    {
+      "at": "2026-12-24T19:43:46Z",
+      "id": "aa7bab6b85",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "The step menu is much too noisy and long, and the most useful thing, a copy id, is missing. Maybe collapse some into submenus? Redesign."
+    },
+    {
+      "at": "2026-12-24T19:43:46Z",
+      "id": "6fb14857f0",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "The step menu went from 18 rows to 7 for a step with no agent (9 with one): Copy step id, Add sub-step, then two rows that each open a second menu (the agent tabs and other machines; Dissent, Review and Salvage), then Pause, Mark done and Archive. Update tree and Wrap up show only where the step has an agent. Committed on this computer (64ce452), not pushed; the pane here is reloaded. Checked in a headless pane: all nine pane checks pass."
+    },
+    {
+      "at": "2026-12-24T19:51:18Z",
+      "id": "eca4111560",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "The shorter step menu with Copy step id is released in v0.10.1 and running on all three computers. Not opened in the owner's own pane by the agent."
     }
   ],
   "ohStage": "ship",
@@ -51,5 +72,5 @@
   "sufficiencyGroup": "sg-root-v1",
   "tactic": "Build a zoomable Luau Tern block and matching omp overlay with live revision refresh.",
   "title": "Tern & omp zoomable tree UI",
-  "updatedAt": "2026-12-21T02:09:05Z"
+  "updatedAt": "2026-12-24T19:51:18Z"
 }

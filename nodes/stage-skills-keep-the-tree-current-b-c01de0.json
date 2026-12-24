@@ -56,6 +56,27 @@
       "source": "pc-plugin",
       "stance": "note",
       "text": "Merged pull request 1 (12016e2 on main) and deployed: the live folder is on it and a fresh omp session using the installed plugin ran aim against a throwaway tree, got the stage note and opened a step under the root. The separate copy is removed. Sessions already open need restarting to pick it up."
+    },
+    {
+      "at": "2026-12-24T19:45:10Z",
+      "id": "79645ef731",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "\u201cAdd a way to make a step's agent session bring the Outcomes tree up to date with what the session actually did, because agents often forget to record stages, decisions and finished work\u201d, without typing it into the chat. On the control: \u201ctempted to add a robot icon?\u201d, then, of the icon alone, \u201cI don't see it.\u201d"
+    },
+    {
+      "at": "2026-12-24T19:45:10Z",
+      "id": "2d86a7a14e",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Folded in from a step of its own, which read as a task. Update tree, a robot icon with its name beside a step's agent and a row in the step's menu, and outcomes update STEP from a terminal, ask the step's agent to bring the tree up to date from its session; the request travels the way Next and a stage click do and does not stop Autopilot. Checked for real on 24 Dec: pressed in the owner's pane, it reached the running agent, which updated the tree. Built on 24 Dec; it goes out with v0.10.1."
+    },
+    {
+      "at": "2026-12-24T19:51:18Z",
+      "id": "606fd6ff10",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Released in v0.10.1 on 24 Dec and running on all three computers: CI passed on the release, and each of the other two shows the new version, the new command and the new pane code, with its tree still reading."
     }
   ],
   "ohStage": "ship",
@@ -78,5 +99,5 @@
   "sufficiencyGroup": "",
   "tactic": "The Outcomes omp plugin notices a stage skill being run and adds a hidden note for that turn saying what to write to the tree; the stock skills are not changed",
   "title": "Stage skills keep the tree current by themselves",
-  "updatedAt": "2026-12-21T17:11:28Z"
+  "updatedAt": "2026-12-24T19:51:18Z"
 }

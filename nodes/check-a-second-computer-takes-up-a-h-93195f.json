@@ -1,7 +1,7 @@
 {
   "capabilityTags": [],
   "createdAt": "2026-12-24T15:34:33Z",
-  "depth": 3,
+  "depth": 2,
   "disposition": "provisional",
   "id": "check-a-second-computer-takes-up-a-h-93195f",
   "invalidationSignal": "",
@@ -52,11 +52,11 @@
       }
     ]
   },
-  "status": "done",
+  "status": "archived",
   "strategy": "Before portable steps are released, one real step left half done on one computer is taken up on another, to see that the agent there holds the same code and can say what comes next without being told.",
   "sufficiency": "",
   "sufficiencyGroup": "",
   "tactic": "A scratch branch with one commit, a recorded state of play, and an agent started on the other computer from Open agent. The branch is deleted and this step closed once the check has been read.",
   "title": "Check: a second computer takes up a half-done step",
-  "updatedAt": "2026-12-24T15:56:41Z"
+  "updatedAt": "2026-12-24T19:45:11Z"
 }

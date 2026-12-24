@@ -45,6 +45,20 @@
       "source": "pc-plugin",
       "stance": "steer",
       "text": "open-horizon-labs IS BOTH OF US (so wm3 is Muness's repo too: change it and merge on his word, do not wait for Drazen's approval)"
+    },
+    {
+      "at": "2026-12-24T19:36:03Z",
+      "id": "d812a8a55a",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "The steps written this session read as tasks, not outcomes. Add no more task-sized steps, and do not restructure the tree further until I say."
+    },
+    {
+      "at": "2026-12-24T19:45:08Z",
+      "id": "aa5e8272a3",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "y, fold them. then push, release 0.10.1 and update both machines"
     }
   ],
   "ohStage": "ship",
@@ -69,5 +83,5 @@
   "sufficiencyGroup": "",
   "tactic": "Keep a Git-backed S&T tree under Tern (Desktop + iOS), omp, and N-peer Tether Swarm.",
   "title": "Outcome-driven UI & homelab agent workspace",
-  "updatedAt": "2026-12-21T13:49:15Z"
+  "updatedAt": "2026-12-24T19:45:08Z"
 }

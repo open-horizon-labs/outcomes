@@ -9,7 +9,7 @@
     "execute"
   ],
   "createdAt": "2026-12-24T03:05:30Z",
-  "depth": 2,
+  "depth": 1,
   "disposition": "selected",
   "id": "the-tree-shows-who-is-working-each-s-80e74f",
   "invalidationSignal": "The lists of unaligned work are too long to act on, or nobody looks at them.",
@@ -35,12 +35,26 @@
       "source": "pc-plugin",
       "stance": "note",
       "text": "Seen on a copy of the real tree with the real Tether and GitHub: Serves no step listed one chat and two open issues, each with a Link button. The link button was only pressed against stand-ins."
+    },
+    {
+      "at": "2026-12-24T19:45:10Z",
+      "id": "caa2266951",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "The owner's first ask, which this answers: a way to map steps to GitHub issues, many to many and optional. Then: \u201cAND gh issue mapping\u201d, and of the options laid out, \u201cb, c, d GO\u201d."
+    },
+    {
+      "at": "2026-12-24T19:45:11Z",
+      "id": "7087957f1d",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Folded in from a step of its own that proposed the issue mapping: outcomes ref STEP owner/repo#12 records an issue, many to many; outcomes refs STEP reads its state from GitHub when shown; outcomes refs --for owner/repo#12 lists the steps that name it. Nothing is written to GitHub. No step on this tree points at an issue yet."
     }
   ],
   "ohStage": "ship",
   "owner": "muness",
   "parallelAssumption": "Oversight and alignment are the reason the tree exists; a link that only goes one way cannot show unaligned work. GitHub issue mapping is one layer of this, not a feature of its own.",
-  "parentId": "tether-has-its-own-pane-in-tern-67e1a2",
+  "parentId": "outcome-driven-ui-a911b5",
   "refs": [],
   "repos": [],
   "reviewTrigger": "",
@@ -50,5 +64,5 @@
   "sufficiencyGroup": "",
   "tactic": "One kind of reference on a step, many to many, for the three things a step can point at: a subject in wm\u00b3, a chat in Tether, an issue on GitHub. Each is read from its own system when shown and never copied. The same readings give the list of work that no step points at. Tether's part of this is where the machines appear.",
   "title": "The tree shows who is working each step, where, and what is worked for no step",
-  "updatedAt": "2026-12-24T16:01:31Z"
+  "updatedAt": "2026-12-24T19:45:12Z"
 }

@@ -2,11 +2,40 @@
   "capabilityTags": [],
   "createdAt": "2026-12-24T03:05:30Z",
   "depth": 2,
-  "disposition": "deferred",
+  "disposition": "rejected",
   "id": "a-tether-console-in-tern-c9c238",
   "invalidationSignal": "Sign-ins and restarts keep happening on the phone, and the pane is opened only when something is broken.",
   "necessity": "",
-  "notes": [],
+  "notes": [
+    {
+      "at": "2026-12-24T18:11:33Z",
+      "id": "1cc925fba9",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "After v0.10.0 the owner looked for a new Tether pane in Tern and did not find one. He was told it was the one option not chosen and was asked whether to build it; he has not answered yet."
+    },
+    {
+      "at": "2026-12-24T18:13:13Z",
+      "id": "40248f4a6f",
+      "source": "tern",
+      "stance": "steer",
+      "text": "No need, the current ui is fine"
+    },
+    {
+      "at": "2026-12-24T18:29:46Z",
+      "id": "e1ad6f8f48",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Not chosen: asked on 24 Dec whether to build it, the owner answered in the pane that the current screens are enough."
+    },
+    {
+      "at": "2026-12-24T19:36:02Z",
+      "id": "7b945dd850",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Archive the rejected one (tether has its own pane)."
+    }
+  ],
   "ohStage": "aim",
   "owner": "muness",
   "parallelAssumption": "It is the direct answer to wanting a pane, and it is the only option that brings sign-in to the desk.",
@@ -14,11 +43,11 @@
   "refs": [],
   "repos": [],
   "reviewTrigger": "",
-  "status": "active",
+  "status": "archived",
   "strategy": "Someone at the desk should be able to see every machine, its health, sign-ins, quota and live chats, and restart or sign in from there, without picking up the phone.",
   "sufficiency": "",
   "sufficiencyGroup": "",
   "tactic": "A separate Tether plugin for Tern that follows Tether live, shows what the phone's Swarm and Accounts screens show, and offers restart when idle and sign-in. No moving of chats.",
   "title": "A Tether console in Tern",
-  "updatedAt": "2026-12-24T14:28:28Z"
+  "updatedAt": "2026-12-24T19:36:03Z"
 }

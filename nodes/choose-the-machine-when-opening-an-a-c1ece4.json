@@ -9,7 +9,7 @@
     "execute"
   ],
   "createdAt": "2026-12-24T03:05:29Z",
-  "depth": 2,
+  "depth": 1,
   "disposition": "selected",
   "id": "choose-the-machine-when-opening-an-a-c1ece4",
   "invalidationSignal": "He opens agents on other machines by going to them anyway, or the started agent lands on a different machine than the one chosen.",
@@ -35,12 +35,33 @@
       "source": "pc-plugin",
       "stance": "note",
       "text": "Started for real twice from the command, the second time with the released code. The step menu was seen listing the other computer with what Tether says of it, on a copy of the real tree; a start from that menu row itself has only been tried against stand-in Tethers."
+    },
+    {
+      "at": "2026-12-24T19:24:16Z",
+      "id": "23ab63f0a8",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Seen on 24 Dec: the pane check for the machine menu failed twice in about ten runs when run straight after other checks, and passed every time alone. Not looked into; it may depend on timing."
+    },
+    {
+      "at": "2026-12-24T19:45:12Z",
+      "id": "071c543d64",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "On a pane of its own for machines: of the four options, \u201cb, c, d GO\u201d, leaving the pane out; asked later whether to build it, \u201cNo need, the current ui is fine\u201d."
+    },
+    {
+      "at": "2026-12-24T19:45:12Z",
+      "id": "52ebf4c637",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "This stood under a step named for a Tether pane in Tern, which was never built: machines show where a decision uses them, in the step's menu and in outcomes machines. That step is put away and its three finished parts stand on their own."
     }
   ],
   "ohStage": "ship",
   "owner": "muness",
   "parallelAssumption": "This is what replaces a remote workspace manager: placement is one choice at launch. It needs the step to be portable first.",
-  "parentId": "tether-has-its-own-pane-in-tern-67e1a2",
+  "parentId": "outcome-driven-ui-a911b5",
   "refs": [],
   "repos": [],
   "reviewTrigger": "",
@@ -50,5 +71,5 @@
   "sufficiencyGroup": "",
   "tactic": "Open agent offers the machines Tether knows, each with what Tether says about it now and, for one that cannot take the work, the reason. Choosing one starts a new agent there on the step, from its context pack; no chat is moved. Tether is asked over the interface it already serves.",
   "title": "Choose the machine when opening an agent",
-  "updatedAt": "2026-12-24T16:01:31Z"
+  "updatedAt": "2026-12-24T19:45:12Z"
 }

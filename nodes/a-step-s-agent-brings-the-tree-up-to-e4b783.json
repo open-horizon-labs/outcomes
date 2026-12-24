@@ -1,0 +1,99 @@
+{
+  "capabilityTags": [],
+  "completedStages": [
+    "aim",
+    "problem-space",
+    "problem-statement",
+    "problem-weave",
+    "solution-space",
+    "execute"
+  ],
+  "createdAt": "2026-12-24T18:12:02Z",
+  "depth": 1,
+  "disposition": "selected",
+  "id": "a-step-s-agent-brings-the-tree-up-to-e4b783",
+  "invalidationSignal": "The tree still falls behind because nobody presses it, which would mean it has to happen by itself at set moments instead.",
+  "necessity": "The owner asked for it on 24 Dec, after having to type \u201cupdate\u201d himself to get this session's work onto the tree.",
+  "notes": [
+    {
+      "at": "2026-12-24T18:12:02Z",
+      "id": "68b8597fc6",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Add a way to make a step's agent session bring the Outcomes tree up to date with what the session actually did, because agents often forget to record stages, decisions and finished work. It should trigger the update without the user having to type it into the chat. Build it after the three Tether fixes, reusing the pane-to-agent delivery path that stage clicks and Next already use rather than adding a second one."
+    },
+    {
+      "at": "2026-12-24T18:12:03Z",
+      "id": "6d57f6a2a8",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Not started. It comes after the Tether wording work."
+    },
+    {
+      "at": "2026-12-24T18:29:45Z",
+      "id": "b16014b679",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Built and committed on main on this computer (57928dd); not pushed and not released. \u201cBring tree up to date\u201d in a step's menu, and outcomes update STEP, ask the step's agent to do what the skill describes; the request travels the way Next and a stage click do. Picked up between two stages it does not stop Autopilot, and during a wrap-up the tab still closes. Checked: flow tests, all 182 Python tests and all eight pane checks pass; in the pane check the row was pressed with no agent (refused, with the reason) and the waiting note showed and went once the request was handed out. Not checked: a running agent receiving it after the row was pressed in the real pane."
+    },
+    {
+      "at": "2026-12-24T18:58:45Z",
+      "id": "0c5042cdb1",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "tempted to add a robot icon? (for the update control, which sat in the menu where it is easy to miss)"
+    },
+    {
+      "at": "2026-12-24T18:58:45Z",
+      "id": "a37c8dcfa8",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "The control is now visible: where a step has an agent, a robot icon on its workflow row, ahead of Dissent, Review and Salvage, asks that agent to update the tree. It takes the accent colour while asked and the step says it is waiting. It stays in the menu too, under the same name, Update tree. The icon is drawn in the pane's own line style rather than an emoji, which would show in colour and differ by system. Committed on this computer (3d2785a), not pushed. Checked in a headless pane: one row at desktop width, light and dark, wraps with the three checks at phone width, does not move when pressed, a second press asks nothing; all eight pane checks pass."
+    },
+    {
+      "at": "2026-12-24T19:23:22Z",
+      "id": "623813d407",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "I don't see it."
+    },
+    {
+      "at": "2026-12-24T19:23:22Z",
+      "id": "88da98ae74",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "The icon alone was drawn in the owner's pane and he did not see it, so the control now carries its name beside the robot: Update tree. Committed on this computer (a95a441), not pushed; the pane here is reloaded and draws it under this step. On a narrow step card it takes a second line."
+    },
+    {
+      "at": "2026-12-24T19:24:15Z",
+      "id": "4afc7313db",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Checked for real on 24 Dec: the owner pressed Update tree in his pane on this step, and the request arrived in the chat of the agent working on it, in the skill's words. The agent then brought the tree up to date from it. This was the one part not checked before."
+    }
+  ],
+  "ohStage": "ship",
+  "owner": "muness",
+  "parallelAssumption": "The agent that did the work is the only one that knows what the session did, so it has to do the writing. Reusing the existing path keeps one way of reaching an agent, with its once-only delivery and its acknowledgement.",
+  "parentId": "outcome-driven-ui-a911b5",
+  "refs": [
+    "concept:outcomes"
+  ],
+  "repos": [],
+  "reviewTrigger": "",
+  "stateOfPlay": {
+    "at": "2026-12-24T19:24:15Z",
+    "blocker": "The owner has not yet said whether to push and release.",
+    "next": "Push the commits and the tree, release 0.10.1 and update the other computers, then close this step.",
+    "seq": 1,
+    "stands": "Built and tried for real. Update tree sits beside a step's agent as a robot icon with its name, and in the step's menu; outcomes update STEP does the same from a terminal. Pressed in the pane, the request reached the running agent, which updated the tree. Five commits hold this and the Tether wording; none is pushed and no release carries them.",
+    "work": []
+  },
+  "status": "archived",
+  "strategy": "Agents often forget to record stages, decisions and finished work, so the tree falls behind what a session actually did, and the owner only gets it corrected by typing \u201cupdate\u201d into the chat. He should be able to have the agent on a step bring the tree up to date with what its session did (what it set out to change, what came of it, finished work included) without typing anything into that chat.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "A control on the step in the Outcomes pane asks the step's agent to do what the outcomes skill describes as bringing the tree up to date from the session. It reaches the agent over the same path that a stage click and Next already use, in the agent's own conversation and after its current turn; no second way of reaching agents is added.",
+  "title": "A step's agent brings the tree up to date without being asked in the chat",
+  "updatedAt": "2026-12-24T19:45:10Z"
+}
