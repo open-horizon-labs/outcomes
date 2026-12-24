@@ -6,7 +6,6 @@ set -euo pipefail
 plugin=$(cd "$(dirname "$0")/../.." && pwd)
 sandbox=$(mktemp -d)
 trap 'if [[ -n ${server:-} ]]; then kill "$server" 2>/dev/null || :; fi; rm -rf "$sandbox"' EXIT
-unset WMMM_TETHER # no other computers: Open agent starts at once
 export HOME="$sandbox" TERN_CONFIG_DIR="$sandbox/config" TERN_DAEMON_SOCKET="$sandbox/socket"
 export OUTCOMES_STORE="$sandbox/store" OUTCOMES_CLI="$sandbox/slow.py" OUTCOMES_SESSIONS="$sandbox/sessions.json"
 export REAL_CLI="$plugin/cli/outcomes.py" LAUNCHES="$sandbox/launches"
