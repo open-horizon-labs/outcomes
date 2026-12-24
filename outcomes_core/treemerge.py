@@ -91,9 +91,10 @@ def _merge_json(base: Any, ours: Any, theirs: Any, prefer_theirs: bool = False) 
                     out[k] = ov
                 continue
             if k == "stateOfPlay" and isinstance(ov, dict) and isinstance(tv, dict):
-                # One statement, never mixed: the one made later. `stateofplay.record`
-                # always dates a new one after the one it replaces.
-                out[k] = tv if str(tv.get("at") or "") > str(ov.get("at") or "") else ov
+                # One statement, never mixed: the one that replaced more (`seq`), whatever
+                # the clocks say; between two that replaced the same one, the later.
+                rank = lambda s: (s["seq"] if isinstance(s.get("seq"), int) else 0, str(s.get("at") or ""))
+                out[k] = tv if rank(tv) > rank(ov) else ov
                 continue
             out[k] = _merge_json(bv, ov, tv, prefer_theirs)
         return out

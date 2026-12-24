@@ -248,9 +248,11 @@ outcomes state STEP_ID --stands "Where the work stands" --next "The next action"
 
 The state of play is published with the step: write it for a reader who was not
 there, and name no machine or folder in it. Each one replaces the last, and
-records the branch and commit of the step's checkouts. `state` then lists what
-another machine will not get, uncommitted changes and commits not on the remote:
-deal with each, or tell the user. `outcomes state STEP_ID` prints the current one.
+records the commit and branch of each of the step's checkouts here; a repository
+with no checkout here gets no code recorded, and starts from the remote's default
+branch elsewhere. `state` says which it did for each and lists what another
+machine will not get, uncommitted changes and commits not on the remote: deal
+with each, or tell the user. `outcomes state STEP_ID` prints the current one.
 
 The tree reaches the other machine through the project's repository:
 `outcomes project push` here, under the rules in "Where the tree lives", and

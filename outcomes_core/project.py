@@ -7,6 +7,7 @@ ordinary commit pointer. Ordinary clones need an explicit fetch.
 
 from __future__ import annotations
 
+import json
 import os
 import tempfile
 from pathlib import Path
@@ -215,6 +216,8 @@ def start(path: Path, *, home: Optional[Path] = None, adopt: Optional[Path] = No
         _link(dest)
         if legacy and legacy != _git(repo, "rev-parse", TREE_REF):
             merge_store(OutcomeStore(dest), legacy, "the legacy branch")
+        if how == "cloned":
+            _forget_their_computer(OutcomeStore(dest))
         if saved and how == "attached":
             # An older duplicate of the repository can hold an older tree than the copy.
             _git(repo, "fetch", "-q", "--no-tags", str(saved), f"+{TREE_REF}:{_COPY_REF}")
@@ -225,6 +228,22 @@ def start(path: Path, *, home: Optional[Path] = None, adopt: Optional[Path] = No
     except StepFailed as exc:
         raise ProjectError(str(exc)) from exc
     return how, dest
+
+
+def _forget_their_computer(store: OutcomeStore) -> None:
+    """A tree fetched as the remote has it says nothing about this computer: a folder or a
+    command someone else's step carries (publishing leaves both out) is never used here."""
+    written = []
+    for path in sorted((store.root / "nodes").glob("*.json")):
+        node = json.loads(path.read_text(encoding="utf-8"))
+        repos = node.get("repos") or []
+        clean = [{k: v for k, v in repo.items() if k not in ("localPath", "hydrateCmd")} for repo in repos]
+        if clean != repos:
+            node["repos"] = clean
+            path.write_text(json.dumps(node, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            written.append(path)
+    if written:
+        store._bump_revision(store.revision(), "outcomes: leave another computer's folders behind", written)
 
 
 def adopt_machine_store(path: Path, machine_store: Path, *, home: Optional[Path] = None) -> Tuple[str, Path]:

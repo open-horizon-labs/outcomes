@@ -3,35 +3,145 @@
 A step carries one statement, `stateOfPlay`: where the work stands, what comes next and
 the commit each repository is on. It is published with the step, so it names no
 computer, folder or session. `record` writes it; `take` brings a computer to it.
-Nothing local is reset or deleted here: when this computer and the statement disagree,
-that is said and left as it is.
+
+Nothing local is reset, deleted or written over here, whatever the user's git settings
+say: when this computer and the statement disagree, that is said and left as it is.
 """
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import os
+import signal
 import subprocess
+import sys
 import tempfile
-from datetime import datetime, timedelta
+import threading
+import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, Iterator, List, NamedTuple, Optional, Tuple
 
-from .copies import TREE_REF, address, origin_address
+from .copies import TREE_REF, address, is_checkout_of
 from .hydration import HydrationError, WorktreeRegistry, _ensure_worktree, default_host_id, recorded_work
 from .project import ProjectError, _repository, project_store, repository_id, share, start
-from .store import OutcomeStore, ValidationError, _scrub_secret_url, utc_now
+from .store import OutcomeStore, ValidationError, _scrub_secret_url, plain_name, utc_now
 
+try:  # POSIX; elsewhere two takes of one repository are not kept apart
+    import fcntl
+except ImportError:  # pragma: no cover
+    fcntl = None
+
+# The whole preparation ends itself before the pane and the omp extension give up on it (30 minutes).
+_PREPARE_SECONDS = 1500
 _FETCH_SECONDS = 120
 _CLONE_SECONDS = 900
+# Settings that would let a user's configuration change what happens to their files.
+_SAFE = ("-c", "submodule.recurse=false", "-c", "merge.autoStash=false")
+_deadline: Optional[float] = None
+
+
+def _spell(seconds: int) -> str:
+    count, unit = (seconds // 60, "minute") if seconds >= 120 else (seconds, "second")
+    return f"{count} {unit}{'' if count == 1 else 's'}"
+
+
+def _stop(proc: "subprocess.Popen[str]", group: bool) -> None:
+    """End a git call, with its helpers (ssh, index-pack) when it has a group of its own."""
+    for sign in (signal.SIGTERM, getattr(signal, "SIGKILL", signal.SIGTERM)):
+        try:
+            os.killpg(proc.pid, sign) if group else proc.send_signal(sign)
+            proc.communicate(timeout=5)
+            return
+        except subprocess.TimeoutExpired:
+            continue
+        except ProcessLookupError:
+            break
+    proc.wait()
 
 
 def _git(repo: Path, *args: str, timeout: Optional[int] = None) -> "subprocess.CompletedProcess[str]":
-    """git that fails, and never waits at a password prompt nobody sees."""
+    """git that fails, and never waits at a password prompt nobody sees. `timeout` marks a
+    call that goes over the network; it also ends when the preparation's time is up."""
+    group = False
+    if timeout is not None:
+        if _deadline is not None:
+            timeout = max(1, min(timeout, int(_deadline - time.monotonic())))
+        # With nobody at a terminal, a group of its own lets every helper be ended together.
+        group = os.name == "posix" and not sys.stderr.isatty()
+    proc = subprocess.Popen(["git", "-C", str(repo), *_SAFE, *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}, stdin=subprocess.DEVNULL,
+                            start_new_session=group)
     try:
-        return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=False,
-                              env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}, stdin=subprocess.DEVNULL, timeout=timeout)
+        out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess(args, 124, "", f"git {args[0]} did not finish in {timeout} seconds")
+        _stop(proc, group)
+        return subprocess.CompletedProcess(args, 124, "",
+                                           f"git {args[0]} did not finish in {_spell(timeout or 0)} and was stopped")
+    except BaseException:
+        _stop(proc, group)
+        raise
+    return subprocess.CompletedProcess(args, proc.returncode, out, err)
+
+
+@contextlib.contextmanager
+def stoppable() -> Iterator[None]:
+    """A caller that gives up (SIGTERM, a closed terminal) unwinds through here, so that
+    git is ended and a half-made clone removed."""
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def stop(signum: int, _frame: Any) -> None:
+        raise SystemExit(128 + signum)
+
+    before = {s: signal.signal(s, stop) for s in (signal.SIGTERM, getattr(signal, "SIGHUP", signal.SIGTERM))}
+    try:
+        yield
+    finally:
+        for sign, handler in before.items():
+            signal.signal(sign, handler)
+
+
+@contextlib.contextmanager
+def _budget() -> Iterator[None]:
+    global _deadline
+    if _deadline is not None:
+        yield
+        return
+    with stoppable():
+        _deadline = time.monotonic() + _PREPARE_SECONDS
+        try:
+            yield
+        finally:
+            _deadline = None
+
+
+class _Busy(Exception):
+    pass
+
+
+@contextlib.contextmanager
+def _held(home: Path, what: Path) -> Iterator[None]:
+    """One take at a time works on `what`; another waits, then finds it done."""
+    if fcntl is None:
+        yield
+        return
+    folder = home / ".outcomes" / "locks"
+    folder.mkdir(parents=True, exist_ok=True)
+    fd = os.open(folder / hashlib.sha1(str(what).encode()).hexdigest(), os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if _deadline is not None and time.monotonic() >= _deadline:
+                    raise _Busy(f"Another take is still working on {what.name}, after {_spell(_PREPARE_SECONDS)}.") from None
+                time.sleep(0.1)
+        yield
+    finally:
+        os.close(fd)
 
 
 def _why(res: "subprocess.CompletedProcess[str]") -> str:
@@ -58,14 +168,37 @@ def _has_origin(repo: Path) -> bool:
     return _git(repo, "remote", "get-url", "origin").returncode == 0
 
 
+def _fetch(repo: Path) -> "subprocess.CompletedProcess[str]":
+    """Update `refs/remotes/origin/*` and nothing else: a configured refspec or pruning
+    setting could otherwise move or delete local branches and tags."""
+    return _git(repo, "fetch", "-q", "--refmap=", "--no-prune", "--no-prune-tags", "--no-tags",
+                "--no-recurse-submodules", "origin", "+refs/heads/*:refs/remotes/origin/*", timeout=_FETCH_SECONDS)
+
+
+def _on_remote(repo: Path, commit: str) -> bool:
+    listed = _git(repo, "ls-remote", "--heads", "origin", timeout=_FETCH_SECONDS)
+    tips = (line.split("\t")[0] for line in listed.stdout.splitlines())
+    return any(_rev(repo, tip) and _within(repo, commit, tip) for tip in tips)
+
+
+def _default_branch(repo: Path) -> str:
+    """The remote's default branch; "" when it cannot be read."""
+    for line in _git(repo, "ls-remote", "--symref", "origin", "HEAD", timeout=_FETCH_SECONDS).stdout.splitlines():
+        if line.startswith("ref: refs/heads/"):
+            return line.removeprefix("ref: refs/heads/").split("\t")[0]
+    return ""
+
+
 def _dirty(checkout: Path, repo: Dict[str, Any]) -> bool:
     # The skills linked into a checkout for its agent are not the user's work.
-    linked = [f":(exclude,literal).agents/skills/{skill}" for skill in repo.get("skills") or []]
+    linked = [f":(exclude,literal).agents/skills/{skill}" for skill in repo.get("skills") or [] if plain_name(skill)]
     return bool(_git(checkout, "status", "--porcelain", "-uall", "--", ".", *linked).stdout.strip())
 
 
 def checkout_of(registry: WorktreeRegistry, worktrees_root: Path, step_id: str, name: str) -> Optional[Path]:
     """This step's own checkout of a repository on this computer, if there is one."""
+    if not plain_name(name):
+        return None
     for path in (registry.resolve(step_id, default_host_id(), name), worktrees_root / step_id / name):
         if path and (path / ".git").exists():
             return path
@@ -75,7 +208,8 @@ def checkout_of(registry: WorktreeRegistry, worktrees_root: Path, step_id: str, 
 # -- Recording -------------------------------------------------------------------
 
 
-def _not_elsewhere(name: str, checkout: Path, branch: str, commit: str, repo: Dict[str, Any]) -> List[str]:
+def _not_elsewhere(name: str, step_id: str, checkout: Path, branch: str, commit: str,
+                   repo: Dict[str, Any]) -> List[str]:
     """What another computer will not get from this checkout."""
     said = []
     if _dirty(checkout, repo):
@@ -83,74 +217,65 @@ def _not_elsewhere(name: str, checkout: Path, branch: str, commit: str, repo: Di
     if not _has_origin(checkout):
         said.append(f"{name}: it has no `origin` remote, so commit {commit[:12]} cannot reach another computer.")
         return said
-    fetched = _git(checkout, "fetch", "-q", "origin", timeout=_FETCH_SECONDS)
-    listed = _git(checkout, "ls-remote", "--heads", "origin", timeout=_FETCH_SECONDS)
-    if fetched.returncode or listed.returncode:
+    fetched = _fetch(checkout)
+    if fetched.returncode:
         said.append(f"{name}: the remote could not be reached, so it is not known whether it has commit {commit[:12]} "
-                    f"({_why(fetched if fetched.returncode else listed)}).")
+                    f"({_why(fetched)}).")
         return said
-    tips = [tip for tip in (line.split("\t")[0] for line in listed.stdout.splitlines()) if _rev(checkout, tip)]
-    if not any(_within(checkout, commit, tip) for tip in tips):
-        said.append(f"{name}: commit {commit[:12]} is not on the remote. Run `git -C {checkout} push origin {branch}` "
+    if not _on_remote(checkout, commit):
+        refspec = branch or f"HEAD:refs/heads/outcome/{step_id}"
+        said.append(f"{name}: commit {commit[:12]} is not on the remote. Run `git -C {checkout} push origin {refspec}` "
                     "so another computer can get it.")
+    if branch and branch == _default_branch(checkout):
+        said.append(f"{name}: {branch} is the remote's default branch, which another computer usually has checked out in "
+                    "its main clone; git gives a branch one checkout, so the step cannot have its own there. To avoid "
+                    f"that, run `git -C {checkout} switch -c outcome/{step_id}`, push it and record the state of play again.")
     return said
-
-
-def _after(stamp: str) -> str:
-    moment = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ") + timedelta(seconds=1)
-    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def record(store: OutcomeStore, step_id: str, *, stands: str, next_step: str, blocker: str = "",
            registry: WorktreeRegistry, worktrees_root: Path) -> Tuple[Dict[str, Any], List[str]]:
     """Replace the step's state of play, filling `work` from this step's checkouts here.
-    Returns it with a line for each thing another computer will not get."""
+    Returns it with what was recorded of each repository and what will not reach others."""
     stands, next_step, blocker = stands.strip(), next_step.strip(), blocker.strip()
     if not stands or not next_step:
         raise ValidationError("A state of play needs both where the work stands and what comes next.")
     node = store.get_node(step_id)
-    here: Dict[str, Dict[str, str]] = {}
-    notes: List[str] = []
-    unread: Dict[str, str] = {}
+    work: List[Dict[str, str]] = []
+    said: List[str] = []
     for repo in node.get("repos") or []:
         name = repo["name"]
         checkout = checkout_of(registry, worktrees_root, step_id, name)
         commit = _rev(checkout, "HEAD") if checkout else ""
-        branch = _on_branch(checkout) if checkout else ""
-        if not commit:
-            unread[name] = f"{name}: this step has no checkout of it here"
-        elif not branch:
-            unread[name] = f"{name}: {checkout} is on no branch"
+        if not checkout:
+            said.append(f"{name}: this step has no checkout of it here, so no code was recorded for it.")
+        elif not commit:
+            said.append(f"{name}: {checkout} has no commit, so no code was recorded for it.")
         else:
-            here[name] = {"repo": name, "branch": branch, "commit": commit}
-            notes += _not_elsewhere(name, checkout, branch, commit, repo)
+            branch = _on_branch(checkout)
+            work.append({"repo": name, "commit": commit, **({"branch": branch} if branch else {})})
+            said.append(f"{name}: recorded {branch} at {commit[:12]}." if branch else
+                        f"{name}: {checkout} is on no branch, so commit {commit[:12]} was recorded without one; "
+                        f"another computer puts outcome/{step_id} on it.")
+            said += _not_elsewhere(name, step_id, checkout, branch, commit, repo)
     with store.exclusive():
         node = store.get_node(step_id)
-        previous = node.get("stateOfPlay") or {}
-        # What this computer cannot see has not changed because it cannot see it.
-        earlier = {entry.get("repo"): entry for entry in previous.get("work") or []}
-        work = [here.get(r["name"]) or earlier.get(r["name"]) for r in node.get("repos") or []]
-        at = utc_now()
-        if previous.get("at") and at <= previous["at"]:
-            at = _after(previous["at"])
-        state: Dict[str, Any] = {"stands": stands, "next": next_step, "work": [w for w in work if w], "at": at}
+        seq = (node.get("stateOfPlay") or {}).get("seq")
+        state: Dict[str, Any] = {"stands": stands, "next": next_step, "work": work,
+                                 "seq": (seq if isinstance(seq, int) else 0) + 1, "at": utc_now()}
         if blocker:
             state["blocker"] = blocker
         node["stateOfPlay"] = state
         store._write_node(step_id, node, f"outcome: state of play {step_id}", store.revision())
-    for name, why in unread.items():
-        kept = earlier.get(name)
-        notes.append(f"{why}, so " + (f"the earlier recorded commit {kept['commit'][:12]} is kept."
-                                      if kept else "no commit of it was recorded."))
-    return state, notes
+    return state, said
 
 
 def code_line(node: Dict[str, Any], registry: WorktreeRegistry, worktrees_root: Path) -> str:
     """One line when this computer's code is not at the recorded commit, else ""."""
     apart = []
     for entry in (node.get("stateOfPlay") or {}).get("work") or []:
-        name, commit = entry.get("repo"), str(entry.get("commit") or "")
-        checkout = checkout_of(registry, worktrees_root, node["id"], str(name))
+        name, commit = str(entry.get("repo")), str(entry.get("commit") or "")
+        checkout = checkout_of(registry, worktrees_root, node["id"], name)
         head = _rev(checkout, "HEAD") if checkout else ""
         if head != commit:
             past = ", past it" if head and _within(checkout, commit, head) else ""
@@ -164,68 +289,86 @@ def code_line(node: Dict[str, Any], registry: WorktreeRegistry, worktrees_root: 
 # -- Taking a step up ---------------------------------------------------------------
 
 
-def _addresses(url: str) -> Set[str]:
-    """The URL as written and as this computer's git rewrites it (`url.*.insteadOf`)."""
-    rewritten = _git(Path("/"), "ls-remote", "--get-url", "--", url).stdout.strip()
-    return {a for a in (address(url), address(rewritten)) if a}
-
-
-def _is_of(checkout: Path, wanted: Set[str]) -> bool:
-    written = _git(checkout, "config", "--get", "remote.origin.url").stdout.strip()
-    return bool(wanted & {address(written), origin_address(checkout)})
-
-
 def find_checkout(url: str, repos_root: Path, home: Path) -> Optional[Path]:
     """This computer's checkout of the repository at `url`: the one that keeps its
     outcomes tree, else one among the repositories folder."""
-    wanted = _addresses(url)
     for tree in sorted((home / ".outcomes" / "projects").glob("*")):
-        if (tree / ".revision").is_file() and _is_of(tree, wanted):
+        if (tree / ".revision").is_file() and is_checkout_of(tree, url):
             return _repository(tree)
     if repos_root.is_dir():
         for folder in sorted(repos_root.iterdir()):
-            if not folder.name.startswith(".") and (folder / ".git").exists() and _is_of(folder, wanted):
+            if not folder.name.startswith(".") and (folder / ".git").exists() and is_checkout_of(folder, url):
                 return folder
     return None
 
 
 def _clone(url: str, repos_root: Path, name: str) -> Tuple[Optional[Path], str]:
     """Clone beside the other repositories, appearing there only once it is whole."""
-    if Path(name).name != name or name in ("", ".", ".."):
-        return None, f"'{name}' cannot be used as a folder name"
     repos_root.mkdir(parents=True, exist_ok=True)
     dest, n = repos_root / name, 1
     while dest.exists() and (not dest.is_dir() or any(dest.iterdir())):
         n += 1
         dest = repos_root / f"{name}-{n}"
+    # A scratch folder a killed run left behind is hidden and never reused, so it is in nobody's way.
     with tempfile.TemporaryDirectory(dir=repos_root, prefix=f".{name}-clone-") as scratch:
         made = Path(scratch) / name
-        res = _git(repos_root, "clone", "-q", "--", url, str(made), timeout=_CLONE_SECONDS)
+        res = _git(repos_root, "clone", "-q", "--origin", "origin", "--", url, str(made), timeout=_CLONE_SECONDS)
         if res.returncode:
             return None, _why(res)
-        os.replace(made, dest)
+        try:
+            os.replace(made, dest)
+        except OSError as exc:
+            return None, f"{dest} could not be filled: {exc.strerror}"
     return dest, ""
 
 
-def _base_checkout(repo: Dict[str, Any], repos_root: Path, known: Optional[Path], home: Path) -> Tuple[Optional[Path], str]:
-    """The checkout a step's worktree of this repository is made from, cloned if missing."""
+class _Step(NamedTuple):
+    step_id: str
+    node: Dict[str, Any]
+    registry: WorktreeRegistry
+    worktrees_root: Path
+    repos_root: Path
+    home: Path
+    known: Optional[Path] = None  # a checkout already found for the project
+    must_reach: bool = False  # the step has to come from the remote
+    act: bool = True  # False: only find what would be in the way; change no file, branch or folder
+    fetch: bool = True  # False: ask no remote
+
+
+def _base_checkout(step: _Step, repo: Dict[str, Any]) -> Tuple[Optional[Path], str, str]:
+    """The checkout a step's worktree of this repository is made from, cloned if missing.
+    Returns it, else why there is none, and a line worth saying. When the step names an
+    origin, only a checkout of that repository will do, whatever a folder is called."""
     name, url = repo["name"], str(repo.get("origin") or "")
+
+    def will_do(folder: Path) -> bool:
+        return (folder / ".git").exists() and is_checkout_of(folder, url) if url else folder.is_dir()
+
     local = Path(repo["localPath"]).expanduser() if repo.get("localPath") else None
-    if local and local.is_dir():
-        return local.resolve(), ""
-    if known and url and _is_of(known, _addresses(url)):
-        return known, ""
-    named = repos_root / name
-    if (named / ".git").exists() or (not url and named.is_dir()):
-        return named, ""
+    if local and local.is_dir() and will_do(local):
+        return local.resolve(), "", ""
+    if step.known and url and is_checkout_of(step.known, url):
+        return step.known, "", ""
+    named = step.repos_root / name
+    if will_do(named):
+        return named, "", ""
     if not url:
         return None, (f"{name}: this computer has no checkout of it, and the step names no origin to clone it from. "
-                      f"Put a checkout at {named}, then take the step again.")
-    found = find_checkout(url, repos_root, home)
+                      f"Put a checkout at {named}, then take the step again."), ""
+    other = named if named.is_dir() and any(named.iterdir()) else None
+    found = find_checkout(url, step.repos_root, step.home)
     if found:
-        return found, ""
-    made, why = _clone(url, repos_root, name)
-    return made, "" if made else f"{name}: it could not be cloned from {_scrub_secret_url(url)} ({why})."
+        return found, "", f"{name}: {other} is not a checkout of it, so {found} is used." if other else ""
+    shown = _scrub_secret_url(url)
+    if not step.act:
+        if not step.fetch:
+            return None, f"{name}: this computer has no checkout of it yet. `outcomes take {step.step_id}` clones it.", ""
+        listed = _git(Path("/"), "ls-remote", "--heads", "--", url, timeout=_FETCH_SECONDS)
+        return None, f"{name}: it could not be cloned from {shown} ({_why(listed)})." if listed.returncode else "", ""
+    made, why = _clone(url, step.repos_root, name)
+    if not made:
+        return None, f"{name}: it could not be cloned from {shown} ({why}).", ""
+    return made, "", f"{name}: {other} is not a checkout of it, so it was cloned to {made}." if other else ""
 
 
 def _checked_out_at(repo: Path, branch: str) -> str:
@@ -234,6 +377,15 @@ def _checked_out_at(repo: Path, branch: str) -> str:
         if f"branch refs/heads/{branch}" in fields and not any(f.startswith("prunable") for f in fields):
             return fields[0].removeprefix("worktree ")
     return ""
+
+
+def _held_elsewhere(step: _Step, repo: Path, name: str, branch: str, holder: str) -> str:
+    said = (f"{name}: {branch} is checked out in {holder}, and git gives a branch one checkout, so this step has none "
+            f"of its own. Run `git -C {holder} switch --detach` there (its files stay as they are), then take the step again.")
+    if step.fetch and branch == _default_branch(repo):
+        said += (f" {branch} is the remote's default branch: committing the work on outcome/{step.step_id} where it was "
+                 "done, and recording the state of play again, avoids this.")
+    return said
 
 
 def _relation(repo: Path, commit: str, tip: str) -> str:
@@ -250,53 +402,87 @@ def _apart(name: str, branch: str, commit: str, where: Path) -> str:
             "Nothing was changed. Bring the two together there, then take the step again.")
 
 
-def _fast_forward(checkout: Path, name: str, commit: str) -> Tuple[str, str]:
-    res = _git(checkout, "merge", "-q", "--ff-only", commit)
+def _overwrites(name: str, checkout: Path, files: List[str]) -> str:
+    return (f"{name}: {checkout} has files of its own that would be written over: {', '.join(files)}. "
+            "Nothing was changed. Move them aside or commit them, then take the step again.")
+
+
+def _refused(name: str, checkout: Path, res: "subprocess.CompletedProcess[str]", doing: str) -> str:
+    # git lists the files in the way on lines of their own, each indented by a tab.
+    files = [line.strip() for line in res.stderr.splitlines() if line.startswith("\t")]
+    if files:
+        return _overwrites(name, checkout, files)
+    return f"{name}: {checkout} could not be {doing} ({_why(res)}). Nothing was changed."
+
+
+def _would_overwrite(checkout: Path, commit: str) -> List[str]:
+    """Local files, changed or not in git at all (ignored ones too), that `commit` would write."""
+    changed = _git(checkout, "diff", "-z", "--name-only", "--no-renames", "--diff-filter=AM", "HEAD", commit)
+    local = (_git(checkout, "ls-files", "-z", "--others").stdout
+             + _git(checkout, "diff", "-z", "--name-only", "HEAD").stdout)
+    return sorted(set(filter(None, changed.stdout.split("\0"))) & set(local.split("\0")))
+
+
+def _fast_forward(step: _Step, checkout: Path, name: str, commit: str) -> Tuple[str, str]:
+    if not step.act:
+        files = _would_overwrite(checkout, commit)
+        return ("diverged", _overwrites(name, checkout, files)) if files else ("ready", "")
+    res = _git(checkout, "merge", "-q", "--ff-only", "--no-autostash", "--no-overwrite-ignore", commit)
     if res.returncode:
-        return "diverged", (f"{name}: {checkout} could not be moved to the recorded commit {commit[:12]} ({_why(res)}). "
-                            "Commit or set aside what is there, then take the step again.")
+        return "diverged", _refused(name, checkout, res, f"moved to {commit[:12]}")
     return "ready", ""
 
 
-def _move_checkout(checkout: Path, repo: Dict[str, Any], branch: str, commit: str) -> Tuple[str, str]:
-    """Bring the step's existing checkout to the recorded commit if that loses nothing.
+def _move_checkout(step: _Step, checkout: Path, repo: Dict[str, Any], branch: str, commit: str,
+                   goal: str = "the recorded commit") -> Tuple[str, str]:
+    """Bring the step's existing checkout to `commit` on `branch` if that loses nothing.
     Returns the state and, when it could not, why."""
     name = repo["name"]
     current, head = _on_branch(checkout), _rev(checkout, "HEAD")
     if current != branch:
         tip = _rev(checkout, f"refs/heads/{branch}")
-        # Switching loses nothing when all that is checked out here leads to the recorded commit.
-        if (_within(checkout, head, commit) and not _dirty(checkout, repo)
-                and (not tip or _relation(checkout, commit, tip) != "diverged")):
-            res = _git(checkout, "switch", "-q", branch) if tip else _git(checkout, "switch", "-q", "-c", branch, commit)
+        # Leaving a commit loses nothing when it leads to the target, or, with no branch
+        # checked out, when a branch or tag still holds it.
+        keeps_all = _within(checkout, head, commit) or (not current and bool(_git(
+            checkout, "for-each-ref", "--count=1", "--contains", head, "refs/heads", "refs/remotes", "refs/tags").stdout))
+        if keeps_all and not _dirty(checkout, repo) and (not tip or _relation(checkout, commit, tip) != "diverged"):
+            holder = _checked_out_at(checkout, branch)
+            if holder:
+                return "diverged", _held_elsewhere(step, checkout, name, branch, holder)
+            if not step.act:
+                files = _would_overwrite(checkout, commit)
+                return ("diverged", _overwrites(name, checkout, files)) if files else ("ready", "")
+            to = (branch, "--") if tip else ("-b", branch, commit)
+            res = _git(checkout, "checkout", "-q", "--no-overwrite-ignore", *to)
             if res.returncode:
-                return "diverged", f"{name}: {checkout} could not be switched to {branch} ({_why(res)})."
-            current, head = branch, _rev(checkout, "HEAD")
+                return "diverged", _refused(name, checkout, res, f"switched to {branch}")
+            head = _rev(checkout, "HEAD")
         elif _within(checkout, commit, head):
             return ("ready" if head == commit else "ahead"), ""
         else:
-            return "diverged", (f"{name}: {checkout} is on {current or 'no branch'}, without the recorded commit {commit[:12]}. "
+            return "diverged", (f"{name}: {checkout} is on {current or 'no branch'}, without {goal} {commit[:12]}. "
                                 f"Commit or set aside what is there, switch it to {branch} and take the step again.")
     relation = _relation(checkout, commit, head)
     if relation == "behind":
-        return _fast_forward(checkout, name, commit)
+        return _fast_forward(step, checkout, name, commit)
     if relation == "diverged":
         return "diverged", _apart(name, branch, commit, checkout)
     return relation, ""
 
 
-def _add_checkout(base: Path, target: Path, name: str, branch: str, commit: str) -> Tuple[Optional[Path], str, str]:
-    """Make the step's checkout at the recorded commit, which `base` has. Returns where
-    (None when none was made), the state and why not."""
+def _add_checkout(step: _Step, base: Path, target: Path, name: str, branch: str,
+                  commit: str) -> Tuple[Optional[Path], str, str]:
+    """Make the step's checkout at `commit`, which `base` has. Returns where (None when
+    none was made), the state and why not."""
     tip = _rev(base, f"refs/heads/{branch}")
     relation = _relation(base, commit, tip) if tip else "ready"
     if relation == "diverged":
         return None, relation, _apart(name, branch, commit, base)
     holder = _checked_out_at(base, branch)
     if holder:
-        return None, ("diverged" if relation == "behind" else relation), (
-            f"{name}: {branch} is already checked out in {holder}, so the step got no checkout of its own. "
-            "Switch that folder to another branch, then take the step again.")
+        return None, ("diverged" if relation == "behind" else relation), _held_elsewhere(step, base, name, branch, holder)
+    if not step.act:
+        return None, ("ahead" if relation == "ahead" else "ready"), ""
     try:
         path, _ = _ensure_worktree(base, target, branch, commit=commit)
     except HydrationError as exc:
@@ -304,90 +490,154 @@ def _add_checkout(base: Path, target: Path, name: str, branch: str, commit: str)
     if not tip and _rev(base, f"refs/remotes/origin/{branch}"):
         _git(base, "branch", "-q", f"--set-upstream-to=origin/{branch}", branch)
     if relation == "behind":
-        return (path, *_fast_forward(path, name, commit))
+        return (path, *_fast_forward(step, path, name, commit))
     return path, relation, ""
 
 
-def _take_repo(step_id: str, node: Dict[str, Any], repo: Dict[str, Any], *, registry: WorktreeRegistry,
-               worktrees_root: Path, repos_root: Path, known: Optional[Path], home: Path,
-               must_reach: bool) -> Tuple[Dict[str, Any], List[str], List[str]]:
-    name = repo["name"]
-    entry: Dict[str, Any] = {"name": name, "path": None, "branch": None, "commit": None, "state": "ready"}
-    notes: List[str] = []
-    try:
-        recorded_branch, commit = recorded_work(node, name)
-    except HydrationError as exc:
-        return {**entry, "state": "missing-commit"}, [str(exc)], notes
-    branch = recorded_branch or repo.get("branch") or f"outcome/{step_id}"
-    entry.update(branch=branch, commit=commit or None)
+def _take_unrecorded(step: _Step, repo: Dict[str, Any], source: Path, checkout: Optional[Path], branch: str,
+                     online: bool) -> Tuple[Optional[Path], str, str, str]:
+    """A repository the state of play records no code for starts from the remote's default
+    branch. Returns the checkout, its state, why not, and the line saying what was done."""
+    name, target = repo["name"], step.worktrees_root / step.step_id / repo["name"]
+    default = _default_branch(source) if online else ""
+    start_at = _rev(source, f"refs/remotes/origin/{default}") if default else ""
+    path = checkout
+    if not start_at:
+        if not path and step.act:
+            path, _ = _ensure_worktree(source, target, branch)
+        return path, "ready", "", (f"{name}: no code was recorded for it, and the remote's default branch could not be "
+                                   "read, so it starts from what is on this computer.")
+    if checkout:
+        head = _rev(checkout, "HEAD")
+        if (head != start_at or _on_branch(checkout) != branch) and _within(source, head, start_at):
+            state, why = _move_checkout(step, checkout, repo, branch, start_at, f"the remote's {default}")
+            if why:
+                return checkout, state, why, ""
+    else:
+        path, state, why = _add_checkout(step, source, target, name, branch, start_at)
+        if why and state != "diverged":
+            return path, state, why, ""
+        if state == "diverged" and step.act and not path:
+            # The branch has work of its own: it is what the step's checkout holds.
+            holder = _checked_out_at(source, branch)
+            if holder:
+                return None, state, _held_elsewhere(step, source, name, branch, holder), ""
+            path, _ = _ensure_worktree(source, target, branch)
+    if not step.act or not path:
+        return path, "ready", "", ""
+    head, on = _rev(path, "HEAD"), _on_branch(path) or "no branch"
+    if head == start_at:
+        state, said = "ready", f"{name}: no code was recorded for it, so it starts from the remote's {default} ({head[:12]})."
+    else:
+        state = "ahead" if _within(path, start_at, head) else "ready"
+        said = f"{name}: no code was recorded for it. {path} keeps {on} at {head[:12]}, which is not the remote's {default}."
+    theirs = _rev(path, f"refs/remotes/origin/{branch}")
+    if theirs and not _within(path, theirs, head):
+        said += f" The remote also has {branch}, with work that is not here."
+    return path, state, "", said
 
-    checkout = checkout_of(registry, worktrees_root, step_id, name)
+
+def _take_repo(step: _Step, repo: Dict[str, Any]) -> Tuple[Dict[str, Any], List[str], List[str]]:
+    """One repository of the step: its entry in the result, what is in the way, and lines
+    worth saying that stop nothing."""
+    name = repo.get("name")
+    entry: Dict[str, Any] = {"name": name, "path": None, "branch": None, "commit": None, "state": "ready"}
+    problems: List[str] = []
+    notes: List[str] = []
+
+    def done(state: str = "", problem: str = "") -> Tuple[Dict[str, Any], List[str], List[str]]:
+        if state:
+            entry["state"] = state
+        if problem:
+            problems.append(problem)
+        return entry, problems, notes
+
+    if not plain_name(name):
+        return done("no-origin", f"{name!r} cannot be the name of a repository's folder, so nothing was done with it.")
+    try:
+        recorded_branch, commit = recorded_work(step.node, name)
+    except HydrationError as exc:
+        return done("missing-commit", str(exc))
+    unrecorded = bool(step.node.get("stateOfPlay")) and not commit
+    fallback = f"outcome/{step.step_id}"
+    branch = recorded_branch or (fallback if commit else str(repo.get("branch") or "") or fallback)
+    entry.update(branch=branch, commit=commit or None)
+    url = str(repo.get("origin") or "")
+
+    checkout = checkout_of(step.registry, step.worktrees_root, step.step_id, name)
+    if checkout and url and not is_checkout_of(checkout, url):
+        return done("diverged", f"{name}: {checkout} is a checkout of a different repository than the step names. "
+                                "Move it aside, then take the step again.")
     source = checkout
     if not source:
-        source, why = _base_checkout(repo, repos_root, known, home)
+        source, why, said = _base_checkout(step, repo)
+        notes += [said] if said else []
         if not source:
-            return {**entry, "state": "no-origin"}, [why], notes
+            return done("no-origin" if why else "", why)
     if not (source / ".git").exists():
         entry["path"] = str(source)
         if not commit:
-            return entry, [], notes
-        return {**entry, "state": "no-origin"}, [
-            f"{name}: {source} is not a git checkout, so commit {commit[:12]} cannot be checked out there."], notes
+            return done()
+        return done("no-origin", f"{name}: {source} is not a git checkout, so commit {commit[:12]} cannot be checked out there.")
 
-    problems: List[str] = []
     origin = _has_origin(source)
     unreached = ""
-    if origin:
-        res = _git(source, "fetch", "-q", "origin", timeout=_FETCH_SECONDS)
-        if res.returncode:
-            unreached = _why(res)
-        elif commit and not _rev(source, commit):
-            # A clone of one branch does not fetch the others by itself.
-            _git(source, "fetch", "-q", "origin", f"+refs/heads/{branch}:refs/remotes/origin/{branch}", timeout=_FETCH_SECONDS)
+    if origin and step.fetch:
+        res = _fetch(source)
+        unreached = _why(res) if res.returncode else ""
     if unreached:
         said = f"{name}: its remote could not be reached, so this may be out of date ({unreached})."
-        (problems if commit or must_reach else notes).append(said)
+        (problems if commit or step.must_reach else notes).append(said)
 
-    if commit and not _rev(source, commit):
-        entry["path"] = str(checkout) if checkout else None
-        entry["state"] = "missing-commit" if origin else "no-origin"
-        if unreached:
-            problems.append(f"{name}: commit {commit[:12]} is not on this computer and could not be fetched.")
-        elif origin:
-            problems.append(f"{name}: commit {commit[:12]} is not on this computer and the remote does not have it. "
-                            f"Where the work was done, run `git push origin {branch}`, then take the step again.")
-        else:
-            problems.append(f"{name}: commit {commit[:12]} is not here, and {source} has no `origin` remote to fetch it from.")
-        return entry, problems, notes
+    if commit:
+        push = f"`git push origin {recorded_branch or f'{commit[:12]}:refs/heads/{branch}'}`"
+        missing = not _rev(source, commit)
+        # A commit recorded on no branch has to be one the remote can give to anyone.
+        if missing or (not recorded_branch and step.fetch and not unreached and not (origin and _on_remote(source, commit))):
+            entry["path"] = str(checkout) if checkout else None
+            state = "missing-commit" if origin else "no-origin"
+            if not origin:
+                return done(state, f"{name}: commit {commit[:12]} is not on the remote, and {source} has no `origin` remote.")
+            if unreached:
+                return done(state, f"{name}: commit {commit[:12]} is not on this computer and could not be fetched.")
+            if not step.fetch:
+                return done(state, f"{name}: commit {commit[:12]} is not on this computer. "
+                                   f"`outcomes take {step.step_id}` fetches it, or says what to push.")
+            where = "on this computer and the remote does not have it" if missing else "on the remote"
+            return done(state, f"{name}: commit {commit[:12]} is not {where}. Where the work was done, run {push}, "
+                               "then take the step again.")
 
     path: Optional[Path] = checkout
-    if not commit:
-        if not checkout:
-            try:
-                path, warning = _ensure_worktree(source, worktrees_root / step_id / name, branch)
-            except HydrationError as exc:
-                return {**entry, "state": "diverged"}, [*problems, f"{name}: {exc}"], notes
-            if warning:
-                notes.append(warning)
-        entry["branch"] = _on_branch(path) or None
-        entry["commit"] = _rev(path, "HEAD") or None
-    elif checkout:
-        entry["state"], why = _move_checkout(checkout, repo, branch, commit)
-        problems += [why] if why else []
-        entry["branch"] = _on_branch(checkout) or None
-    else:
-        path, entry["state"], why = _add_checkout(source, worktrees_root / step_id / name, name, branch, commit)
-        problems += [why] if why else []
+    state = "ready"
+    why = ""
+    try:
+        if unrecorded:
+            path, state, why, said = _take_unrecorded(step, repo, source, checkout, branch,
+                                                      origin and step.fetch and not unreached)
+            notes += [said] if said else []
+        elif not commit:
+            if not checkout and step.act:
+                path, warning = _ensure_worktree(source, step.worktrees_root / step.step_id / name, branch)
+                notes += [warning] if warning else []
+        elif checkout:
+            state, why = _move_checkout(step, checkout, repo, branch, commit)
+        else:
+            path, state, why = _add_checkout(step, source, step.worktrees_root / step.step_id / name, name, branch, commit)
+    except HydrationError as exc:
+        state, why = "diverged", f"{name}: {exc}"
 
     if path:
         entry["path"] = str(path)
-        if path != source or _rev(path, "HEAD"):
-            registry.bind(step_id, default_host_id(), name, path)
-    if commit and origin and not unreached:
+        entry["branch"] = _on_branch(path) or None
+        if not commit:
+            entry["commit"] = _rev(path, "HEAD") or None
+        if step.act and (path != source or _rev(path, "HEAD")):
+            step.registry.bind(step.step_id, default_host_id(), name, path)
+    if commit and origin and step.act and not unreached:
         more = _git(source, "rev-list", "--count", f"{commit}..refs/remotes/origin/{branch}").stdout.strip()
         if more not in ("", "0"):
             notes.append(f"{name}: the remote's {branch} has commits after the recorded one ({more}).")
-    return entry, problems, notes
+    return done(state, why)
 
 
 def _bring_tree(store: OutcomeStore) -> Tuple[str, str]:
@@ -429,35 +679,78 @@ def take(store: OutcomeStore, step_id: str, *, registry: WorktreeRegistry, workt
     `known` is a checkout already found for the project. With `shared` the step has to come
     from the remote: one only this computer holds is not taken up."""
     home = home or Path.home()
-    tree, why = _bring_tree(store)
-    try:
-        node = store.get_node(step_id)
-    except ValidationError as exc:
-        if not shared:
-            raise
-        return _result(store.root, tree, [], None, [line for line in (why, str(exc)) if line]), []
-    recorded = bool(node.get("stateOfPlay"))
-    problems: List[str] = []
-    notes: List[str] = []
-    if why:
-        (problems if recorded or shared else notes).append(why)
-    if shared and tree != "unreachable" and (tree == "local-only" or not _published(store, step_id)):
-        tree = "local-only"
-        problems.append("This step is only in the outcomes kept on this computer, so another one cannot get it. "
-                        "Run `outcomes project push` on the computer that wrote it.")
+    with _budget():
+        try:
+            with _held(home, store.root):
+                tree, why = _bring_tree(store)
+        except _Busy as exc:
+            tree, why = "unreachable", str(exc)
+        try:
+            node = store.get_node(step_id)
+        except ValidationError as exc:
+            if not shared:
+                raise
+            return _result(store.root, tree, [], None, [line for line in (why, str(exc)) if line]), []
+        problems: List[str] = []
+        notes: List[str] = []
+        if why:
+            (problems if node.get("stateOfPlay") or shared else notes).append(why)
+        if shared and tree != "unreachable" and (tree == "local-only" or not _published(store, step_id)):
+            tree = "local-only"
+            problems.append("This step is only in the outcomes kept on this computer, so another one cannot get it. "
+                            "Run `outcomes project push` on the computer that wrote it.")
 
-    repos: List[Dict[str, Any]] = []
-    folder = None
-    for repo in node.get("repos") or []:
-        entry, more_problems, more_notes = _take_repo(
-            step_id, node, repo, registry=registry, worktrees_root=worktrees_root, repos_root=repos_root,
-            known=known, home=home, must_reach=shared)
-        repos.append(entry)
-        problems += more_problems
-        notes += more_notes
-        if entry["path"] and (folder is None or repo.get("role") == "primary"):
-            folder = entry["path"]
-    return _result(store.root, tree, repos, folder, problems), notes
+        step = _Step(step_id, node, registry, worktrees_root, repos_root, home, known, must_reach=shared)
+        repos: List[Dict[str, Any]] = []
+        folder = None
+        for repo in node.get("repos") or []:
+            try:
+                # One take at a time per repository: the next finds the clone and checkout whole.
+                with _held(home, repos_root / str(repo.get("name"))):
+                    entry, more_problems, more_notes = _take_repo(step, repo)
+            except _Busy as exc:
+                entry = {"name": repo.get("name"), "path": None, "branch": None, "commit": None, "state": "diverged"}
+                more_problems, more_notes = [str(exc)], []
+            repos.append(entry)
+            problems += more_problems
+            notes += more_notes
+            if entry["path"] and (folder is None or repo.get("role") == "primary"):
+                folder = entry["path"]
+        return _result(store.root, tree, repos, folder, problems), notes
+
+
+def check(store: OutcomeStore, step_id: str, *, registry: WorktreeRegistry, worktrees_root: Path, repos_root: Path,
+          home: Optional[Path] = None, everything: bool = True, fetch: bool = True) -> List[str]:
+    """What would be in the way of `take` right now, changing no file, branch or folder.
+    With `fetch` the remotes are asked, which updates only what is known of them; without
+    it, only what this computer already has is read. Without `everything`, repositories
+    the step has no checkout of here are left out."""
+    node = store.get_node(step_id)
+    home = home or Path.home()
+    step = _Step(step_id, node, registry, worktrees_root, repos_root, home, act=False, fetch=fetch)
+    problems: List[str] = []
+    with _budget():
+        root = store.root
+        if fetch and node.get("stateOfPlay") and (root / ".git").is_file() and _has_origin(root):
+            listed = _git(root, "ls-remote", "--refs", "origin", TREE_REF, timeout=_FETCH_SECONDS)
+            if listed.returncode:
+                problems.append("The remote that shares these outcomes could not be reached, so they may be out of date "
+                                f"({_why(listed)}).")
+        for repo in node.get("repos") or []:
+            has = checkout_of(registry, worktrees_root, step_id, str(repo.get("name")))
+            if not has and not everything:
+                continue
+            # Asking the remote writes what is known of it, which a take may be doing too.
+            try:
+                with _held(home, repos_root / str(repo.get("name"))) if fetch else contextlib.nullcontext():
+                    entry, more, _ = _take_repo(step, repo)
+            except _Busy as exc:
+                problems.append(str(exc))
+                continue
+            problems += more
+            if not fetch and not has and not more:
+                problems.append(f"{entry['name']}: the step has no checkout of it here. `outcomes take {step_id}` makes one.")
+    return problems
 
 
 def take_from(url: str, step_id: str, *, registry: WorktreeRegistry, worktrees_root: Path, repos_root: Path,
@@ -467,31 +760,35 @@ def take_from(url: str, step_id: str, *, registry: WorktreeRegistry, worktrees_r
     is found or cloned, and its outcomes tree started there as `project init` does."""
     home = home or Path.home()
     shown = _scrub_secret_url(url)
-    if url.startswith("-") or not address(url):
-        return _result(None, "unreachable", [], None, [f"'{shown}' is not the address of a repository."]), []
-    try:
-        here = bool(repository_id(cwd)) and _is_of(cwd, _addresses(url))
-        checkout = _repository(cwd) if here else find_checkout(url, repos_root, home)
-        store_dir = store_dir or (project_store(checkout, home) if checkout else None)
-        if not store_dir:
-            # Ask before making anything: `start` would otherwise begin an empty tree.
-            listed = _git(checkout or Path("/"), "ls-remote", "--refs", "--", "origin" if checkout else url,
-                          TREE_REF, "refs/heads/outcomes", timeout=_FETCH_SECONDS)
-            if listed.returncode:
-                return _result(None, "unreachable", [], None,
-                               [f"{shown} could not be reached ({_why(listed)}). Check the address and your access to it."]), []
-            if not listed.stdout.strip():
-                return _result(None, "local-only", [], None, [
-                    f"{shown} has no outcomes, so a step kept on the computer that wrote it cannot be taken up here. "
-                    "Run `outcomes project push` there."]), []
-            if not checkout:
-                folder = url.rstrip("/").rsplit("/", 1)[-1].rsplit(":", 1)[-1].removesuffix(".git")
-                checkout, why = _clone(url, repos_root, folder)
-                if not checkout:
-                    return _result(None, "unreachable", [], None, [f"{shown} could not be cloned ({why})."]), []
-            store_dir = start(checkout, home=home)[1]
-        store = OutcomeStore(store_dir)
-        return take(store, step_id, registry=registry, worktrees_root=worktrees_root, repos_root=repos_root,
-                    home=home, known=checkout, shared=True)
-    except ProjectError as exc:
-        return _result(store_dir, "unreachable", [], None, [str(exc)]), []
+
+    def refused(tree: str, why: str) -> Tuple[Dict[str, Any], List[str]]:
+        return _result(store_dir, tree, [], None, [why]), []
+
+    folder = url.rstrip("/").rsplit("/", 1)[-1].rsplit(":", 1)[-1].removesuffix(".git")
+    if url.startswith("-") or not address(url) or not plain_name(folder):
+        return refused("unreachable", f"'{shown}' is not the address of a repository.")
+    with _budget():
+        try:
+            with _held(home, repos_root / folder):
+                here = bool(repository_id(cwd)) and is_checkout_of(cwd, url)
+                checkout = _repository(cwd) if here else find_checkout(url, repos_root, home)
+                store_dir = store_dir or (project_store(checkout, home) if checkout else None)
+                if not store_dir:
+                    # Ask before making anything: `start` would otherwise begin an empty tree.
+                    listed = _git(checkout or Path("/"), "ls-remote", "--refs", "--", "origin" if checkout else url,
+                                  TREE_REF, "refs/heads/outcomes", timeout=_FETCH_SECONDS)
+                    if listed.returncode:
+                        return refused("unreachable", f"{shown} could not be reached ({_why(listed)}). "
+                                                      "Check the address and your access to it.")
+                    if not listed.stdout.strip():
+                        return refused("local-only", f"{shown} has no outcomes, so a step kept on the computer that "
+                                                     "wrote it cannot be taken up here. Run `outcomes project push` there.")
+                    if not checkout:
+                        checkout, why = _clone(url, repos_root, folder)
+                        if not checkout:
+                            return refused("unreachable", f"{shown} could not be cloned ({why}).")
+                    store_dir = start(checkout, home=home)[1]
+            return take(OutcomeStore(store_dir), step_id, registry=registry, worktrees_root=worktrees_root,
+                        repos_root=repos_root, home=home, known=checkout, shared=True)
+        except (ProjectError, _Busy) as exc:
+            return refused("unreachable", str(exc))

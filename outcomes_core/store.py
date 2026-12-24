@@ -103,6 +103,11 @@ def _scrub_secret_url(url: str) -> str:
     return re.sub(r"(https?://)[^/@\s]+@", r"\1", url or "")
 
 
+def plain_name(name: Any) -> bool:
+    """One ordinary path component: a repository's or skill's name is used to build paths."""
+    return isinstance(name, str) and name not in ("", ".", "..") and not any(c in name for c in "/\\\0")
+
+
 def _clean_repos(repos: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
     out: List[Dict[str, Any]] = []
     for raw in repos or []:
@@ -112,6 +117,8 @@ def _clean_repos(repos: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
         origin = _scrub_secret_url(str(raw.get("origin") or "").strip())
         if not name:
             raise ValidationError("Repo entry requires a non-empty 'name'.")
+        if not plain_name(name):
+            raise ValidationError(f"Repo name '{name}' must be a plain folder name, without '/' or '..'.")
         role = str(raw.get("role") or ("primary" if not out else "reach")).strip()
         if role not in ("primary", "reach"):
             raise ValidationError(f"Invalid repo role '{role}'; expected 'primary' or 'reach'.")
@@ -127,6 +134,8 @@ def _clean_repos(repos: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
             entry["hydrateCmd"] = str(raw["hydrateCmd"]).strip()
         if raw.get("skills"):
             entry["skills"] = [str(s).strip() for s in raw["skills"] if str(s).strip()]
+            if not all(plain_name(s) for s in entry["skills"]):
+                raise ValidationError(f"Skill names of repo '{name}' must be plain folder names.")
         out.append(entry)
     return out
 
@@ -136,8 +145,9 @@ def state_of_play_lines(state: Dict[str, Any]) -> List[str]:
     lines = [f"- **Where it stands:** {state.get('stands', '')}", f"- **Next:** {state.get('next', '')}"]
     if state.get("blocker"):
         lines.append(f"- **Waits on:** {state['blocker']}")
-    lines += [f"- **Code:** `{w.get('repo')}` on `{w.get('branch')}` at `{str(w.get('commit') or '')[:12]}`"
-              for w in state.get("work") or []]
+    for w in state.get("work") or []:
+        on = f" on `{w['branch']}`" if w.get("branch") else ""
+        lines.append(f"- **Code:** `{w.get('repo')}`{on} at `{str(w.get('commit') or '')[:12]}`")
     at = str(state.get("at") or "")
     age = age_of(at)
     lines.append(f"- **Recorded:** {age} ({at})" if age else f"- **Recorded:** {at}")
@@ -151,6 +161,8 @@ def age_of(stamp: str) -> str:
     except ValueError:
         return ""
     seconds = (datetime.now(timezone.utc) - then).total_seconds()
+    if seconds < -60:  # more than clocks drift apart: the writer's was wrong
+        return "dated in the future"
     for size, unit in ((86400, "day"), (3600, "hour"), (60, "minute")):
         if seconds >= size:
             count = int(seconds // size)

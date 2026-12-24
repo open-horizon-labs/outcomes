@@ -323,7 +323,8 @@ class ProjectStoreTests(unittest.TestCase):
         for tree in (here, there):
             store = OutcomeStore(tree)
             self.assertEqual(len(store.list_checkpoints(step)), 1)
-            self.assertEqual(store.get_node(step)["repos"][0]["localPath"], "/secret/folder")
+            # A folder that arrived with a fetched tree is someone else's: never used there.
+            self.assertEqual(store.get_node(step)["repos"][0].get("localPath"), "/secret/folder" if tree == here else None)
             self.assertEqual(store.get_node(step)["notes"][-1]["text"], "Added there")
         self.assertNotIn("secret", self.published())
 

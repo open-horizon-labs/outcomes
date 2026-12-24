@@ -12,6 +12,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from .copies import is_checkout_of
+from .store import plain_name
+
 _SESSION_FILE_ID_RE = re.compile(r"_([0-9a-fA-F-]{8,})\.jsonl$")
 # Icon-font glyphs omp puts in front of a title; a menu drawn in another font shows them as boxes.
 _PRIVATE_USE_RE = re.compile("[\ue000-\uf8ff\U000f0000-\U0010fffd]")
@@ -847,11 +850,12 @@ def _ensure_worktree(
         check=False,
     ).returncode == 0
     warning = None
-    add = ["git", "-C", str(base_repo), "worktree", "add"]
+    add = ["git", "-C", str(base_repo), "-c", "submodule.recurse=false", "worktree", "add"]
     if has_branch:
         cmd = [*add, str(target_dir), branch_name]
     elif not commit:
-        cmd = [*add, "-b", branch_name, str(target_dir)]
+        # Name the start: `worktree.guessRemote` would otherwise choose another.
+        cmd = [*add, "-b", branch_name, str(target_dir), "HEAD"]
     elif subprocess.run(["git", "-C", str(base_repo), "cat-file", "-e", f"{commit}^{{commit}}"],
                         capture_output=True, check=False).returncode == 0:
         cmd = [*add, "-b", branch_name, str(target_dir), commit]
@@ -873,6 +877,9 @@ def _link_skills(worktree: Path, skill_names: List[str], skills_root: Path) -> t
     dest_root = worktree / ".agents" / "skills"
     dest_root.mkdir(parents=True, exist_ok=True)
     for name in skill_names:
+        if not plain_name(name):
+            warnings.append(f"skill not linked: {name!r} is not a plain folder name")
+            continue
         src = (skills_root / name).resolve()
         if not src.exists():
             warnings.append(f"skill not found: {name} (expected under {skills_root})")
@@ -951,14 +958,19 @@ def hydrate_outcome(
         role = repo.get("role", "reach")
         # One repository that cannot be had does not stop the others being made ready.
         try:
+            if not plain_name(name):
+                raise HydrationError(f"{name!r} cannot be the name of a repository's folder.")
             recorded_branch, commit = recorded_work(outcome, name)
-            branch = recorded_branch or repo.get("branch") or f"outcome/{oid}"
+            branch = recorded_branch or (not commit and repo.get("branch")) or f"outcome/{oid}"
             existing = registry.resolve(oid, host, name)
             if existing and existing.is_dir():
                 wt_path = existing
             else:
                 base = Path(repo["localPath"]).expanduser().resolve() if repo.get("localPath") else (r_root / name)
                 target = wt_root / oid / name
+                origin = str(repo.get("origin") or "")
+                if origin and (base / ".git").exists() and not is_checkout_of(base, origin):
+                    raise HydrationError(f"{base} is a checkout of a different repository than the step names.")
                 wt_path, wt_warning = _ensure_worktree(base, target, branch, backend=backend, commit=commit)
                 if wt_warning:
                     warnings.append(wt_warning)

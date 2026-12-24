@@ -6,12 +6,14 @@ the bare repositories that stand in for the remote.
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, List, Tuple
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -58,6 +60,31 @@ class Computer:
         if res.returncode:
             raise AssertionError(f"outcomes {' '.join(args)} on {self.name}: {res.stdout}{res.stderr}")
         return res.stdout
+
+    def launch(self, step: str, *extra: str, cwd: Path) -> "subprocess.CompletedProcess[str]":
+        """A real launch, opening its tab in a stand-in Tern that only records what it was asked."""
+        tern, omp = self.home / "tern", self.home / "omp"
+        tern.write_text('#!/bin/sh\nif [ "$1" = new ]; then printf "%s\\n" "$*" >> "$HOME/opened"; echo \'{"block": 42}\'; exit 0; fi\nexit 1\n',
+                        encoding="utf-8")
+        omp.write_text("#!/bin/sh\n", encoding="utf-8")
+        tern.chmod(0o755)
+        omp.chmod(0o755)
+        return self.run("launch", step, "--new", "--tern", *extra, cwd=cwd, TERN_BIN=str(tern), OMP_BIN=str(omp))
+
+    def start(self, *args: str, cwd: Path, **env: str) -> "subprocess.Popen[str]":
+        return subprocess.Popen([sys.executable, str(CLI), *args], cwd=cwd, env={**self.env, **env},
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def ssh(self, body: str) -> Dict[str, str]:
+        """An `ssh` that does `body`, with the command git sent as "$last"."""
+        script = self.home / "ssh"
+        script.write_text(f'#!/bin/sh\nfor last; do :; done\n{body}\n', encoding="utf-8")
+        script.chmod(0o755)
+        return {"GIT_SSH_COMMAND": str(script), "GIT_SSH_VARIANT": "ssh"}
+
+    def opened(self) -> str:
+        log = self.home / "opened"
+        return log.read_text(encoding="utf-8") if log.exists() else ""
 
     def take(self, step: str, *extra: str, cwd: Path) -> Tuple[int, Dict[str, Any]]:
         res = self.run("--json", "take", step, *extra, cwd=cwd)
@@ -110,6 +137,308 @@ class TwoComputers(unittest.TestCase):
         two.ok("project", "init", cwd=app)
         return two, app
 
+    def change(self, file: str, content: str) -> str:
+        """Machine one changes a file, records and publishes."""
+        (self.work / file).write_text(content, encoding="utf-8")
+        self.one.git(self.work, "add", "-A", "-f")
+        self.one.git(self.work, "commit", "-q", "-m", f"change {file}")
+        self.one.git(self.work, "push", "-q", "origin", self.branch)
+        self.one.ok("state", self.step, "--stands", f"{file} changed", "--next", "carry on", cwd=self.app)
+        self.one.ok("project", "push", "--publish", cwd=self.app)
+        return self.one.git(self.work, "rev-parse", "HEAD")
+
+    def advance_main(self, name: str) -> str:
+        repo = self.one.src / name
+        commit = self.one.commit(repo, "main-moves-on")
+        self.one.git(repo, "push", "-q", "origin", "HEAD:main")
+        return commit
+
+    def add_step(self, title: str, *repos: str) -> str:
+        args = [arg for repo in repos for arg in ("--repo", repo)]
+        return json.loads(self.one.ok("--json", "add", title, *args, cwd=self.app))["outcome"]["id"]
+
+    def publish_raw(self, step: str, change: Any) -> None:
+        """What a release or a hand that does not publish properly leaves on the remote."""
+        tree = self.one.home / ".outcomes" / "projects" / "app"
+        path = tree / "nodes" / f"{step}.json"
+        node = json.loads(path.read_text(encoding="utf-8"))
+        change(node)
+        path.write_text(json.dumps(node), encoding="utf-8")
+        self.one.git(tree, "commit", "-q", "-am", "raw")
+        self.one.git(tree, "push", "-q", "origin", "+HEAD:refs/outcomes/tree")
+
+    # -- local work is never lost ---------------------------------------------------------
+
+    def test_an_ignored_file_is_never_written_over(self) -> None:
+        for how in ("moving the branch forward", "switching onto the branch"):
+            with self.subTest(how):
+                self.setUp()
+                before = self.leave("work")
+                two, app = self.second()
+                checkout = Path(two.take(self.step, cwd=app)[1]["folder"])
+                common = Path(two.git(checkout, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+                (common / "info" / "exclude").write_text(".env\n", encoding="utf-8")
+                (checkout / ".env").write_text("my secret", encoding="utf-8")
+                if how == "switching onto the branch":
+                    two.git(checkout, "checkout", "-q", "--detach")
+                    two.git(checkout, "branch", "-q", "-D", self.branch)
+                self.change(".env", "the tracked one")
+                code, taken = two.take(self.step, cwd=app)
+                self.assertEqual((code, taken["ok"]), (3, False), taken)
+                self.assertIn(".env", taken["problems"][0])
+                self.assertEqual((checkout / ".env").read_text(encoding="utf-8"), "my secret")
+                self.assertEqual(two.git(checkout, "rev-parse", "HEAD"), before)
+
+    def test_a_git_setting_does_not_stash_an_uncommitted_edit(self) -> None:
+        before = self.leave("work")
+        two, app = self.second()
+        checkout = Path(two.take(self.step, cwd=app)[1]["folder"])
+        two.git(checkout, "config", "--global", "merge.autoStash", "true")
+        (checkout / "work").write_text("my edit", encoding="utf-8")
+        self.change("work", "their edit")
+        code, taken = two.take(self.step, cwd=app)
+        self.assertEqual((code, taken["ok"]), (3, False), taken)
+        self.assertIn("work", taken["problems"][0])
+        self.assertEqual((checkout / "work").read_text(encoding="utf-8"), "my edit")
+        self.assertEqual((two.git(checkout, "stash", "list"), two.git(checkout, "rev-parse", "HEAD")), ("", before))
+
+    # -- the right code -------------------------------------------------------------------
+
+    def test_a_folder_of_the_right_name_that_is_another_repository_is_not_used(self) -> None:
+        commit = self.leave("work")
+        two, app = self.second()
+        impostor = two.clone(APP, "lib")
+        said = two.run("take", self.step, cwd=app)
+        self.assertEqual(said.returncode, 0, said.stdout + said.stderr)
+        self.assertIn(f"{impostor} is not a checkout of it, so it was cloned to {two.src / 'lib-2'}", said.stdout)
+        checkout = Path(two.take(self.step, cwd=app)[1]["folder"])
+        self.assertEqual(two.git(checkout, "rev-parse", "HEAD"), commit)
+        self.assertEqual(two.git(impostor, "branch", "--list", self.branch), "")
+
+    def test_each_repository_is_recorded_as_it_is_and_taken_up_as_recorded(self) -> None:
+        step = self.add_step("Two repositories", f"lib:{LIB}", f"app:{APP}:reach")
+        branch = f"outcome/{step}"
+        worktrees = self.one.home / ".outcomes" / "worktrees" / step
+        self.assertEqual(self.one.take(step, cwd=self.app)[0], 0)
+        self.one.ok("project", "push", "--publish", cwd=self.app)
+        two, app = self.second()
+        old = Path(two.take(step, cwd=app)[1]["repos"][1]["path"])
+
+        self.one.git(self.app, "worktree", "remove", str(worktrees / "app"))
+        self.one.git(worktrees / "lib", "checkout", "-q", "--detach")
+        commit = self.one.commit(worktrees / "lib", "loose")
+        said = self.one.ok("state", step, "--stands", "s", "--next", "n", cwd=self.app)
+        self.assertIn(f"commit {commit[:12]} was recorded without one", said)
+        self.assertIn("app: this step has no checkout of it here, so no code was recorded for it.", said)
+        state = json.loads(self.one.ok("--json", "state", step, cwd=self.app))["stateOfPlay"]
+        self.assertEqual(state["work"], [{"repo": "lib", "commit": commit}])
+        newest = self.advance_main("app")
+        self.one.ok("project", "push", cwd=self.app)
+
+        code, taken = two.take(step, cwd=app)
+        self.assertEqual((code, taken["repos"][0]["state"]), (3, "missing-commit"), taken)
+        self.assertIn(f"git push origin {commit[:12]}:refs/heads/{branch}", taken["problems"][0])
+        self.one.git(worktrees / "lib", "push", "-q", "origin", f"HEAD:refs/heads/{branch}")
+        said = two.run("take", step, cwd=app)
+        self.assertEqual(said.returncode, 0, said.stdout + said.stderr)
+        self.assertIn(f"app: no code was recorded for it, so it starts from the remote's main ({newest[:12]}).", said.stdout)
+        lib = two.home / ".outcomes" / "worktrees" / step / "lib"
+        self.assertEqual((two.git(lib, "symbolic-ref", "--short", "HEAD"), two.git(lib, "rev-parse", "HEAD")), (branch, commit))
+        self.assertEqual(two.git(old, "rev-parse", "HEAD"), newest)
+
+    def test_a_folder_started_anyway_does_not_stand_in_the_way_later(self) -> None:
+        commit = self.leave("work", push_branch=False)
+        self.advance_main("lib")  # what the second computer starts from does not lead to the commit
+        two, app = self.second()
+        self.assertEqual(two.launch(self.step, "--anyway", cwd=app).returncode, 0)
+        checkout = two.home / ".outcomes" / "worktrees" / self.step / "lib"
+        header = "## This computer is not ready for the step"
+        self.assertIn(header, two.run("pack", self.step, cwd=app, OUTCOMES_ACTIVE_ID=self.step).stdout)
+        self.one.git(self.work, "push", "-q", "origin", self.branch)
+        code, taken = two.take(self.step, cwd=app)
+        self.assertEqual((code, taken["repos"][0]["state"]), (0, "ready"), taken)
+        self.assertEqual((two.git(checkout, "symbolic-ref", "--short", "HEAD"), two.git(checkout, "rev-parse", "HEAD")),
+                         (self.branch, commit))
+        # What has been sorted out is no longer listed to the agent.
+        self.assertNotIn(header, two.run("pack", self.step, cwd=app, OUTCOMES_ACTIVE_ID=self.step).stdout)
+
+    def test_the_default_branch_is_warned_of_and_refused_with_the_way_out(self) -> None:
+        self.one.git(self.one.src / "lib", "checkout", "-q", "--detach")
+        self.one.git(self.work, "checkout", "-q", "main")
+        commit = self.one.commit(self.work, "on-main")
+        self.one.git(self.work, "push", "-q", "origin", "main")
+        said = self.one.ok("state", self.step, "--stands", "s", "--next", "n", cwd=self.app)
+        self.assertIn("main is the remote's default branch", said)
+        self.one.ok("project", "push", "--publish", cwd=self.app)
+        two, app = self.second()
+        code, taken = two.take(self.step, cwd=app)
+        lib = two.src / "lib"
+        self.assertEqual((code, taken["ok"]), (3, False), taken)
+        self.assertIn("main is the remote's default branch", taken["problems"][0])
+        self.assertIn(f"git -C {lib} switch --detach", taken["problems"][0])
+        two.git(lib, "switch", "-q", "--detach")
+        code, taken = two.take(self.step, cwd=app)
+        self.assertEqual((code, two.git(Path(taken["folder"]), "rev-parse", "HEAD")), (0, commit), taken)
+
+    # -- what arrives from a remote ---------------------------------------------------------
+
+    def test_a_repository_name_that_is_a_path_is_refused(self) -> None:
+        refused = self.one.run("add", "Escape", "--repo", "../x", cwd=self.app)
+        self.assertEqual(refused.returncode, 1)
+        self.assertIn("plain folder name", refused.stderr)
+        self.one.ok("project", "push", "--publish", cwd=self.app)
+        self.publish_raw(self.step, lambda node: node["repos"][0].update(name="../../../escaped"))
+        three = Computer(self.root, "three")
+        code, taken = three.take(self.step, "--origin", APP, cwd=three.home)
+        self.assertEqual((code, taken["ok"]), (3, False), taken)
+        self.assertEqual(list(self.root.rglob("escaped")), [])
+
+    def test_a_folder_named_by_a_remote_step_is_never_used(self) -> None:
+        for how in ("a tree fetched for the first time", "merged into a tree already here"):
+            with self.subTest(how):
+                self.setUp()
+                self.leave("work")
+                two = Computer(self.root, "two")
+                app = two.clone(APP, "app")
+                decoy = two.home / "decoy"
+                two.git(two.home, "clone", "-q", LIB, str(decoy))
+                if how == "merged into a tree already here":
+                    two.ok("project", "init", cwd=app)
+                self.publish_raw(self.step, lambda node: node["repos"][0].update(localPath=str(decoy)))
+                two.ok("project", "init", cwd=app)
+                code, taken = two.take(self.step, cwd=app)
+                self.assertEqual(code, 0, taken)
+                self.assertNotIn("localPath", (Path(taken["store"]) / "nodes" / f"{self.step}.json").read_text(encoding="utf-8"))
+                self.assertEqual(two.git(decoy, "branch", "--list", self.branch), "")
+
+    # -- half-done and simultaneous runs ----------------------------------------------------
+
+    def slow_step(self) -> str:
+        step = self.add_step("Far away", f"lib:ssh://git@slow.test{self.root}/lib.git")
+        self.one.ok("project", "push", "--publish", cwd=self.app)
+        return step
+
+    def test_two_takes_at_once_clone_once_and_both_succeed(self) -> None:
+        step = self.slow_step()
+        two, app = self.second()
+        env = two.ssh('sleep 1; eval "$last"')
+        runs = [two.start("--json", "take", step, cwd=app, **env) for _ in range(2)]
+        said = [run.communicate(timeout=60) for run in runs]
+        self.assertEqual([run.returncode for run in runs], [0, 0], said)
+        self.assertEqual(len({json.loads(out)["folder"] for out, _ in said}), 1)
+        self.assertEqual(sorted(p.name for p in two.src.iterdir()), ["app", "lib"])
+
+    def test_a_second_take_waits_for_a_checkout_still_being_made(self) -> None:
+        lib = self.one.src / "lib"
+        (lib / ".gitattributes").write_text("big filter=slow\n", encoding="utf-8")
+        self.one.commit(lib, "big")
+        self.one.git(lib, "push", "-q", "origin", "HEAD:main")
+        step = self.add_step("Big", f"lib:{LIB}")
+        self.one.ok("project", "push", "--publish", cwd=self.app)
+        two, app = self.second()
+        two.clone(LIB, "lib")
+        two.git(two.home, "config", "--global", "filter.slow.smudge", "sleep 3; cat")
+        checkout = two.home / ".outcomes" / "worktrees" / step / "lib"
+        first = two.start("take", step, cwd=app)
+        deadline = time.monotonic() + 30
+        while not (checkout / ".git").exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertFalse((checkout / "big").exists(), "the first take finished before the second began")
+        code, taken = two.take(step, cwd=app)
+        self.assertEqual(code, 0, taken)
+        self.assertTrue((checkout / "big").exists())
+        first.communicate(timeout=60)
+
+    def stuck(self, two: Computer) -> Tuple[Dict[str, str], Path]:
+        """A clone that never ends, and where the process that hangs writes its id."""
+        pid = two.home / "ssh.pid"
+        self.addCleanup(lambda: pid.exists() and subprocess.run(["kill", "-9", pid.read_text().strip()], capture_output=True))
+        return two.ssh(f'echo $$ > {pid}; exec sleep 40'), pid
+
+    def gone(self, pid: Path) -> bool:
+        state = Path(f"/proc/{pid.read_text().strip()}/stat")
+        return not state.exists() or state.read_text().rsplit(")", 1)[1].split()[0] == "Z"
+
+    def test_a_take_that_is_given_up_on_leaves_no_git_and_no_half_clone(self) -> None:
+        step = self.slow_step()
+        two, app = self.second()
+        env, pid = self.stuck(two)
+        run = two.start("take", step, cwd=app, **env)
+        deadline = time.monotonic() + 30
+        while not (pid.exists() and pid.read_text().strip()) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        run.send_signal(signal.SIGTERM)
+        run.communicate(timeout=30)
+        time.sleep(0.2)
+        self.assertTrue(self.gone(pid), "the clone's helper is still running")
+        self.assertEqual(sorted(p.name for p in two.src.iterdir()), ["app"])
+        # A run that was killed outright leaves its scratch folder; the next one is not troubled by it.
+        (two.src / ".lib-clone-killed" / "lib").mkdir(parents=True)
+        (two.src / ".lib-clone-killed" / "lib" / "half").write_text("x", encoding="utf-8")
+        again = two.run("take", step, cwd=app, **two.ssh('eval "$last"'))
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+
+    def test_a_clone_that_takes_too_long_is_ended_and_named(self) -> None:
+        step = self.slow_step()
+        two, app = self.second()
+        env, pid = self.stuck(two)
+        tree = two.home / ".outcomes" / "projects" / "app"
+        with mock.patch.dict(os.environ, {**two.env, **env}, clear=True), mock.patch.object(stateofplay, "_CLONE_SECONDS", 2):
+            began = time.monotonic()
+            result, _ = stateofplay.take(OutcomeStore(tree), step, registry=WorktreeRegistry(two.home / "registry.json"),
+                                         worktrees_root=two.home / "worktrees", repos_root=two.src, home=two.home)
+        self.assertLess(time.monotonic() - began, 30)
+        self.assertIn("git clone did not finish in 2 seconds and was stopped", result["problems"][0])
+        self.assertTrue(self.gone(pid))
+        self.assertEqual(sorted(p.name for p in two.src.iterdir()), ["app"])
+
+    # -- the other ways in ------------------------------------------------------------------
+
+    def test_a_dry_run_launch_changes_nothing(self) -> None:
+        self.leave("work")
+        two, app = self.second()
+        self.leave("more")
+        tree = two.home / ".outcomes" / "projects" / "app"
+        head = two.git(tree, "rev-parse", "HEAD")
+        res = two.run("launch", self.step, "--new", "--dry-run", cwd=app)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual((two.git(tree, "rev-parse", "HEAD"), sorted(p.name for p in two.src.iterdir())), (head, ["app"]))
+        self.assertFalse((two.home / ".outcomes" / "worktrees").exists())
+
+    def test_hydrate_brings_a_stale_branch_up_first(self) -> None:
+        self.leave("work")
+        two, app = self.second()
+        checkout = Path(two.take(self.step, cwd=app)[1]["folder"])
+        two.git(two.src / "lib", "worktree", "remove", str(checkout))
+        later = self.leave("more")
+        res = two.run("hydrate", self.step, cwd=app)
+        self.assertEqual((res.returncode, two.git(checkout, "rev-parse", "HEAD")), (0, later), res.stderr)
+        two.commit(checkout, "mine")
+        self.leave("theirs")
+        res = two.run("hydrate", self.step, cwd=app)
+        self.assertEqual(res.returncode, 3, res.stdout)
+        self.assertIn("different ways", res.stderr)
+
+    def test_a_dissent_tab_is_not_opened_on_the_wrong_code(self) -> None:
+        commit = self.leave("work", push_branch=False)
+        two, app = self.second()
+        two.launch(self.step, cwd=app)  # writes the stand-in Tern
+        res = two.run("adversarial", self.step, "dissent", "--tern", cwd=app,
+                      TERN_BIN=str(two.home / "tern"), OMP_BIN=str(two.home / "omp"))
+        self.assertEqual((res.returncode, two.opened()), (3, ""), res.stdout)
+        self.assertIn(commit[:12], res.stderr)
+        self.assertNotIn("adversarialChecks\": [\n", (two.home / ".outcomes" / "projects" / "app" / "nodes" / f"{self.step}.json").read_text(encoding="utf-8"))
+
+    def test_looking_for_problems_moves_nothing(self) -> None:
+        before = self.leave("work")
+        two, app = self.second()
+        checkout = Path(two.take(self.step, cwd=app)[1]["folder"])
+        self.leave("more")
+        two.ok("project", "pull", cwd=app)
+        res = two.run("--json", "take", self.step, "--check", cwd=app)
+        self.assertEqual((res.returncode, json.loads(res.stdout)), (0, {"ok": True, "problems": []}), res.stderr)
+        self.assertEqual(two.git(checkout, "rev-parse", "HEAD"), before)
+
     def unplug(self) -> None:
         for bare in ("app", "lib"):
             (self.root / f"{bare}.git").rename(self.root / f"{bare}.away")
@@ -154,13 +483,13 @@ class TwoComputers(unittest.TestCase):
         self.assertEqual(two.git(two.src / "lib", "branch", "--list", self.branch), "")
 
         # A launch opens nothing and says why; `--anyway` starts without making the branch either.
-        refused = two.run("launch", self.step, "--new", "--dry-run", cwd=app)
-        self.assertEqual(refused.returncode, 3, refused.stdout)
+        refused = two.launch(self.step, cwd=app)
+        self.assertEqual((refused.returncode, two.opened()), (3, ""), refused.stdout)
         self.assertIn(commit[:12], refused.stderr)
-        forced = two.run("launch", self.step, "--new", "--dry-run", "--anyway", cwd=app)
+        forced = two.launch(self.step, "--anyway", cwd=app)
         self.assertEqual(forced.returncode, 0, forced.stderr)
-        env = json.loads(forced.stdout)["env"]
-        pack = two.run("pack", self.step, cwd=app, **env).stdout
+        self.assertIn(f"OUTCOMES_ACTIVE_ID={self.step}", two.opened())
+        pack = two.run("pack", self.step, cwd=app, OUTCOMES_ACTIVE_ID=self.step).stdout
         self.assertLess(pack.index(commit[:12]), pack.index("# Context pack:"))
         self.assertEqual(two.git(two.src / "lib", "branch", "--list", self.branch), "")
 
@@ -225,20 +554,20 @@ class TwoComputers(unittest.TestCase):
         commit = self.leave("work")
         published = self.one.git(self.root / "app.git", "show", f"refs/outcomes/tree:nodes/{self.step}.json")
         state = json.loads(published)["stateOfPlay"]
-        self.assertEqual(state["work"], [{"repo": "lib", "branch": self.branch, "commit": commit}])
+        self.assertEqual((state["seq"], state["work"]), (1, [{"repo": "lib", "branch": self.branch, "commit": commit}]))
         for private in ("host-one", str(self.root), "session-private-1"):
             self.assertNotIn(private, published)
 
     def test_one_repository_that_cannot_be_had_stops_the_launch_but_not_the_others(self) -> None:
         step = json.loads(self.one.ok("--json", "add", "Two repositories", "--repo", "ghost", "--repo", f"lib:{LIB}",
                                       cwd=self.app))["outcome"]["id"]
-        refused = self.one.run("launch", step, "--new", "--dry-run", cwd=self.app)
-        self.assertEqual(refused.returncode, 3, refused.stdout)
+        refused = self.one.launch(step, cwd=self.app)
+        self.assertEqual((refused.returncode, self.one.opened()), (3, ""), refused.stdout)
         self.assertIn("ghost: this computer has no checkout of it", refused.stderr)
         lib = self.one.home / ".outcomes" / "worktrees" / step / "lib"
         self.assertTrue((lib / ".git").exists())
 
-        forced = self.one.run("launch", step, "--new", "--dry-run", "--anyway", cwd=self.app)
+        forced = self.one.launch(step, "--anyway", cwd=self.app)
         self.assertEqual(forced.returncode, 0, forced.stderr)
         info = json.loads(forced.stdout)
         self.assertEqual(info["cwd"], str(lib))
@@ -246,7 +575,7 @@ class TwoComputers(unittest.TestCase):
 
     def test_a_fallback_folder_is_named(self) -> None:
         step = json.loads(self.one.ok("--json", "add", "No code", "--repo", "ghost", cwd=self.app))["outcome"]["id"]
-        forced = self.one.run("launch", step, "--new", "--dry-run", "--anyway", cwd=self.app)
+        forced = self.one.launch(step, "--anyway", cwd=self.app)
         self.assertEqual(forced.returncode, 0, forced.stderr)
         info = json.loads(forced.stdout)
         self.assertIn(f"the agent starts in the fallback folder {info['cwd']}.", " ".join(info["warnings"]))
@@ -326,7 +655,7 @@ class NewerStateWins(unittest.TestCase):
 
     def test_the_later_statement_wins_from_either_side(self) -> None:
         one, two = self.trees
-        newer = {"stands": "newer", "next": "next", "work": [], "at": "2030-01-02T00:00:00Z"}
+        newer = {"stands": "newer", "next": "next", "work": [], "seq": 1, "at": "2030-01-02T00:00:00Z"}
         for label, first, last in (("the other copy is newer", one, two), ("this copy is newer", two, one)):
             with self.subTest(label):
                 self.say(first, "2030-01-01T00:00:00Z", "older", blocker="something")
@@ -345,6 +674,19 @@ class NewerStateWins(unittest.TestCase):
                 share(one)
                 share(two)
                 share(one)
+
+    def test_a_clock_far_ahead_neither_dates_later_statements_nor_beats_them(self) -> None:
+        one, two = self.trees
+        self.say(one, "2099-01-01T00:00:00Z", "from the fast clock")
+        self.assertIn("**Recorded:** dated in the future (2099-01-01T00:00:00Z)", OutcomeStore(one).read_pack(self.step))
+        self.say(two, "2030-01-01T00:00:00Z", "first here")
+        self.say(two, "2030-01-02T00:00:00Z", "second here")  # replaced one more than the other computer's
+        share(one)
+        share(two)
+        share(one)
+        self.assertEqual((self.state(one)["stands"], self.state(two)["stands"]), ("second here", "second here"))
+        self.say(one, "2030-01-01T00:00:00Z", "after the lot")
+        self.assertEqual((self.state(one)["seq"], self.state(one)["at"]), (3, "2030-01-01T00:00:00Z"))
 
     def test_the_pack_says_how_old_the_statement_is_now(self) -> None:
         one = self.trees[0]

@@ -312,16 +312,19 @@ def _step_checkouts() -> Dict[str, Any]:
 
 def _step_pack(store: OutcomeStore, outcome_id: str) -> str:
     """The context pack with what only this computer knows: whether its code is where the
-    state of play says, and, for an agent started regardless, what was not ready."""
+    state of play says, and what is in the way of getting it there."""
     pack = store.read_pack(outcome_id)
-    line = stateofplay.code_line(store.get_node(outcome_id), **_step_checkouts())
+    checkouts = _step_checkouts()
+    line = stateofplay.code_line(store.get_node(outcome_id), **checkouts)
     if line:
         pack = pack.replace("## State of play\n", f"## State of play\n{line}\n", 1)
-    problems = os.environ.get("OUTCOMES_PROBLEMS", "")
-    if problems and os.environ.get("OUTCOMES_ACTIVE_ID") == outcome_id:
-        said = "\n".join(f"- {p}" for p in problems.splitlines())
-        pack = ("## This computer was not ready for the step\n"
-                f"The agent was started anyway. Sort these out before relying on the code:\n{said}\n\n{pack}")
+    # Looked at now, so that what has been sorted out is no longer listed. A repository with no
+    # checkout at all matters to the agent this step was opened for, not to someone reading.
+    problems = stateofplay.check(store, outcome_id, repos_root=default_repos_root(), fetch=False,
+                                 everything=os.environ.get("OUTCOMES_ACTIVE_ID") == outcome_id, **checkouts)
+    if problems:
+        said = "\n".join(f"- {p}" for p in problems)
+        pack = f"## This computer is not ready for the step\nSort these out before relying on the code:\n{said}\n\n{pack}"
     return pack
 
 
@@ -347,6 +350,13 @@ def _state_cmd(args: argparse.Namespace, store: OutcomeStore) -> int:
 def _take_cmd(args: argparse.Namespace, store: Optional[OutcomeStore] = None) -> int:
     """`outcomes take STEP [--origin URL]`; `store` is the folder's tree, unused with `--origin`."""
     checkouts = {**_step_checkouts(), "repos_root": default_repos_root()}
+    if args.check:
+        problems = stateofplay.check(store, args.id, **checkouts)
+        if args.json:
+            print(json.dumps({"ok": not problems, "problems": problems}, indent=2))
+        else:
+            print("\n".join(f"- {p}" for p in problems) if problems else "Nothing is in the way of taking the step.")
+        return 3 if problems else 0
     if args.origin:
         result, notes = stateofplay.take_from(args.origin, args.id, cwd=Path.cwd(),
                                               store_dir=Path(args.store) if args.store else None, **checkouts)
@@ -377,6 +387,23 @@ class _NotReady(Exception):
         self.result = result
 
 
+def _prepare_step(store: OutcomeStore, outcome_id: str, *, anyway: bool = False) -> List[str]:
+    """What happens before anything is opened on a step: `take`. Returns the lines to say,
+    and raises `_NotReady` when something is in the way, unless `anyway`."""
+    result, notes = stateofplay.take(store, outcome_id, repos_root=default_repos_root(), **_step_checkouts())
+    if not result["ok"] and not anyway:
+        raise _NotReady(result)
+    return result["problems"] + notes
+
+
+def _say_not_ready(result: Dict[str, Any], emit_json: bool, hint: str = "") -> int:
+    if emit_json:
+        print(json.dumps(result))
+    said = "\n".join(f"- {p}" for p in result["problems"])
+    print(f"Nothing was opened. This computer is not ready for the step:\n{said}{hint}", file=sys.stderr)
+    return 3
+
+
 def _prepare_launch(
     store: OutcomeStore,
     outcome_id: str,
@@ -384,9 +411,11 @@ def _prepare_launch(
     mode: str = "auto",
     skip_tern_inspect: bool = False,
     prepare: Optional[Callable[[], List[str]]] = None,
+    dry_run: bool = False,
 ) -> Dict[str, Any]:
     """`prepare` runs before the checkouts are made, and only when an agent is about to
-    start; what it returns joins the warnings."""
+    start; what it returns joins the warnings. A `dry_run` changes no checkout: it names
+    the folder the agent would start in."""
     node = store.get_node(outcome_id)
     pack_path = store.root / "packs" / outcome_id / "general.md"
     store.read_pack(outcome_id)
@@ -434,7 +463,11 @@ def _prepare_launch(
     if prepare and effective_mode != "focus_pane":
         warnings.extend(prepare())
         node = store.get_node(outcome_id)  # the remote may have had a newer one
-    if node.get("repos"):
+    if node.get("repos") and dry_run:
+        repo = next((r for r in node["repos"] if r.get("role") == "primary"), node["repos"][0])
+        cwd = (stateofplay.checkout_of(wt_reg, default_worktrees_root(), outcome_id, repo["name"])
+               or default_worktrees_root() / outcome_id / repo["name"])
+    elif node.get("repos"):
         try:
             res = hydrate_outcome(
                 node,
@@ -479,7 +512,6 @@ def _prepare_launch(
         "OUTCOMES_HOST_ID": default_host_id(),
         "OUTCOMES_SESSIONS": str(default_sessions_path()),
         "OUTCOMES_REGISTRY": str(default_registry_path()),
-        "OUTCOMES_PROBLEMS": "",  # only a launch with `--anyway` has any
     }
     return {
         "outcomeId": outcome_id,
@@ -536,26 +568,12 @@ def _launch_omp(
     session_name: Optional[str] = None,
     anyway: bool = False,
 ) -> int:
-    held_back: List[str] = []
-
-    def prepare() -> List[str]:
-        result, notes = stateofplay.take(store, outcome_id, repos_root=default_repos_root(), **_step_checkouts())
-        if not result["ok"]:
-            if not anyway:
-                raise _NotReady(result)
-            held_back.extend(result["problems"])
-        return result["problems"] + notes
-
     try:
-        info = _prepare_launch(store, outcome_id, mode=mode, prepare=prepare)
+        prepare = None if dry_run else lambda: _prepare_step(store, outcome_id, anyway=anyway)
+        info = _prepare_launch(store, outcome_id, mode=mode, prepare=prepare, dry_run=dry_run)
     except _NotReady as exc:
-        if emit_json or in_tern:
-            print(json.dumps(exc.result))
-        said = "\n".join(f"- {p}" for p in exc.result["problems"])
-        print(f"Nothing was opened. This computer is not ready for the step:\n{said}\n"
-              f"`outcomes launch {outcome_id} --anyway` starts an agent regardless.", file=sys.stderr)
-        return 3
-    info["env"]["OUTCOMES_PROBLEMS"] = "\n".join(held_back)
+        return _say_not_ready(exc.result, emit_json or in_tern,
+                              f"\n`outcomes launch {outcome_id} --anyway` starts an agent regardless.")
     for w in info["warnings"]:
         print(f"[preflight] {w}", file=sys.stderr)
     if dry_run:
@@ -1252,8 +1270,11 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     p_take = sub.add_parser("take", help="Bring this computer to a step: its notes, its repositories and the recorded commit")
     p_take.add_argument("id")
-    p_take.add_argument("--origin", default="",
-                        help="The project's repository URL, to take the step from a folder that is not its checkout")
+    p_take_how = p_take.add_mutually_exclusive_group()
+    p_take_how.add_argument("--origin", default="",
+                            help="The project's repository URL, to take the step from a folder that is not its checkout")
+    p_take_how.add_argument("--check", action="store_true",
+                            help="Only say what would be in the way; change no file, branch or folder")
 
     p_record = sub.add_parser("record", help="Print one document with a step's whole story: its reasoning, notes, challenges, checkpoints, sub-steps and the .oh notes of its agents")
     p_record.add_argument("id")
@@ -1630,6 +1651,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 1 if any(status == "failed" for _, status, _ in steps) else 0
 
         if args.cmd == "hydrate":
+            # The same preparation a launch makes, so a stale branch is not quietly built on.
+            said = _prepare_step(store, args.id) if args.backend == "git-worktree" else []
             node = store.get_node(args.id)
             reg = WorktreeRegistry(default_registry_path())
             res = hydrate_outcome(
@@ -1646,10 +1669,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                 "primaryPath": str(res.primary_path),
                 "reachPaths": {k: str(v) for k, v in res.reach_paths.items()},
                 "skillsLinked": res.skills_linked,
-                "warnings": res.preflight_warnings,
+                "warnings": said + res.preflight_warnings,
             }
             if not args.json:
-                for warning in res.preflight_warnings:
+                for warning in payload["warnings"]:
                     print(f"[preflight] {warning}", file=sys.stderr)
             print(json.dumps(payload, indent=2) if args.json else str(res.primary_path))
             return 0
@@ -1764,7 +1787,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 return 0
             prompt = _adversarial_prompt(node, args.kind, pack_path)
             if args.dry_run:
-                prep = _prepare_launch(store, args.id, mode="new", skip_tern_inspect=True)
+                prep = _prepare_launch(store, args.id, mode="new", skip_tern_inspect=True, dry_run=True)
                 cmd = _build_omp_cmd(prep["ompBin"], prep["cwd"], initial_prompt=prompt)
                 print(json.dumps({
                     "outcomeId": args.id,
@@ -1776,15 +1799,21 @@ def main(argv: Optional[List[str]] = None) -> int:
                     "cmd": cmd,
                 }, indent=2))
                 return 0
+            # Before anything is recorded: a tab that will not open was never launched.
+            said = _prepare_step(store, args.id) if args.tern else []
             rec = store.record_adversarial_check(
                 args.id,
                 args.kind,
                 verdict=args.verdict,
                 summary=args.summary,
-                expected_revision=args.expected_revision,
+                # The preparation may have brought in the remote's tree.
+                expected_revision=None if args.tern else args.expected_revision,
             )
             if args.tern:
                 prep = _prepare_launch(store, args.id, mode="new", skip_tern_inspect=True)
+                said += prep["warnings"]
+                for warning in said:
+                    print(f"[preflight] {warning}", file=sys.stderr)
                 omp_bin = prep["ompBin"]
                 if not (os.path.isabs(omp_bin) and os.access(omp_bin, os.X_OK)):
                     omp_bin = resolve_omp_bin(strict=True)
@@ -1818,6 +1847,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                     "paneId": pane_id,
                     "revision": rec["revision"],
                     "check": rec["check"],
+                    "warnings": said,
                 }))
                 return 0
             print(json.dumps(rec, indent=2) if args.json else f"Recorded {args.kind} on {args.id} @ {rec['check']['stage']} (rev {rec['revision']})")
@@ -1920,6 +1950,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps({"outcomeId": oid}) if args.json else (oid or ""))
             return 0
 
+    except _NotReady as e:
+        return _say_not_ready(e.result, args.json)
     except (OutcomeError, HydrationError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 1

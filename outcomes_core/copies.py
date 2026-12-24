@@ -44,6 +44,13 @@ def address(url: str) -> str:
     return re.sub(r"[:/](\d+/)?", "/", address, count=1).casefold().rstrip("/").removesuffix(".git")
 
 
+def is_checkout_of(checkout: Path, url: str) -> bool:
+    """Whether `checkout`'s origin is the repository at `url`, each as written and as this
+    computer's git rewrites it (`url.*.insteadOf`)."""
+    wanted = {address(url), address(_ask(Path("/"), "ls-remote", "--get-url", "--", url))} - {""}
+    return bool(wanted & {address(_ask(checkout, "config", "--get", "remote.origin.url")), origin_address(checkout)})
+
+
 def _copy_path(checkout: Path, outcomes_home: Path) -> Path:
     # Without an address the repository is only known by its place on this computer.
     name = origin_address(checkout) or "local:" + _ask(checkout, "rev-parse", "--path-format=absolute", "--git-common-dir")
