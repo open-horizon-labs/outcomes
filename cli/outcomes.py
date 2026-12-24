@@ -43,6 +43,7 @@ from outcomes_core.hydration import (  # noqa: E402
     is_omp_plugin_linked,
 )
 from outcomes_core import flow  # noqa: E402
+from outcomes_core import machines  # noqa: E402
 from outcomes_core import readers  # noqa: E402
 from outcomes_core import stateofplay  # noqa: E402
 from outcomes_core import record as step_record  # noqa: E402
@@ -402,6 +403,57 @@ def _say_not_ready(result: Dict[str, Any], emit_json: bool, hint: str = "") -> i
     said = "\n".join(f"- {p}" for p in result["problems"])
     print(f"Nothing was opened. This computer is not ready for the step:\n{said}{hint}", file=sys.stderr)
     return 3
+
+
+def _machine_line(machine: Dict[str, Any]) -> str:
+    said = [f"{machine['name']}{' (this computer)' if machine['here'] else ''}:",
+            "can take the work." if machine["canTake"] else "cannot take the work."]
+    if machine["reason"]:
+        said.append(machine["reason"])
+    if machine["reachable"]:
+        signed, left = machine["signedIn"], machine["remaining"]
+        if signed is None:
+            said.append("Which providers are signed in is not known.")
+        elif signed:
+            said.append("Signed in to " + ", ".join(
+                f"{p} ({left[p]:.0%} left)" if p in left else f"{p} (quota not known)" for p in signed) + ".")
+        working = machine["working"]
+        said.append(f"Chats working: {'not known' if working is None else working}.")
+        if machine["restartPending"] is None:
+            said.append("Whether a restart is waiting is not known.")
+    return " ".join(said)
+
+
+def _machines_cmd(args: argparse.Namespace) -> int:
+    """`outcomes machines`."""
+    listed = machines.machines()
+    print(json.dumps(listed, indent=2) if args.json else "\n".join(map(_machine_line, listed)))
+    return 0
+
+
+def _launch_on(args: argparse.Namespace, store: OutcomeStore) -> int:
+    """`outcomes launch STEP --on MACHINE`: a new agent on the step, on that computer."""
+    if args.mode != "auto" or args.open_existing or args.force_new or args.dry_run or args.anyway or args.tern:
+        print("error: --on starts a new agent on another computer, so it takes no other launch option.", file=sys.stderr)
+        return 1
+    result = machines.launch_on(store, args.id, args.on, repos_root=default_repos_root(), **_step_checkouts())
+    if args.json:
+        print(json.dumps(result, indent=2))
+    if result["ok"]:
+        if not args.json:
+            print(f"Started a new agent on {result['machine']}, chat {result['chat']}. The step now points at it; "
+                  "`outcomes project push` publishes that.")
+        return 0
+    said = "\n".join(f"- {p}" for p in result["problems"])
+    opening = f"A chat was started ({result['chat']}), but:" if result["chat"] else "No agent was started:"
+    print(f"{opening}\n{said}", file=sys.stderr)
+    return 3
+
+
+def _add_machine_parsers(sub: Any, launch: argparse.ArgumentParser) -> None:
+    launch.add_argument("--on", metavar="MACHINE",
+                        help="Start a new agent on this one of your computers (see `outcomes machines`)")
+    sub.add_parser("machines", help="Your computers as Tether lists them, and whether each could take work now")
 
 
 def _prepare_launch(
@@ -1396,8 +1448,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_match.add_argument("cwd", nargs="?", default=os.getcwd())
 
     _add_ref_parsers(sub)
+    _add_machine_parsers(sub, p_launch)
 
     args = parser.parse_args(argv)
+    if args.cmd == "machines":
+        return _machines_cmd(args)  # about computers, not about any tree
     if args.cmd == "take" and args.origin:
         # The project's tree is found by the address, not by the folder this runs in.
         try:
@@ -1678,6 +1733,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0
 
         if args.cmd == "launch":
+            if args.on is not None:
+                return _launch_on(args, store)
             mode = "new" if args.force_new else ("open" if args.open_existing else args.mode)
             return _launch_omp(
                 store,

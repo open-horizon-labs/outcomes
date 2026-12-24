@@ -304,6 +304,21 @@ def _remote_url(store_dir: Path, remote: str) -> str:
     return url
 
 
+def written_origin(store_dir: Path) -> str:
+    """The `origin` address as configured, before this computer's git rewrites it."""
+    return _git(store_dir, "config", "--get", "remote.origin.url", check=False)
+
+
+def as_published(store_dir: Path, path: str) -> bool:
+    """Whether the remote, as last fetched, has this file as a push from here would publish it."""
+    local = public_file(path, (store_dir / path).read_bytes())
+    for ref in (_REMOTE_REF, _REMOTE_REF + "-legacy"):
+        theirs = _blob(store_dir, ref, path)
+        if theirs is not None:
+            return public_file(path, theirs) == local
+    return False
+
+
 def preview(store_dir: Path, *, remote: str = "origin") -> str:
     """The text a push would show to readers of the remote who do not see it now."""
     try:

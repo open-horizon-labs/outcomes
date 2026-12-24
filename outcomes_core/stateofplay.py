@@ -181,6 +181,18 @@ def _on_remote(repo: Path, commit: str) -> bool:
     return any(_rev(repo, tip) and _within(repo, commit, tip) for tip in tips)
 
 
+def _remote_holds(repo: Path, commit: str) -> Tuple[Optional[bool], str]:
+    """Whether a branch of `origin` holds the commit, asked now; None, and why, when it could not be."""
+    fetched = _fetch(repo)
+    if fetched.returncode:
+        return None, _why(fetched)
+    return _on_remote(repo, commit), ""
+
+
+def _unknown_remote(name: str, commit: str, why: str) -> str:
+    return f"{name}: the remote could not be reached, so it is not known whether it has commit {commit[:12]} ({why})."
+
+
 def _default_branch(repo: Path) -> str:
     """The remote's default branch; "" when it cannot be read."""
     for line in _git(repo, "ls-remote", "--symref", "origin", "HEAD", timeout=_FETCH_SECONDS).stdout.splitlines():
@@ -217,12 +229,11 @@ def _not_elsewhere(name: str, step_id: str, checkout: Path, branch: str, commit:
     if not _has_origin(checkout):
         said.append(f"{name}: it has no `origin` remote, so commit {commit[:12]} cannot reach another computer.")
         return said
-    fetched = _fetch(checkout)
-    if fetched.returncode:
-        said.append(f"{name}: the remote could not be reached, so it is not known whether it has commit {commit[:12]} "
-                    f"({_why(fetched)}).")
+    there, why = _remote_holds(checkout, commit)
+    if there is None:
+        said.append(_unknown_remote(name, commit, why))
         return said
-    if not _on_remote(checkout, commit):
+    if not there:
         refspec = branch or f"HEAD:refs/heads/outcome/{step_id}"
         said.append(f"{name}: commit {commit[:12]} is not on the remote. Run `git -C {checkout} push origin {refspec}` "
                     "so another computer can get it.")
@@ -640,7 +651,48 @@ def _take_repo(step: _Step, repo: Dict[str, Any]) -> Tuple[Dict[str, Any], List[
     return done(state, why)
 
 
-def _bring_tree(store: OutcomeStore) -> Tuple[str, str]:
+def not_on_remote(node: Dict[str, Any], *, registry: WorktreeRegistry, worktrees_root: Path, repos_root: Path,
+                  home: Optional[Path] = None) -> List[str]:
+    """A line for each commit the state of play names that another computer is not known
+    to be able to fetch."""
+    step = _Step(node["id"], node, registry, worktrees_root, repos_root, home or Path.home(), act=False, fetch=False)
+    said: List[str] = []
+    for repo in node.get("repos") or []:
+        name, url = repo["name"], str(repo.get("origin") or "")
+        try:
+            branch, commit = recorded_work(node, name)
+        except HydrationError as exc:
+            said.append(str(exc))
+            continue
+        if not commit:
+            continue
+        source = checkout_of(registry, worktrees_root, step.step_id, name)
+        if not source or (url and not is_checkout_of(source, url)):
+            source = _base_checkout(step, repo)[0]
+        if not source or not (source / ".git").exists():
+            # Without a checkout only the tips of the remote's branches can be compared.
+            listed = _git(Path("/"), "ls-remote", "--heads", "--", url, timeout=_FETCH_SECONDS) if url else None
+            if not listed or listed.returncode or commit not in (l.split("\t")[0] for l in listed.stdout.splitlines()):
+                said.append(f"{name}: this computer has no checkout of it, so it is not known whether the remote has "
+                            f"commit {commit[:12]}. Run `outcomes take {step.step_id}` here first.")
+            continue
+        if not _has_origin(source):
+            said.append(f"{name}: {source} has no `origin` remote, so commit {commit[:12]} cannot reach another computer.")
+            continue
+        there, why = _remote_holds(source, commit)
+        if there is None:
+            said.append(_unknown_remote(name, commit, why))
+        elif not there:
+            if _rev(source, commit):
+                # Work recorded on no branch is pushed as the step's own.
+                push = f"Run `git -C {source} push origin {branch or f'{commit[:12]}:refs/heads/outcome/' + step.step_id}`"
+            else:
+                push = f"Push {branch or 'that commit'} from the computer where the work was done"
+            said.append(f"{name}: commit {commit[:12]} is not on the remote. {push}, then try again.")
+    return said
+
+
+def bring_tree(store: OutcomeStore) -> Tuple[str, str]:
     """Merge in what the remote has of the tree. Returns `current`, `unreachable` or
     `local-only`, and what went wrong."""
     root = store.root
@@ -682,7 +734,7 @@ def take(store: OutcomeStore, step_id: str, *, registry: WorktreeRegistry, workt
     with _budget():
         try:
             with _held(home, store.root):
-                tree, why = _bring_tree(store)
+                tree, why = bring_tree(store)
         except _Busy as exc:
             tree, why = "unreachable", str(exc)
         try:

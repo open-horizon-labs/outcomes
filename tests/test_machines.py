@@ -1,0 +1,304 @@
+"""Which of the owner's computers can take a step, and starting an agent on one.
+
+The computers are small HTTP servers that answer the way a Tether does; one of them
+accepts connections and never answers.
+"""
+
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+from unittest import mock
+
+from tests.test_state import APP, CLI, Computer
+
+from outcomes_core import machines
+from outcomes_core.store import OutcomeStore
+
+
+def signed_in(**states: str) -> Dict[str, Any]:
+    return {"accounts": [{"provider": name.replace("_", "-"), "state": state} for name, state in states.items()]}
+
+
+def allowance(*remaining: float, label: str = "7 days", **account: Any) -> Dict[str, Any]:
+    windows = [{"label": label, "remaining": value} for value in remaining]
+    return {"accounts": [{"windows": windows, **account}], "fetchedAt": 1}
+
+
+class Member:
+    """A Tether: `answers` maps a path to what GET says there, anything else is a 404."""
+
+    def __init__(self, case: unittest.TestCase, name: str, **given: Any) -> None:
+        self.name = name
+        self.requests: List[Tuple[str, str]] = []
+        self.posted: List[Tuple[Dict[str, str], Any]] = []
+        self.starts: Tuple[int, Any] = (200, {"id": f"chat-{name}", "peer": name})
+        self.answers: Dict[str, Any] = {
+            "/accounts": {"peer": name, **signed_in(anthropic="local", openai_codex="broker", minimax_code="missing")},
+            "/restart": {"pending": False, "chats": 0, "blockers": []},
+            "/usage?provider=anthropic": allowance(0.6),
+            "/usage?provider=openai-codex": allowance(0.8),
+            **given.get("answers", {}),
+        }
+        member = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args: Any) -> None:
+                pass
+
+            def reply(self, status: int, body: Any) -> None:
+                raw = json.dumps(body).encode()
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_GET(self) -> None:
+                member.requests.append(("GET", self.path))
+                answer = member.answers.get(self.path)
+                self.reply(200 if answer is not None else 404, answer if answer is not None else {"error": "no"})
+
+            def do_POST(self) -> None:
+                member.requests.append(("POST", self.path))
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                member.posted.append((dict(self.headers), json.loads(body)))
+                self.reply(*member.starts)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server.daemon_threads = True
+        threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
+        case.addCleanup(server.server_close)
+        case.addCleanup(server.shutdown)
+        self.port = server.server_address[1]
+        self.url = f"http://127.0.0.1:{self.port}"
+
+
+class Silent:
+    """Accepts every connection and never says a word."""
+
+    def __init__(self, case: unittest.TestCase, name: str) -> None:
+        self.name = name
+        listener = socket.create_server(("127.0.0.1", 0), backlog=64)
+        held: List[socket.socket] = []
+
+        def accept() -> None:
+            while True:
+                try:
+                    held.append(listener.accept()[0])
+                except OSError:
+                    return
+
+        threading.Thread(target=accept, daemon=True).start()
+        case.addCleanup(lambda: [s.close() for s in (listener, *held)])
+        self.port = listener.getsockname()[1]
+
+
+def swarm(first: Member, *others: Any) -> None:
+    """Make `first` list itself and `others` as the swarm."""
+    first.answers["/chats"] = {"chats": [], "swarm": [
+        {"name": m.name, "address": "127.0.0.1", "port": m.port} for m in (first, *others)]}
+
+
+class Listing(unittest.TestCase):
+    def ask(self, first: Member) -> Dict[str, Dict[str, Any]]:
+        with mock.patch.dict(os.environ, {"WMMM_TETHER": first.url}):
+            return {m["name"]: m for m in machines.machines()}
+
+    def test_computers_that_never_answer_do_not_hold_up_or_spoil_the_others(self) -> None:
+        laptop, server = Member(self, "laptop"), Member(self, "server")
+        swarm(laptop, server, Silent(self, "asleep"), Silent(self, "wedged"))
+        server.answers["/restart"] = {"pending": False, "chats": 3, "blockers": []}
+        started = time.monotonic()
+        listed = self.ask(laptop)
+        # Asking one computer, or one fact, after another would take many times this.
+        self.assertLess(time.monotonic() - started, 3.5)
+        for name in ("asleep", "wedged"):
+            self.assertEqual((listed[name]["reachable"], listed[name]["canTake"], listed[name]["reason"]),
+                             (False, False, "It did not answer."))
+            self.assertEqual((listed[name]["signedIn"], listed[name]["working"], listed[name]["restartPending"]),
+                             (None, None, None))
+        self.assertEqual(listed["server"], {
+            "name": "server", "here": False, "address": "127.0.0.1", "port": server.port, "reachable": True,
+            "signedIn": ["anthropic", "openai-codex"], "remaining": {"anthropic": 0.6, "openai-codex": 0.8},
+            "working": 3, "restartPending": False, "canTake": True, "reason": ""})
+        self.assertTrue(listed["laptop"]["here"])
+        self.assertEqual(list(listed)[0], "laptop")
+
+    def test_only_what_a_computer_said_counts_against_it(self) -> None:
+        nobody = Member(self, "nobody", answers={"/accounts": signed_in(anthropic="missing", openai_codex="missing")})
+        # Its allowances were not told: no window, and an error.
+        quiet = Member(self, "quiet", answers={"/usage?provider=anthropic": {"accounts": []}})
+        del quiet.answers["/usage?provider=openai-codex"]
+        # Nor was its sign-in: that is neither "signed in" nor "not signed in".
+        mute = Member(self, "mute")
+        del mute.answers["/accounts"]
+        spent = Member(self, "spent", answers={"/usage?provider=anthropic": allowance(0.9, 0.0),
+                                               "/usage?provider=openai-codex": allowance(0.0)})
+        # One model's limit, paid credit, or one provider with room: each leaves something to work with.
+        model = Member(self, "model", answers={
+            "/accounts": signed_in(anthropic="local"),
+            "/usage?provider=anthropic": {"accounts": [{"windows": [
+                {"label": "Claude 7 Day", "remaining": 0.4}, {"label": "Claude 7 Day (Fable)", "remaining": 0.0}]}]}})
+        paid = Member(self, "paid", answers={"/accounts": signed_in(openai_codex="local"),
+                                             "/usage?provider=openai-codex": allowance(0.0, credits=50.0)})
+        other = Member(self, "other", answers={"/usage?provider=anthropic": allowance(0.0)})
+        restarting = Member(self, "restarting", answers={"/restart": {"pending": True, "chats": 1}})
+        laptop = Member(self, "laptop")
+        swarm(laptop, nobody, quiet, mute, spent, model, paid, other, restarting)
+        listed = self.ask(laptop)
+
+        self.assertEqual((listed["nobody"]["signedIn"], listed["nobody"]["canTake"], listed["nobody"]["reason"]),
+                         ([], False, "No model provider is signed in there."))
+        self.assertEqual((listed["quiet"]["canTake"], listed["quiet"]["remaining"]), (True, {}))
+        self.assertEqual((listed["mute"]["canTake"], listed["mute"]["signedIn"]), (True, None))
+        self.assertEqual((listed["spent"]["canTake"], listed["spent"]["reason"]),
+                         (False, "No quota is left there on anthropic or openai-codex."))
+        for name in ("model", "paid", "other"):
+            self.assertTrue(listed[name]["canTake"], listed[name])
+        self.assertEqual((listed["restarting"]["canTake"], listed["restarting"]["restartPending"]), (False, True))
+        self.assertIn("waiting to restart", listed["restarting"]["reason"])
+
+        # What is shown says "not known" rather than leaving it out.
+        lines = self.said(laptop)
+        self.assertIn("quiet: can take the work. Signed in to anthropic (quota not known), "
+                      "openai-codex (quota not known).", lines)
+        self.assertIn("mute: can take the work. Which providers are signed in is not known.", lines)
+
+    def said(self, first: Member) -> str:
+        done = subprocess.run([sys.executable, str(CLI), "machines"], env={**os.environ, "WMMM_TETHER": first.url},
+                              capture_output=True, text=True, check=True)
+        return done.stdout
+
+    def test_without_a_swarm_or_tether_there_is_this_computer_and_why(self) -> None:
+        alone = Member(self, "laptop")
+        alone.answers["/chats"] = {"chats": []}
+        listed = self.ask(alone)
+        self.assertEqual(list(listed), ["laptop"])
+        self.assertEqual((listed["laptop"]["here"], listed["laptop"]["canTake"]), (True, True))
+        self.assertIn("no swarm", listed["laptop"]["reason"])
+
+        with tempfile.TemporaryDirectory() as home, \
+                mock.patch.dict(os.environ, {"HOME": home, "WMMM_TETHER": ""}):
+            only = machines.machines()
+        self.assertEqual([(m["here"], m["canTake"], m["reason"]) for m in only],
+                         [(True, False, "Tether is not set up on this computer.")])
+
+
+class LaunchOn(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve()
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.root / "app.git")], check=True)
+        self.one = Computer(self.root, "one")
+        self.app = self.one.clone(APP, "app")
+        self.one.commit(self.app, "first")
+        self.one.git(self.app, "push", "-q", "origin", "HEAD:main")
+        self.one.ok("project", "init", cwd=self.app)
+        self.step = json.loads(self.one.ok("--json", "add", "Filters restore", "--repo", f"app:{APP}",
+                                           cwd=self.app))["outcome"]["id"]
+        self.branch = f"outcome/{self.step}"
+        self.laptop, self.server = Member(self, "laptop"), Member(self, "server")
+        swarm(self.laptop, self.server)
+
+    def leave(self, *, push_branch: bool = True, push_tree: bool = True) -> str:
+        code, taken = self.one.take(self.step, cwd=self.app)
+        self.assertEqual(code, 0, taken)
+        work = Path(taken["folder"])
+        commit = self.one.commit(work, "work")
+        if push_branch:
+            self.one.git(work, "push", "-q", "origin", self.branch)
+        self.one.ok("state", self.step, "--stands", "half", "--next", "finish", cwd=self.app)
+        if push_tree:
+            self.one.ok("project", "push", "--publish", cwd=self.app)
+        return commit
+
+    def launch(self, on: str = "server") -> Tuple[int, Dict[str, Any]]:
+        res = self.one.run("--json", "launch", self.step, "--on", on, cwd=self.app, WMMM_TETHER=self.laptop.url)
+        try:
+            return res.returncode, json.loads(res.stdout)
+        except ValueError:
+            raise AssertionError(f"launch: {res.stdout}{res.stderr}") from None
+
+    def refs(self) -> Optional[List[str]]:
+        store = OutcomeStore(Path(self.one.ok("project", "where", cwd=self.app).strip()))
+        return store.get_node(self.step).get("refs")
+
+    def assert_nothing_sent(self) -> None:
+        self.assertEqual((self.laptop.requests, self.server.requests), ([], []))
+
+    def test_a_tree_the_other_computer_cannot_get_sends_nothing(self) -> None:
+        code, said = self.launch()
+        self.assertEqual((code, said["ok"], said["chat"]), (3, False, None), said)
+        self.assertIn("only on this computer", said["problems"][0])
+        self.assert_nothing_sent()
+
+    def test_a_step_changed_since_the_push_sends_nothing_and_is_not_pushed(self) -> None:
+        self.leave()
+        self.one.ok("state", self.step, "--stands", "further", "--next", "finish", cwd=self.app)
+        published = self.one.git(self.app, "ls-remote", "origin", "refs/outcomes/tree")
+        code, said = self.launch()
+        self.assertEqual((code, said["ok"]), (3, False), said)
+        self.assertIn("`outcomes project push`", said["problems"][0])
+        self.assertEqual(self.one.git(self.app, "ls-remote", "origin", "refs/outcomes/tree"), published)
+        self.assert_nothing_sent()
+
+    def test_a_commit_that_is_not_on_the_remote_sends_nothing_and_names_the_branch(self) -> None:
+        commit = self.leave(push_branch=False)
+        code, said = self.launch()
+        self.assertEqual((code, said["ok"]), (3, False), said)
+        self.assertEqual(len(said["problems"]), 1, said)
+        self.assertIn(f"commit {commit[:12]} is not on the remote", said["problems"][0])
+        self.assertIn(f"push origin {self.branch}", said["problems"][0])
+        self.assert_nothing_sent()
+
+    def test_a_computer_that_cannot_take_it_is_not_sent_the_step(self) -> None:
+        self.leave()
+        self.server.answers["/accounts"] = signed_in(anthropic="missing")
+        code, said = self.launch()
+        self.assertEqual((code, said["problems"]),
+                         (3, ["server cannot take the work. No model provider is signed in there."]), said)
+        code, said = self.launch("attic")
+        self.assertEqual(code, 3)
+        self.assertIn("no computer called attic. It lists laptop, server", said["problems"][0])
+        self.assertEqual((self.server.posted, self.laptop.posted, self.refs()), ([], [], []))
+
+    def test_a_good_start_posts_once_to_that_computer_and_points_the_step_at_the_chat(self) -> None:
+        self.leave()
+        code, said = self.launch()
+        self.assertEqual((code, said), (0, {"ok": True, "chat": "chat-server", "machine": "server", "problems": []}))
+        self.assertEqual(self.laptop.posted, [])
+        [(headers, body)] = self.server.posted
+        self.assertEqual(body, {"kind": "blank", "runtime": "omp", "text":
+                                f"[outcome:{self.step} {APP}]\nThis chat was opened to continue the step “Filters restore”."})
+        # Tether refuses a POST that says it comes from a web page.
+        self.assertFalse({h.lower() for h in headers} & {"origin", "sec-fetch-site"})
+        self.assertEqual(self.refs(), ["chat:chat-server"])
+
+    def test_a_chat_started_somewhere_else_is_reported_and_still_recorded(self) -> None:
+        self.leave()
+        self.server.starts = (200, {"id": "chat-9", "peer": "laptop"})
+        code, said = self.launch()
+        self.assertEqual((code, said["ok"], said["chat"], said["machine"]), (3, False, "chat-9", "laptop"), said)
+        self.assertEqual(said["problems"], ["The chat was started on laptop, not on server."])
+        self.assertEqual(self.refs(), ["chat:chat-9"])
+
+    def test_a_computer_that_fails_to_start_the_chat_leaves_no_reference(self) -> None:
+        self.leave()
+        self.server.starts = (500, {"error": "no runtime"})
+        code, said = self.launch()
+        self.assertEqual((code, said["ok"], said["chat"]), (3, False, None), said)
+        self.assertIn("server refused to start a chat (HTTP 500", said["problems"][0])
+        self.assertEqual((len(self.server.posted), self.refs()), (1, []))
+
+
+if __name__ == "__main__":
+    unittest.main()

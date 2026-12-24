@@ -14,7 +14,7 @@ import shutil
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Set, Tuple, TypeVar
 
 from .hydration import SessionRegistry
 from .memory import wm_here
@@ -83,6 +83,27 @@ def _concepts(keys: List[str]) -> Dict[str, Dict[str, Any]]:
 
 
 Chats = Dict[str, Tuple[Dict[str, Any], str]]  # chat id -> what was said about it, and by which member
+_T = TypeVar("_T")
+
+
+def member_url(address: str, port: int) -> str:
+    return f"http://[{address}]:{port}" if ":" in address else f"http://{address}:{port}"
+
+
+def swarm_members(listed: Optional[Dict[str, Any]]) -> Dict[str, str]:
+    """The computers a `/chats` answer names as the swarm, each with its Tether's address."""
+    urls: Dict[str, str] = {}
+    for member in (listed or {}).get("swarm") or []:
+        address, port = str(member.get("address") or ""), member.get("port")
+        if address and port:
+            urls[str(member.get("name") or address)] = member_url(address, port)
+    return urls
+
+
+def ask_each(asked: Dict[str, str], ask: Callable[[str], _T]) -> Dict[str, _T]:
+    """`ask` of every value side by side, so what hangs delays only itself."""
+    with ThreadPoolExecutor(max_workers=len(asked)) as pool:
+        return dict(zip(asked, pool.map(ask, asked.values())))
 
 
 def _listing(client: TetherClient) -> Tuple[Optional[Dict[str, Any]], str]:
@@ -92,13 +113,24 @@ def _listing(client: TetherClient) -> Tuple[Optional[Dict[str, Any]], str]:
         return None, f"Tether at {client.base_url} did not answer."
 
 
-def _replicates_with(client: TetherClient) -> Optional[Set[str]]:
-    """The machines a Tether keeps copies with, connected or not; None when it will not say."""
-    try:
-        status = client.control()
-    except TetherError:
+def sync_peers(status: Optional[Dict[str, Any]]) -> Optional[Set[str]]:
+    """The machines a `/control` answer keeps copies with, connected or not; None without an answer."""
+    if status is None:
         return None
     return {str(row["peer"]) for row in status.get("sync") or [] if row.get("peer")}
+
+
+def not_connected(told: Iterable[Optional[Set[str]]], connected: Iterable[str]) -> List[str]:
+    """The machines that are enrolled and not connected now. `swarm` names only the connected,
+    so these are the ones a member keeps copies with and does not name there."""
+    return sorted(set().union(*(peers for peers in told if peers is not None)) - set(connected))
+
+
+def _replicates_with(client: TetherClient) -> Optional[Set[str]]:
+    try:
+        return sync_peers(client.control())
+    except TetherError:
+        return None
 
 
 def _swarm() -> Tuple[Chats, Dict[str, bool], str]:
@@ -111,21 +143,14 @@ def _swarm() -> Tuple[Chats, Dict[str, bool], str]:
         return {}, {}, "Tether is not set up on this computer."
     first = TetherClient(timeout=TETHER_TIMEOUT)
     data, reason = _listing(first)
-    urls: Dict[str, str] = {}
-    for member in (data or {}).get("swarm") or []:
-        address, port = str(member.get("address") or ""), member.get("port")
-        if address and port:
-            host = f"[{address}]" if ":" in address else address
-            urls[str(member.get("name") or address)] = f"http://{host}:{port}"
-    urls = urls or {first.base_url: first.base_url}
+    urls = swarm_members(data) or {first.base_url: first.base_url}
 
     def ask(url: str) -> Tuple[Optional[Dict[str, Any]], str, Optional[Set[str]]]:
         client = first if url == first.base_url else TetherClient(url, timeout=TETHER_TIMEOUT)
         listed, why = (data, reason) if client is first else _listing(client)
         return listed, why, None if listed is None else _replicates_with(client)
 
-    with ThreadPoolExecutor(max_workers=len(urls)) as pool:
-        answers = dict(zip(urls, pool.map(ask, urls.values())))
+    answers = ask_each(urls, ask)
 
     def rank(chat: Dict[str, Any], member: str) -> Tuple[bool, bool]:
         # A member also lists its peers' chats: the holder's own account beats another's, and
@@ -141,7 +166,7 @@ def _swarm() -> Tuple[Chats, Dict[str, bool], str]:
     answered = {member: listed is not None for member, (listed, _, _) in answers.items()}
     reasons = [why for _, why, _ in answers.values() if why]
     told = [peers for _, _, peers in answers.values() if peers is not None]
-    for peer in sorted(set().union(*told) - set(answered)):
+    for peer in not_connected(told, answered):
         answered[peer] = False
         reasons.append(f"{peer} could not be reached.")
     if not told and any(answered.values()):

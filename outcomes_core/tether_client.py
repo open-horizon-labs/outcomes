@@ -81,7 +81,7 @@ class TetherClient:
         self.base_url = (base_url or resolve_tether_url()).rstrip("/")
         self.timeout = timeout
 
-    def _get_json(self, path: str, *, timeout: Optional[float] = None) -> Any:
+    def get_json(self, path: str, *, timeout: Optional[float] = None) -> Any:
         req = urllib.request.Request(f"{self.base_url}{path}", headers={"Accept": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=timeout or self.timeout) as resp:
@@ -97,22 +97,45 @@ class TetherClient:
 
     def listing(self) -> Dict[str, Any]:
         """The chats this Tether lists, and `swarm` when it belongs to one."""
-        data = self._get_json("/chats")
+        data = self.get_json("/chats")
         if not isinstance(data, dict) or not isinstance(data.get("chats"), list):
             raise TetherError(f"{self.base_url} did not answer with a list of chats.")
         return data
 
     def control(self) -> Dict[str, Any]:
         """This Tether's own account of its machine; `sync` names the machines it replicates with."""
-        data = self._get_json("/control")
+        data = self.get_json("/control")
         if not isinstance(data, dict):
             raise TetherError(f"{self.base_url} did not describe itself.")
         return data
 
+    def start_chat(self, text: str) -> Dict[str, Any]:
+        """A new blank omp chat on this Tether, sent `text` as its first message; its summary.
+
+        A failure's message finishes a sentence that begins with the computer's name, and
+        says whether a chat may have been started."""
+        body = json.dumps({"kind": "blank", "text": text, "runtime": "omp"}).encode("utf-8")
+        req = urllib.request.Request(f"{self.base_url}/chats", data=body,
+                                     headers={"Accept": "application/json", "Content-Type": "application/json"})
+        unknown = "did not say whether it started a chat, so look there before trying again"
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                reply = json.loads(resp.read().decode("utf-8", errors="replace"))
+        except urllib.error.HTTPError as exc:
+            said = exc.read().decode("utf-8", errors="replace").strip()
+            raise TetherError(f"refused to start a chat (HTTP {exc.code}: {said or exc.reason}).") from exc
+        except urllib.error.URLError as exc:  # raised only when the request did not get there
+            raise TetherError(f"could not be reached, so no chat was started ({exc.reason}).") from exc
+        except (OSError, ValueError, http.client.HTTPException) as exc:
+            raise TetherError(f"{unknown} ({exc}).") from exc
+        if not isinstance(reply, dict):
+            raise TetherError(f"{unknown}.")
+        return reply
+
     def status(self, *, timeout: Optional[float] = None) -> Dict[str, Any]:
         """Non-throwing snapshot of Tether reachability and the chats it holds."""
         try:
-            data = self._get_json("/chats", timeout=timeout)
+            data = self.get_json("/chats", timeout=timeout)
         except TetherError as exc:
             return {"online": False, "url": self.base_url, "here": local_peer_name(), "chats": [], "error": str(exc)}
         chats = data.get("chats") if isinstance(data, dict) else []
