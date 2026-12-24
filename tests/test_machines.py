@@ -255,7 +255,7 @@ class Listing(unittest.TestCase):
         # Not "Tether cannot reach it": nothing was asked.
         self.assertEqual((other["canTake"], other["reason"]), (False, "Tether is not set up on this computer."))
         for record in (*only, other):
-            self.assertIn("contact Drazen or Muness", record["help"])
+            self.assertIn("DM Muness on LinkedIn", record["help"])
 
     def test_the_listing_printed_without_tether_says_how_to_get_it_once(self) -> None:
         with tempfile.TemporaryDirectory() as home:
@@ -263,7 +263,7 @@ class Listing(unittest.TestCase):
             said = subprocess.run([sys.executable, str(CLI), "machines"], env=env, capture_output=True, text=True)
         self.assertEqual(said.returncode, 0, said.stderr)
         self.assertIn("cannot take the work. Tether is not set up on this computer.", said.stdout)
-        self.assertEqual(said.stdout.count("contact Drazen or Muness"), 1, said.stdout)
+        self.assertEqual(said.stdout.count("DM Muness on LinkedIn"), 1, said.stdout)
 
 
 class LaunchOn(unittest.TestCase):
@@ -303,7 +303,7 @@ class LaunchOn(unittest.TestCase):
         self.assertEqual((res.returncode, said["started"], len(said["problems"])), (3, False, 2), said)
         self.assertEqual(said["problems"][0],
                          "Starting an agent on another computer needs Tether. Tether is not set up on this computer.")
-        self.assertIn("contact Drazen or Muness", said["problems"][1])
+        self.assertIn("DM Muness on LinkedIn", said["problems"][1])
         self.assertEqual(self.laptop.requests + self.server.requests, [])
 
     def launch(self, on: str = "server") -> Tuple[int, Dict[str, Any]]:

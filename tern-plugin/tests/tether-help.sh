@@ -58,7 +58,7 @@ fi
 ctl click '.pop button.mi:nth-of-type(3)' > /dev/null
 await says .oc-notice 'Starting an agent on another machine needs Tether, which is not set up on this computer.'
 says '.oc-notice p' 'With Tether your computers work as one'
-says '.oc-notice p' 'contact Drazen or Muness'
+says '.oc-notice p' 'DM Muness on LinkedIn'
 ! grep -qE '(^| )launch( |$)' "$sandbox/cli.log"
 if [[ -n ${OUTCOMES_SHOT_DIR:-} ]]; then
     cp "$(ctl shot tether-help-notice | jq -er .png)" "$OUTCOMES_SHOT_DIR/"

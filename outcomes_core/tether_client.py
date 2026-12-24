@@ -65,8 +65,8 @@ NOT_SET_UP = "Tether is not set up on this computer."
 # Said once wherever something needs Tether and it is not here: why to want it, and whom to ask.
 WHY_TETHER = ("With Tether your computers work as one: see which of them is signed in and free, start an agent "
               "on any of them from a step, and find every chat they hold.")
-ASK_FOR_TETHER = ("Tether is closed source. To get it, contact Drazen or Muness: "
-                  "https://github.com/open-horizon-labs/outcomes")
+ASK_FOR_TETHER = ("Tether is closed source. To get it, DM Muness on LinkedIn (linkedin.com/in/muness) "
+                  "or X (x.com/muness).")
 GET_TETHER = f"{WHY_TETHER} {ASK_FOR_TETHER}"
 
 

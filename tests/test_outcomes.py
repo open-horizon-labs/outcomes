@@ -1063,7 +1063,7 @@ class OutcomeCoreTests(unittest.TestCase):
         # The pane is told how to get Tether only where there is none.
         help_lines = json.loads(run("--json", "list", "--fast").stdout)["tetherHelp"]
         self.assertEqual(len(help_lines), 2)
-        self.assertIn("contact Drazen or Muness", help_lines[1])
+        self.assertIn("DM Muness on LinkedIn", help_lines[1])
         self.assertEqual(json.loads(run("--json", "list", **there).stdout)["tetherHelp"], [])
         said = run("unaligned", "--only", "chat").stdout
         self.assertIn("so no chats were listed.\n  With Tether", said)
