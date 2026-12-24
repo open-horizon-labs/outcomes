@@ -177,6 +177,23 @@ class Listing(unittest.TestCase):
                               capture_output=True, text=True, check=True)
         return done.stdout
 
+    def test_a_computer_that_is_off_is_listed_as_unreachable_rather_than_left_out(self) -> None:
+        # `swarm` names only who is connected; who they keep copies with names the rest.
+        laptop, server = Member(self, "laptop"), Member(self, "server")
+        swarm(laptop, server)
+        laptop.answers["/control"] = {"host": "laptop", "sync": [{"peer": "server"}, {"peer": "attic"}]}
+        server.answers["/control"] = {"host": "server", "sync": [{"peer": "laptop"}, {"peer": "attic"}]}
+        listed = self.ask(laptop)
+        self.assertEqual(list(listed), ["laptop", "attic", "server"])
+        self.assertEqual((listed["attic"]["reachable"], listed["attic"]["canTake"], listed["attic"]["reason"]),
+                         (False, False, "Tether cannot reach it now."))
+        # All the others off: the swarm has no other member to name, and that is not "no swarm".
+        laptop.answers["/chats"] = {"chats": []}
+        listed = self.ask(laptop)
+        self.assertEqual([(m["name"], m["canTake"]) for m in listed.values()],
+                         [("laptop", True), ("attic", False), ("server", False)])
+        self.assertEqual(listed["laptop"]["reason"], "")
+
     def test_without_a_swarm_or_tether_there_is_this_computer_and_why(self) -> None:
         alone = Member(self, "laptop")
         alone.answers["/chats"] = {"chats": []}
@@ -304,6 +321,29 @@ class LaunchOn(unittest.TestCase):
         self.assertEqual((code, said["ok"], said["chat"], said["machine"]), (3, False, "9f9f9f9f9f9f", "laptop"), said)
         self.assertEqual(said["problems"], ["The chat was started on laptop, not on server."])
         self.assertEqual(self.refs(), ["chat:9f9f9f9f9f9f"])
+
+    def test_a_chat_id_that_is_not_one_is_reported_and_not_stored(self) -> None:
+        self.leave()
+        self.server.starts = (200, {"id": "not a chat id", "peer": "server"})
+        code, said = self.launch()
+        self.assertEqual((code, said["ok"], said["chat"]), (3, False, "not a chat id"), said)
+        self.assertIn("could not be pointed at chat", said["problems"][0])
+        self.assertFalse(self.refs())
+
+    def test_a_commit_recorded_on_no_branch_is_still_checked_on_the_remote(self) -> None:
+        commit = self.leave(push_branch=False)
+        # A later release records work on no branch: the entry then has none.
+        root = Path(self.one.ok("project", "where", cwd=self.app).strip())
+        path = root / "nodes" / f"{self.step}.json"
+        node = json.loads(path.read_text(encoding="utf-8"))
+        del node["stateOfPlay"]["work"][0]["branch"]
+        path.write_text(json.dumps(node, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        self.one.ok("project", "push", cwd=self.app)
+        code, said = self.launch()
+        self.assertEqual(code, 3, said)
+        self.assertIn(f"commit {commit[:12]} is not on the remote", said["problems"][0])
+        self.assertIn(f"{commit[:12]}:refs/heads/outcome/{self.step}", said["problems"][0])
+        self.assert_nothing_sent()
 
     def test_a_computer_that_fails_to_start_the_chat_leaves_no_reference(self) -> None:
         self.leave()

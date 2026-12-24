@@ -2,8 +2,9 @@
 
 Each fact is asked of the computer itself when it is wanted and kept nowhere. A fact
 that was not answered is "not known" (None, or absent from `remaining`): it is neither
-counted as fine nor held against the computer. No chat is moved: a launch starts a new
-one, which takes the step up from the published tree.
+counted as fine nor held against the computer. A computer that is enrolled and not
+connected now is listed as unreachable. No chat is moved: a launch starts a new one,
+which takes the step up from the published tree.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from urllib.parse import urlsplit
 from . import refs
 from .hydration import WorktreeRegistry
 from .project import step_is_published, written_origin
-from .readers import ask_each, member_url, swarm_members
+from .readers import ask_each, member_url, not_connected, swarm_members, sync_peers
 from .stateofplay import bring_tree, not_on_remote
 from .store import OutcomeError, OutcomeStore, _scrub_secret_url
 from .tether_client import TetherClient, TetherError, local_peer_name, tether_enabled
@@ -25,7 +26,7 @@ LIST_TIMEOUT = 1.0
 FACT_TIMEOUT = 2.0
 START_TIMEOUT = 30.0
 _METERED = ("anthropic", "openai-codex")  # the providers Tether reports an allowance for
-_PATHS = ("/accounts", "/restart", *(f"/usage?provider={name}" for name in _METERED))
+_PATHS = ("/control", "/accounts", "/restart", *(f"/usage?provider={name}" for name in _METERED))
 
 Facts = Dict[str, Optional[Dict[str, Any]]]  # path -> what the computer answered, None when it did not
 
@@ -93,8 +94,8 @@ def _record(name: str, url: str, *, here: bool, facts: Optional[Facts] = None, w
 
 
 def machines() -> List[Dict[str, Any]]:
-    """Every computer of the swarm with what it says now, this one first. Without a swarm,
-    or without Tether here, this computer alone, its `reason` saying why it is alone."""
+    """Every enrolled computer with what it says now, this one first. Without a swarm, or
+    without Tether here, this computer alone, its `reason` saying why it is alone."""
     if not tether_enabled():
         return [_record(local_peer_name(), "", here=True, why="Tether is not set up on this computer.")]
     first = TetherClient(timeout=LIST_TIMEOUT)
@@ -104,21 +105,26 @@ def machines() -> List[Dict[str, Any]]:
         return [_record(local_peer_name(), first.base_url, here=True,
                         why=f"Tether on this computer did not answer at {first.base_url}.")]
     urls = swarm_members(listed)
-    if not urls:
+    if urls:
+        answers = ask_each(urls, _facts)
+        here = next((name for name, url in urls.items() if url == first.base_url), None)
+        if here is None:  # this Tether is reached by another address than the swarm knows it by
+            try:
+                here = first.control().get("host")
+            except TetherError:
+                pass
+    else:
         facts = _facts(first.base_url)
-        name = str((facts["/accounts"] or {}).get("peer") or local_peer_name())
-        record = _record(name, first.base_url, here=True, facts=facts)
-        alone = "Tether here knows of no other computer: no swarm is set up."
-        record["reason"] = f"{record['reason']} {alone}".strip()
-        return [record]
-    answers = ask_each(urls, _facts)
-    here = next((name for name, url in urls.items() if url == first.base_url), None)
-    if here is None:  # this Tether is reached by another address than the swarm knows it by
-        try:
-            here = first.get_json("/control").get("host")
-        except TetherError:
-            pass
+        here = str((facts["/accounts"] or {}).get("peer") or (facts["/control"] or {}).get("host")
+                   or local_peer_name())
+        urls, answers = {here: first.base_url}, {here: facts}
     records = [_record(name, url, here=name == here, facts=answers[name]) for name, url in urls.items()]
+    records += [_record(name, "", here=False, why="Tether cannot reach it now.")
+                for name in not_connected((sync_peers(facts["/control"]) for facts in answers.values()), urls)
+                if name != here]
+    if len(records) == 1 and not swarm_members(listed):
+        alone = "Tether here knows of no other computer: no swarm is set up."
+        records[0]["reason"] = f"{records[0]['reason']} {alone}".strip()
     return sorted(records, key=lambda record: (not record["here"], record["name"]))
 
 
@@ -153,8 +159,8 @@ def launch_on(store: OutcomeStore, step_id: str, machine: str, *, registry: Work
     chosen = next((m for m in listed if m["name"] == machine), None)
     if not chosen:
         alone = f" {listed[0]['reason']}" if len(listed) == 1 and listed[0]["reason"] else ""
-        return result([f"Tether lists no computer called {machine}. It lists {', '.join(m['name'] for m in listed)}; "
-                       f"one that is off or not answering is not listed.{alone}"])
+        return result([f"Tether lists no computer called {machine}. It lists {', '.join(m['name'] for m in listed)}."
+                       f"{alone}"])
     if not chosen["canTake"]:
         return result([f"{machine} cannot take the work. {chosen['reason']}"])
 
