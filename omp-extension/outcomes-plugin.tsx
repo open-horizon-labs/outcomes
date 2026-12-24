@@ -25,9 +25,16 @@ import { spawn, spawnSync } from "node:child_process";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { computed, signal } from "@oh-my-pi/pi-tui";
 import { invokedStage, stageNote, stageOfSkillPath, type Stage } from "./stage-notes";
-import { runLaunch } from "./launch";
+import { runLaunch, type LaunchResult } from "./launch";
 import { observeHelperActivity } from "./helper-activity";
 import { renderOutcomeCall, renderOutcomeResult, type OutcomeToolDetails } from "./tool-render";
+import { parseStepMarker, refusalText, takenText, waitingText, type Taken } from "./step-marker";
+
+/**
+ * omp drops what a `before_agent_start` handler answers after 30 seconds; taking a step up may
+ * clone its repositories, so the handler gives up waiting well before that.
+ */
+const TAKE_WAIT_MS = 20_000;
 
 interface SessionState {
 	hasExisting?: boolean;
@@ -199,6 +206,8 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 	let packPath = (process.env.OUTCOMES_PACK_PATH || "").trim();
 	// The step whose context pack this session has been given.
 	let packSentFor = "";
+	// The step another computer started this chat for, while it is being taken up here.
+	let taking: { step: string; run: Promise<LaunchResult> } | null = null;
 	let sessionsStamp = -1;
 
 	function runCli(args: string[]): { ok: boolean; stdout: string; stderr: string } {
@@ -964,21 +973,8 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		}
 	});
 
-	pi.on("session_switch", async (event, ctx) => {
-		finishAcknowledgement(ctx, false);
-		packSentFor = "";
-		if (event.reason !== "fork") leaveStep(); // a fork carries on the same work
-		enterConversation(ctx);
-		updateWidget(ctx);
-	});
-
-	// The step's reasoning goes into the transcript as one hidden message before the agent
-	// starts: when the session first has a step, and again when it is handed another one.
-	pi.on("before_agent_start", async (_event, ctx) => {
-		const before = activeOutcomeId;
-		const oid = resolveOutcomeForCwd(ctx.cwd);
-		if (oid !== before) updateWidget(ctx);
-		if (!oid || oid === packSentFor) return;
+	// The step's context pack as the agent is given it, "" when there is none to read.
+	function packMessage(oid: string): string {
 		// `pack` adds what wm3 knows about the step's subject; the file alone is the fallback.
 		const built = runCli(["pack", oid]);
 		let text = built.ok ? built.stdout.trim() : "";
@@ -986,19 +982,77 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 			try {
 				text = fs.readFileSync(packPath || path.join(storeDir, "packs", oid, "general.md"), "utf8").trim();
 			} catch {
-				return;
+				return "";
 			}
 		}
-		if (!text) return;
+		if (!text) return "";
+		return `[Active Outcome Context Pack (${oid}) — align work to this S&T lineage:\n${text}\n]` +
+			`\nWhen handing an Outcomes step to a helper to build, start that item's task text with [outcome-build:STEP_ID] on its own line, replacing STEP_ID with the exact step being built. Name the helper. Do not tag routine research, reviews or shared context.`;
+	}
+
+	// Waits for `take`, and binds the session to the step when this computer is ready for it.
+	// Returns what the agent is to be told either way.
+	async function takenUp(ctx: ExtensionContext): Promise<string> {
+		const wanted = taking;
+		if (!wanted) return "No step is being brought to this computer in this session.";
+		const res = await wanted.run;
+		if (taking !== wanted) return "This conversation no longer waits for that step.";
+		taking = null;
+		let taken: (Taken & { ok: boolean; store: string | null; problems: string[] }) | undefined;
+		try {
+			taken = JSON.parse(res.stdout);
+		} catch {
+			// No result to read: what it printed says why.
+		}
+		if (!taken?.ok || !taken.store) {
+			const why = res.stderr.replace(/^error:\s*/, "") || "`outcomes take` did not answer.";
+			return refusalText(wanted.step, taken?.problems.length ? taken.problems : [why]);
+		}
+		useStore(taken.store);
+		bindSession(wanted.step, ctx);
+		updateWidget(ctx);
+		packSentFor = wanted.step;
+		return takenText(wanted.step, taken, packMessage(wanted.step));
+	}
+
+	pi.on("session_switch", async (event, ctx) => {
+		finishAcknowledgement(ctx, false);
+		packSentFor = "";
+		taking = null;
+		if (event.reason !== "fork") leaveStep(); // a fork carries on the same work
+		enterConversation(ctx);
+		updateWidget(ctx);
+	});
+
+	// The step's reasoning goes into the transcript as one hidden message before the agent
+	// starts: when the session first has a step, and again when it is handed another one.
+	pi.on("before_agent_start", async (event, ctx) => {
+		// A chat another computer started for a step takes the step up before the model's turn.
+		const marker = parseStepMarker(event.prompt);
+		if (marker && !taking && !resolveOutcomeForCwd(ctx.cwd)) {
+			const args = [cliPath, "--json", "take", marker.step, "--origin", marker.origin];
+			taking = {
+				step: marker.step,
+				run: runLaunch(`take:${marker.step}`, "python3", args) ??
+					Promise.resolve({ ok: false, stdout: "", stderr: "This computer is already being got ready for the step." }),
+			};
+		}
+		if (taking) {
+			const slow = Promise.withResolvers<false>();
+			const timer = setTimeout(slow.resolve, TAKE_WAIT_MS, false);
+			const ready = await Promise.race([taking.run.then(() => true), slow.promise]);
+			clearTimeout(timer);
+			const content = ready ? await takenUp(ctx) : waitingText(taking.step);
+			return { message: { customType: "outcome-context-pack", content, display: false } };
+		}
+		const before = activeOutcomeId;
+		const oid = resolveOutcomeForCwd(ctx.cwd);
+		if (oid !== before) updateWidget(ctx);
+		if (!oid || oid === packSentFor) return;
+		const content = packMessage(oid);
+		if (!content) return;
 		packSentFor = oid;
-		return {
-			message: {
-				customType: "outcome-context-pack",
-				content: `[Active Outcome Context Pack (${oid}) — align work to this S&T lineage:\n${text}\n]` +
-					`\nWhen handing an Outcomes step to a helper to build, start that item's task text with [outcome-build:STEP_ID] on its own line, replacing STEP_ID with the exact step being built. Name the helper. Do not tag routine research, reviews or shared context.`,
-				display: false,
-			},
-		};
+		return { message: { customType: "outcome-context-pack", content, display: false } };
 	});
 
 	// The stage skills are stock and know nothing of the tree. When one is run, or the agent
@@ -1011,10 +1065,8 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		return stageNote(stage, oid, title);
 	}
 
-	pi.on("before_agent_start", async (event: unknown, ctx) => {
-		const prompt =
-			event && typeof event === "object" && "prompt" in event && typeof event.prompt === "string" ? event.prompt : "";
-		const stage = invokedStage(prompt);
+	pi.on("before_agent_start", async (event, ctx) => {
+		const stage = invokedStage(event.prompt);
 		notedStage = stage;
 		if (!stage) return;
 		return {
@@ -1130,7 +1182,9 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		description:
 			"Read or update the live N-level S&T Outcomes tree (list, detail, add/nest sub-step, edit Goal/Approach/Why needed/Why this way/Covers goal?, steer/record decision, advance OH stage, mark done/archive, bind this session to a step). Tern refreshes automatically.",
 		parameters: z.object({
-			action: z.enum(["list", "detail", "add", "edit", "steer", "stage", "done", "archive", "bind"]),
+			action: z
+				.enum(["list", "detail", "add", "edit", "steer", "stage", "done", "archive", "bind", "wait_for_step"])
+				.describe("wait_for_step: only when told this computer is still fetching a step"),
 			id: z.string().optional().describe("Step id (defaults to active bound step for detail/edit/steer/stage/done/archive, or parent id for add)"),
 			title: z.string().optional().describe("Step title (for add or edit)"),
 			parentId: z.string().optional().describe("Parent step id when adding a nested sub-step; with edit, moves the step and everything below it there (\"\" makes it top-level)"),
@@ -1155,6 +1209,10 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 			return renderOutcomeResult(result as { content?: Array<{ type: string; text?: string }>; details?: OutcomeToolDetails }, options);
 		},
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+			if (params.action === "wait_for_step") {
+				// No time limit here: the clone takes as long as it takes.
+				return { content: [{ type: "text", text: await takenUp(ctx) }], details: { ok: true, action: params.action } };
+			}
 			const boundId = resolveOutcomeForCwd(ctx.cwd);
 			if (!storeDir) {
 				return {

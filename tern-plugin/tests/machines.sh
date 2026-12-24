@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# Open agent lists the owner's other computers: one that can take the step, one that cannot
+# with its reason. Choosing the first starts a new agent there.
+set -euo pipefail
+plugin=$(cd "$(dirname "$0")/../.." && pwd)
+sandbox=$(mktemp -d)
+server= tether=
+cleanup() {
+    [[ -z $server ]] || kill "$server" 2>/dev/null || true
+    [[ -z $server ]] || wait "$server" 2>/dev/null || true
+    [[ -z $tether ]] || kill "$tether" 2>/dev/null || true
+    rm -rf "$sandbox"
+}
+trap cleanup EXIT
+
+# Three computers' Tethers. `laptop` is this one; `server` starts chats; nobody is signed in on `attic`.
+cat > "$sandbox/tether.py" <<'PY'
+import json, pathlib, sys, threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+home = pathlib.Path(sys.argv[1])
+chats, swarm = [], []
+def member(name):
+    class Handler(BaseHTTPRequestHandler):
+        def reply(self, body):
+            raw = json.dumps(body).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+        def do_GET(self):
+            state = "missing" if name == "attic" else "local"
+            self.reply({
+                "/chats": {"chats": chats, "swarm": swarm},
+                "/control": {"host": name, "sync": []},
+                "/accounts": {"peer": name, "accounts": [{"provider": "anthropic", "state": state}]},
+                "/restart": {"pending": False, "chats": 2 if name == "server" else 0},
+                "/usage?provider=anthropic": {"accounts": [{"windows": [{"label": "7 days", "remaining": 0.67}]}]},
+            }.get(self.path, {"accounts": []}))
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            with (home / "posted").open("a") as out:
+                out.write(name + " " + body.decode() + "\n")
+            chats.append({"id": "0a1b2c3d4e5f", "title": "Restoring filters", "state": "working",
+                          "peer": name, "kind": "blank", "archived": None})
+            self.reply({"id": "0a1b2c3d4e5f", "peer": name})
+        def log_message(self, *args):
+            pass
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    swarm.append({"name": name, "address": "127.0.0.1", "port": server.server_address[1]})
+    return server
+servers = [member(name) for name in ("laptop", "server", "attic")]
+for extra in servers[1:]:
+    threading.Thread(target=extra.serve_forever, daemon=True).start()
+(home / "port.new").write_text(str(servers[0].server_address[1]))
+(home / "port.new").rename(home / "port")
+servers[0].serve_forever()
+PY
+python3 "$sandbox/tether.py" "$sandbox" &
+tether=$!
+until [[ -f $sandbox/port ]]; do sleep 0.05; done
+
+export HOME="$sandbox" TERN_CONFIG_DIR="$sandbox/config" TERN_DAEMON_SOCKET="$sandbox/socket"
+export OUTCOMES_SESSIONS="$sandbox/sessions.json" OUTCOMES_CLI="$sandbox/test.py" OUTCOMES_REPOS_ROOT="$sandbox/src"
+export OUTCOMES_WORKTREES="$sandbox/worktrees" OUTCOMES_REGISTRY="$sandbox/registry.json"
+export GIT_CONFIG_GLOBAL="$sandbox/.gitconfig" GIT_CONFIG_NOSYSTEM=1
+export REAL_CLI="$plugin/cli/outcomes.py" WMMM_TETHER="http://127.0.0.1:$(<"$sandbox/port")" no_proxy=127.0.0.1
+# The pane's commands are told which Tether is ours.
+cat > "$OUTCOMES_CLI" <<PY
+import os, sys
+os.environ.update(WMMM_TETHER="$WMMM_TETHER", no_proxy="127.0.0.1", GIT_CONFIG_GLOBAL="$GIT_CONFIG_GLOBAL",
+                  OUTCOMES_REPOS_ROOT="$OUTCOMES_REPOS_ROOT", OUTCOMES_WORKTREES="$OUTCOMES_WORKTREES",
+                  OUTCOMES_REGISTRY="$OUTCOMES_REGISTRY")
+os.execv(sys.executable, [sys.executable, "-B", "$REAL_CLI", *sys.argv[1:]])
+PY
+
+# A project whose outcomes are published, so another computer can get the step.
+git config --global user.name t
+git config --global user.email t@example.com
+git config --global "url.$sandbox/.insteadOf" https://example.test/
+git init -q --bare -b main "$sandbox/app.git"
+git clone -q https://example.test/app.git "$sandbox/src/app" 2>/dev/null
+git -C "$sandbox/src/app" commit -q --allow-empty -m first
+git -C "$sandbox/src/app" push -q origin HEAD:main
+cli() { (cd "$sandbox/src/app" && python3 -B "$OUTCOMES_CLI" "$@"); }
+cli project init > /dev/null
+step=$(cli --json add 'Restore filters' --repo app:https://example.test/app.git | jq -er .outcome.id)
+cli project push --publish > /dev/null
+export OUTCOMES_STORE=$(cli project where)
+
+ctl() { tern ctl --control "$sandbox/control" "$@"; }
+tern serve --control "$sandbox/control" --out "$sandbox" > "$sandbox/serve.log" 2>&1 &
+server=$!
+for _ in {1..100}; do [[ -S $sandbox/control ]] && break; sleep 0.05; done
+# The CLI answers in real time while the pane's clock only moves on `wait`.
+await() {
+    for _ in {1..100}; do
+        if "$@" > /dev/null 2>&1; then return 0; fi
+        ctl wait 100 > /dev/null
+        sleep 0.1
+    done
+    echo "Timed out waiting for: $*" >&2
+    return 1
+}
+text() { ctl tree "$1" | jq -r '[.nodes[].text // empty] | join(" | ")'; }
+says() { text "$1" | grep -qF "$2"; }
+ctl plugins load "$plugin" > /dev/null
+ctl plugins run plugin.outcomes.open > /dev/null
+await ctl expect-node .oc-btn-primary
+
+# Open agent: the menu waits for what the computers say, and starts nothing by itself.
+ctl click .oc-btn-primary > /dev/null
+await says .pop 'On server'
+says .pop 'On server · anthropic 67% left · 2 chats working'
+says .pop 'On attic — No model provider is signed in there.'
+! says .pop 'On laptop'
+[[ ! -e $sandbox/posted ]]
+if [[ -n ${OUTCOMES_SHOT_DIR:-} ]]; then
+    cp "$(ctl shot machines | jq -er .png)" "$OUTCOMES_SHOT_DIR/"
+fi
+
+ctl click '.pop button.mi:last-child' > /dev/null
+await test -s "$sandbox/posted"
+await says .toast 'Started new agent on server'
+[[ $(wc -l < "$sandbox/posted") -eq 1 ]]
+grep -qF "server {\"kind\": \"blank\"" "$sandbox/posted"
+grep -qF "[outcome:$step https://example.test/app.git]" "$sandbox/posted"
+# The step now shows that chat, where it is and what it is doing.
+ctl click .oc-details-toggle > /dev/null
+await says .oc-ref 'Restoring filters'
+says .oc-ref 'server'
+says .oc-ref 'working'
+echo ok

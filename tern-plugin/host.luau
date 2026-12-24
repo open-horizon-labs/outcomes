@@ -116,13 +116,16 @@ type State = {
 	busyId: string?,
 	-- Steps whose computer is being got ready, by id; a repeat of one is ignored meanwhile.
 	preparing: { [string]: string },
+	-- Steps an agent is being started for on another computer, by id.
+	sending: { [string]: boolean },
 	-- The last step nothing was opened for, and why; kept until dismissed, until opening it
-	-- succeeds, or until looking again finds nothing in the way.
-	refused: { id: string, title: string, check: string?, problems: { string } }?,
+	-- succeeds, or until looking again finds nothing in the way. `heading` is set for a
+	-- start on another computer: what to say of it, and it is not looked at again here.
+	refused: { id: string, title: string, check: string?, heading: string?, problems: { string } }?,
 	recheckTick: number?,
 	rechecking: boolean?,
 	-- The latest answer to a pane asking which agent a step can use (see `offerAgentTabs`).
-	agentChoice: { seq: number, id: string, kind: string, tabs: { any } }?,
+	agentChoice: { seq: number, id: string, kind: string, tabs: { any }, machines: { any } }?,
 	choiceSeq: number,
 	-- The Tern window that last sent an event, and the open agent tabs serving the zoomed
 	-- step or the steps under it (`step-tabs`), grouped by repo, for the step `id`.
@@ -1307,6 +1310,79 @@ local function launchSession(state: State, node: OutcomeNode, mode: "open" | "ne
 	end)
 end
 
+-- "On MACHINE": a new agent on the step, on another of the owner's computers.
+local function launchOn(state: State, node: OutcomeNode, machine: string, cx: BlockCx)
+	if state.busyId == node.id or state.sending[node.id] or state.preparing[node.id] then
+		return
+	end
+	state.busyId = node.id
+	state.sending[node.id] = true
+	state.refused = nil
+	cx:render()
+	local argv = { "python3", state.cliPath, "--store", state.storePath, "--json", "launch", node.id, "--on", machine }
+	tern.process.run(argv, { timeout_ms = 600000 }, function(res)
+		state.busyId = nil
+		state.sending[node.id] = nil
+		local ok, result = pcall(tern.json.decode, res.stdout)
+		if res.status == 0 and ok and type(result) == "table" then
+			cx:toast("info", "Started new agent on " .. tostring(result.machine), node.title)
+		elseif ok and type(result) == "table" and type(result.problems) == "table" then
+			local heading = if type(result.chat) == "string"
+				then "A chat was started for “" .. node.title .. "”, but:"
+				else "No agent was started on " .. machine .. " for “" .. node.title .. "”:"
+			state.refused = { id = node.id, title = node.title, heading = heading, problems = result.problems }
+		else
+			cx:toast("error", "Could not open agent on " .. machine, friendlyError(res.stderr, node.title))
+		end
+		refresh(state, cx, state.zoomId)
+		cx:render()
+	end)
+end
+
+-- What a step's agent menu says of one of the owner's computers.
+local function fitness(m: any): string
+	if m.canTake ~= true then
+		return tostring(m.reason)
+	end
+	local parts = {}
+	if type(m.signedIn) == "table" then
+		for _, provider in m.signedIn do
+			local left = m.remaining[provider]
+			table.insert(parts, provider .. " " .. (if type(left) == "number"
+				then string.format("%d%% left", math.floor(left * 100 + 0.5))
+				else "quota not known"))
+		end
+	else
+		table.insert(parts, "sign-in not known")
+	end
+	table.insert(parts, if type(m.working) ~= "number"
+		then "chats working not known"
+		else tostring(m.working) .. (if m.working == 1 then " chat working" else " chats working"))
+	if type(m.restartPending) ~= "boolean" then
+		table.insert(parts, "restart not known")
+	end
+	return table.concat(parts, " · ")
+end
+
+-- The owner's other computers and what each says now. Read when a step's agent menu
+-- opens, never polled; when the CLI cannot say, the menu offers none.
+local function fetchMachines(state: State, done: ({ any }) -> ())
+	local argv = { "python3", state.cliPath, "--json", "machines" }
+	tern.process.run(argv, { timeout_ms = 10000 }, function(res)
+		local others = tern.json.array()
+		local ok, decoded = pcall(tern.json.decode, res.stdout)
+		if res.status == 0 and ok and type(decoded) == "table" then
+			for _, m in decoded do
+				-- A menu holds 64 rows, the step's own among them.
+				if m.here ~= true and #others < 24 then
+					table.insert(others, { name = m.name, canTake = m.canTake == true, line = fitness(m) })
+				end
+			end
+		end
+		done(others)
+	end)
+end
+
 -- Let the CLI check for an agent: the pane's worker list may be stale.
 local function askAgentToRun(state: State, node: OutcomeNode, kind: "next" | "wrap-up", cx: BlockCx, stage: string?)
 	if state.busyId == node.id or isClosed(node) or node.disposition == "candidate" then
@@ -1352,14 +1428,15 @@ local function clip(text: string, max: number): string
 end
 
 -- Every ask from a pane's agent button or step menu is answered through the model
--- (`agentChoice`), where the pane that asked opens its menu from `tabs`.
-local function answerAgentAsk(state: State, node: OutcomeNode, kind: "pick" | "menu", tabs: { any })
+-- (`agentChoice`), where the pane that asked opens its menu from `tabs` and `machines`.
+local function answerAgentAsk(state: State, node: OutcomeNode, kind: "pick" | "menu", tabs: { any }, machines: { any })
 	state.choiceSeq += 1
-	state.agentChoice = { seq = state.choiceSeq, id = node.id, kind = kind, tabs = tabs }
+	state.agentChoice = { seq = state.choiceSeq, id = node.id, kind = kind, tabs = tabs, machines = machines }
 end
 
 -- A step with no agent of its own can take over an agent tab that is already open
--- in the window that asked; the tabs are read fresh for each ask.
+-- in the window that asked, and any step's agent can start on another computer; both
+-- are read fresh for each ask.
 -- "pick" is the agent button: with nothing to choose from it starts an agent at once.
 -- "menu" is the step's menu, which only lists them.
 local function offerAgentTabs(state: State, node: OutcomeNode, kind: "pick" | "menu", cx: BlockCx, windowKey: string?)
@@ -1371,19 +1448,29 @@ local function offerAgentTabs(state: State, node: OutcomeNode, kind: "pick" | "m
 		cx:render()
 	end
 	local tabs = tern.json.array()
+	local machines = tern.json.array()
 	-- The menu of a step with an agent of its own has no use for another tab's.
 	local wantTabs = kind == "pick" or not (node.session and node.session.hasLivePane)
+	local waiting = 2 -- the tabs and the computers, asked side by side
 	local function answered()
-		answerAgentAsk(state, node, kind, tabs)
+		waiting -= 1
+		if waiting > 0 then
+			return
+		end
+		answerAgentAsk(state, node, kind, tabs, machines)
 		if kind == "pick" then
 			state.busyId = nil
-			if #tabs == 0 then
+			if #tabs == 0 and #machines == 0 then
 				launchSession(state, node, "auto", cx, windowKey)
 				return
 			end
 		end
 		cx:render()
 	end
+	fetchMachines(state, function(found)
+		machines = found
+		answered()
+	end)
 	if not wantTabs then
 		answered()
 		return
@@ -1898,7 +1985,8 @@ end
 local function recheckRefused(state: State, cx: BlockCx)
 	local refused = state.refused
 	state.recheckTick = ((state.recheckTick or 0) + 1) % 4
-	if not refused or state.recheckTick ~= 0 or state.rechecking or state.preparing[refused.id] then
+	-- One about another computer cannot be looked at again from here.
+	if not refused or refused.heading or state.recheckTick ~= 0 or state.rechecking or state.preparing[refused.id] then
 		return
 	end
 	state.rechecking = true
@@ -2012,6 +2100,7 @@ tern.block.define("tree", {
 			expanded = {},
 			busyId = nil,
 			preparing = {},
+			sending = {},
 			workers = {},
 			said = {},
 			saying = {},
@@ -2139,11 +2228,23 @@ tern.block.define("tree", {
 			local n = state.byId[val]
 			if n then
 				if n.session and n.session.hasLivePane then
-					answerAgentAsk(state, n, "pick", tern.json.array())
+					answerAgentAsk(state, n, "pick", tern.json.array(), tern.json.array())
 					launchSession(state, n, "auto", cx, windowKey)
 				else
 					offerAgentTabs(state, n, "pick", cx, windowKey)
 				end
+			end
+		elseif action == "launch_here" then
+			-- Chosen from a menu that already offered the other places to start one.
+			local n = state.byId[val]
+			if n then
+				launchSession(state, n, "auto", cx, windowKey)
+			end
+		elseif action == "launch_on" then
+			local id, machine = string.match(val, "^([^:]+):(.+)$")
+			local n = id and state.byId[id] or nil
+			if n and machine then
+				launchOn(state, n, machine, cx)
 			end
 		elseif action == "agent_menu" then
 			local n = state.byId[val]

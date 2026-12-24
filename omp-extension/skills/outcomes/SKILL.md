@@ -256,8 +256,15 @@ with each, or tell the user. `outcomes state STEP_ID` prints the current one.
 
 The tree reaches the other machine through the project's repository:
 `outcomes project push` here, under the rules in "Where the tree lives", and
-`outcomes project init` there. Then tell the user to open an agent on the step
-from the Outcomes pane on that machine. Opening it (or `outcomes launch`) first
+`outcomes project init` there. Then the user chooses the machine. Where Tether
+joins their machines, the step's Open agent menu lists the others, each with
+what Tether says about it now or why it cannot take the work; `outcomes machines`
+and `outcomes launch STEP_ID --on MACHINE` do the same from a terminal, so run
+the launch when the user names the machine. It starts a new agent there, which
+takes the step up before its first turn. Nothing is sent while the step or its
+commit is not on the remote, and it never pushes the tree for you. Without
+Tether, tell the user to open an agent on the step from the Outcomes pane on
+that machine. Opening it (or `outcomes launch`) first
 does what `outcomes take STEP_ID` does: it brings in the tree, clones a
 repository that is missing and puts the step's checkout at the recorded commit.
 When something is in the way it says what and opens nothing;

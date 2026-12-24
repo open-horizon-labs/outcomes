@@ -11,7 +11,7 @@ import json
 import os
 import tempfile
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from .copies import TREE_REF, origin_address, saved_copy
 from .public import new_text, public_file
@@ -309,13 +309,21 @@ def written_origin(store_dir: Path) -> str:
     return _git(store_dir, "config", "--get", "remote.origin.url", check=False)
 
 
-def as_published(store_dir: Path, path: str) -> bool:
-    """Whether the remote, as last fetched, has this file as a push from here would publish it."""
-    local = public_file(path, (store_dir / path).read_bytes())
+def _step_content(path: str, content: bytes) -> Dict[str, Any]:
+    """A step as published, without which chats it points at: what someone taking it up needs."""
+    step = json.loads(public_file(path, content) or b"{}")
+    step.pop("updatedAt", None)  # pointing at a chat moves it too
+    step["refs"] = [ref for ref in step.get("refs") or [] if not ref.startswith("chat:")]
+    return step
+
+
+def step_is_published(store_dir: Path, step_id: str) -> bool:
+    """Whether the remote, as last fetched, has the step's content as it is here."""
+    path = f"nodes/{step_id}.json"
     for ref in (_REMOTE_REF, _REMOTE_REF + "-legacy"):
         theirs = _blob(store_dir, ref, path)
         if theirs is not None:
-            return public_file(path, theirs) == local
+            return _step_content(path, theirs) == _step_content(path, (store_dir / path).read_bytes())
     return False
 
 

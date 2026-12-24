@@ -40,7 +40,7 @@ class Member:
         self.name = name
         self.requests: List[Tuple[str, str]] = []
         self.posted: List[Tuple[Dict[str, str], Any]] = []
-        self.starts: Tuple[int, Any] = (200, {"id": f"chat-{name}", "peer": name})
+        self.starts: Tuple[int, Any] = (200, {"id": "0a1b2c3d4e5f", "peer": name})
         self.answers: Dict[str, Any] = {
             "/accounts": {"peer": name, **signed_in(anthropic="local", openai_codex="broker", minimax_code="missing")},
             "/restart": {"pending": False, "chats": 0, "blockers": []},
@@ -274,22 +274,36 @@ class LaunchOn(unittest.TestCase):
     def test_a_good_start_posts_once_to_that_computer_and_points_the_step_at_the_chat(self) -> None:
         self.leave()
         code, said = self.launch()
-        self.assertEqual((code, said), (0, {"ok": True, "chat": "chat-server", "machine": "server", "problems": []}))
+        self.assertEqual((code, said), (0, {"ok": True, "chat": "0a1b2c3d4e5f", "machine": "server", "problems": []}))
         self.assertEqual(self.laptop.posted, [])
         [(headers, body)] = self.server.posted
         self.assertEqual(body, {"kind": "blank", "runtime": "omp", "text":
                                 f"[outcome:{self.step} {APP}]\nThis chat was opened to continue the step “Filters restore”."})
         # Tether refuses a POST that says it comes from a web page.
         self.assertFalse({h.lower() for h in headers} & {"origin", "sec-fetch-site"})
-        self.assertEqual(self.refs(), ["chat:chat-server"])
+        self.assertEqual(self.refs(), ["chat:0a1b2c3d4e5f"])
+
+    def test_a_second_start_right_after_the_first_goes_through(self) -> None:
+        self.leave()
+        self.assertEqual(self.launch()[0], 0)
+        # The first start pointed the step at its chat, here only: that is not work to push.
+        self.server.starts = (200, {"id": "9f9f9f9f9f9f", "peer": "server"})
+        code, said = self.launch()
+        self.assertEqual((code, said["problems"]), (0, []), said)
+        self.assertEqual(len(self.server.posted), 2)
+        self.assertEqual(self.refs(), ["chat:0a1b2c3d4e5f", "chat:9f9f9f9f9f9f"])
+        # A reference that is part of the step's content still has to be published first.
+        self.one.ok("ref", self.step, "concept:filters", cwd=self.app)
+        code, said = self.launch()
+        self.assertEqual((code, len(self.server.posted)), (3, 2), said)
 
     def test_a_chat_started_somewhere_else_is_reported_and_still_recorded(self) -> None:
         self.leave()
-        self.server.starts = (200, {"id": "chat-9", "peer": "laptop"})
+        self.server.starts = (200, {"id": "9f9f9f9f9f9f", "peer": "laptop"})
         code, said = self.launch()
-        self.assertEqual((code, said["ok"], said["chat"], said["machine"]), (3, False, "chat-9", "laptop"), said)
+        self.assertEqual((code, said["ok"], said["chat"], said["machine"]), (3, False, "9f9f9f9f9f9f", "laptop"), said)
         self.assertEqual(said["problems"], ["The chat was started on laptop, not on server."])
-        self.assertEqual(self.refs(), ["chat:chat-9"])
+        self.assertEqual(self.refs(), ["chat:9f9f9f9f9f9f"])
 
     def test_a_computer_that_fails_to_start_the_chat_leaves_no_reference(self) -> None:
         self.leave()

@@ -272,12 +272,29 @@ end
 
 -- Menu rows for a step's agent. A step with no agent of its own can use an agent
 -- tab already open in this window (`tabs`, from the service) or start one.
-local function agentRows(n: any, tabs: { any }): { any }
+-- The owner's other computers: one that cannot take the work is shown with its reason.
+local function addMachineRows(rows: { any }, machines: { any })
+	if #machines == 0 then
+		return
+	end
+	table.insert(rows, "-")
+	for _, m in machines do
+		table.insert(rows, {
+			id = "on:" .. m.name,
+			label = "On " .. m.name .. (if m.canTake then " · " else " — ") .. m.line,
+			disabled = not m.canTake,
+		})
+	end
+end
+
+local function agentRows(n: any, tabs: { any }, machines: { any }): { any }
 	if n.hasLivePane or #tabs == 0 then
-		return {
+		local rows: { any } = {
 			{ id = "launch", label = agentActionLabel(n) },
 			{ id = "launch_new", label = "Start new agent session" },
 		}
+		addMachineRows(rows, machines)
+		return rows
 	end
 	local titleCount: { [string]: number } = {}
 	for _, t in tabs do
@@ -308,12 +325,14 @@ local function agentRows(n: any, tabs: { any }): { any }
 		table.insert(rows, { id = "launch_resume", label = "Resume this step's agent" })
 	end
 	table.insert(rows, { id = "launch_new", label = "Start a new agent" })
+	addMachineRows(rows, machines)
 	return rows
 end
 
-local function openNodeMenu(ui: PaneUI, anchorKey: string, n: any, coords: { x: number, y: number }?, tabs: { any })
+local function openNodeMenu(ui: PaneUI, anchorKey: string, n: any, coords: { x: number, y: number }?, tabs: { any },
+	machines: { any })
 	st.pendingMenuNode = n
-	local rows = agentRows(n, tabs)
+	local rows = agentRows(n, tabs, machines)
 	table.insert(rows, "-")
 	table.insert(rows, { id = "dissent", label = "Dissent in new session" })
 	table.insert(rows, { id = "review", label = "Review in new session" })
@@ -362,11 +381,12 @@ local function answerAgentAsk(ui: PaneUI)
 	end
 	st.agentAsk = nil
 	local tabs: { any } = choice.tabs or {}
+	local machines: { any } = choice.machines or {}
 	if ask.kind == "menu" then
-		openNodeMenu(ui, ask.anchor, ask.node, ask.coords, tabs)
-	elseif #tabs > 0 then
+		openNodeMenu(ui, ask.anchor, ask.node, ask.coords, tabs, machines)
+	elseif #tabs > 0 or #machines > 0 then
 		st.pendingMenuNode = ask.node
-		ui.menu(ask.anchor, agentRows(ask.node, tabs), ask.coords)
+		ui.menu(ask.anchor, agentRows(ask.node, tabs, machines), ask.coords)
 	end
 end
 
@@ -381,9 +401,13 @@ local function handleMenuChoice(ui: PaneUI, choice: string)
 		return
 	end
 	if choice == "launch" then
-		askAgent(ui, "pick", n, "shell/menu-host", nil)
+		if n.disposition ~= "rejected" and not isProposed(n) then
+			ui.send("svc", "launch_here", n.id)
+		end
 	elseif choice == "launch_new" or choice == "launch_resume" then
 		ui.send("svc", choice, n.id)
+	elseif string.sub(choice, 1, 3) == "on:" then
+		ui.send("svc", "launch_on", n.id .. ":" .. string.sub(choice, 4))
 	elseif string.sub(choice, 1, 4) == "use:" then
 		ui.send("svc", "attach", n.id .. ":" .. string.sub(choice, 5))
 	elseif choice == "dissent" or choice == "review" or choice == "salvage" then
@@ -1612,15 +1636,18 @@ local function renderTree(ui: PaneUI)
 		if refused then
 			local box = kit.el(shell, "refused", "div", { class = "oc-refused" })
 			local what = if refused.check then refused.check .. " on “" .. refused.title .. "”" else "“" .. refused.title .. "”"
-			kit.el(box, "t", "strong", { text = what .. " was not opened. This computer is not ready for the step:" })
+			local heading = refused.heading or (what .. " was not opened. This computer is not ready for the step:")
+			kit.el(box, "t", "strong", { text = heading })
 			for i, problem in refused.problems do
 				kit.el(box, "p-" .. tostring(i), "p", { class = "oc-refused-why", text = problem })
 			end
 			local foot = kit.el(box, "foot", "div", { class = "oc-refused-foot" })
-			local hint = if refused.check
-				then "Sort these out, then run " .. refused.check .. " again."
-				else "`outcomes launch " .. refused.id .. " --anyway` starts an agent regardless."
-			kit.el(foot, "hint", "span", { text = hint })
+			if not refused.heading then
+				local hint = if refused.check
+					then "Sort these out, then run " .. refused.check .. " again."
+					else "`outcomes launch " .. refused.id .. " --anyway` starts an agent regardless."
+				kit.el(foot, "hint", "span", { text = hint })
+			end
 			kit.el(foot, "x", "button", {
 				class = "oc-btn oc-btn-ghost oc-btn-sm",
 				text = "Dismiss",

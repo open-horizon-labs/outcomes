@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 from . import refs
 from .hydration import WorktreeRegistry
-from .project import as_published, written_origin
+from .project import step_is_published, written_origin
 from .readers import ask_each, member_url, swarm_members
 from .stateofplay import bring_tree, not_on_remote
 from .store import OutcomeError, OutcomeStore, _scrub_secret_url
@@ -139,7 +139,7 @@ def launch_on(store: OutcomeStore, step_id: str, machine: str, *, registry: Work
                        "A project's outcomes are published with `outcomes project push`."])
     node = store.get_node(step_id)
     problems: List[str] = []
-    if not as_published(store.root, f"nodes/{step_id}.json"):
+    if not step_is_published(store.root, step_id):
         problems.append("This step has changes here that the remote does not have, so the other computer would not "
                         "see them. Run `outcomes project push`, then try again.")
     problems += not_on_remote(node, registry=registry, worktrees_root=worktrees_root, repos_root=repos_root)
