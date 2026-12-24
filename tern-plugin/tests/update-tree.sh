@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # "Update tree" asks a step's agent to record what its session did. With no agent on the
-# step it is only in the menu, and choosing it says why nothing was asked. With an agent it
+# step nothing offers it. With an agent it is in the step's menu and
 # sits beside the agent: pressed, it is marked as asked and the step says it is waiting, until the
 # agent is told, in the words a typed /outcomes request uses.
 set -euo pipefail
@@ -63,20 +63,24 @@ ctl plugins load "$plugin" > /dev/null
 ctl plugins run plugin.outcomes.open > /dev/null
 await shown .oc-btn-primary
 
-# No agent is on the step: nothing beside it to press. The menu row asks, is refused and says why.
+# No agent is on the step: there is nobody to ask, so nothing offers to, beside it or in its menu.
 ! shown .oc-update-tree
 ctl click .oc-btn-icon > /dev/null
-await says '.pop button.mi' 'Update tree'
-row=$(ctl tree '.pop button.mi' | jq -er '[.nodes[].text] | index("Update tree") + 1')
-ctl click ".pop button.mi:nth-of-type($row)" > /dev/null
-await says .toast.warn 'Tree update not requested'
-grep -qE "(^| )update $id --source tern\$" "$sandbox/cli.log"
+await says '.pop button.mi' 'Archive step'
+! says '.pop button.mi' 'Update tree'
+! says '.pop button.mi' 'Wrap up'
+ctl key Escape > /dev/null
+await eval '! shown .pop'
 [[ $(request) == none ]]
-! shown .oc-request
 
-# An agent is on the step: the control sits beside it, ahead of the three checks.
+# An agent is on the step: the control sits beside it, ahead of the three checks, and the menu has it too.
 touch "$sandbox/agent"
 await shown .oc-update-tree
+ctl click '.oc-btn-subtle.oc-btn-icon' > /dev/null
+await says '.pop button.mi' 'Update tree'
+says '.pop button.mi' 'Wrap up'
+ctl key Escape > /dev/null
+await eval '! shown .pop'
 ctl tree '.oc-session-checks > button' | jq -e '[.nodes[].text] == ["Update tree", "Dissent", "Review", "Salvage"]' > /dev/null
 ! shown .oc-update-asked
 before=$(ctl tree .oc-update-tree | jq -c '.nodes[0].rect')

@@ -104,10 +104,17 @@ fi
 
 # A Dissent tab gets the same preparation: refused the same way, and not opened.
 ctl click .oc-btn-icon
-# Found by what it says: the rows above it differ with what this computer has.
-await says '.pop > .mi' 'Dissent in new session'
-row=$(ctl tree '.pop > .mi' | jq -er '[.nodes[].text] | index("Dissent in new session") + 1')
-ctl click ".pop > .mi:nth-of-type($row)"
+# The checks are the step menu's second menu; each row is found by what it says.
+# A menu just replaced is still fading: the one with this row must be the only one up.
+only_menu_with() { ctl tree .pop | jq -e --arg text "$1" '.count == 1 and (.nodes[0].text | contains($text))' > /dev/null; }
+pick() {
+    local row
+    await only_menu_with "$1"
+    row=$(ctl tree '.pop button.mi' | jq -er --arg text "$1" '[.nodes[].text] | index($text) + 1')
+    ctl click ".pop button.mi:nth-of-type($row)"
+}
+pick 'Check in new session…'
+pick 'Dissent'
 dissent() { says .oc-refused 'Dissent on'; }
 await dissent
 says .oc-refused-foot 'run Dissent again'

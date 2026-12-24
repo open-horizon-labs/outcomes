@@ -21,11 +21,16 @@ local st = {
 	looseOpen = false,
 	composer = nil :: { mode: string, targetId: string, title: string, draft: string }?,
 	pendingMenuNode = nil :: any,
+	-- Where a step's menu was opened, for the second menus it leads to and the way back.
+	stepMenu = nil :: { anchor: string, coords: { x: number, y: number }? }?,
+	-- A menu to open once the service has answered (`model.menuTick` past `after`). One opened
+	-- inside another menu's answer is shown and never answers: the host has it cancelled already.
+	nextMenu = nil :: { kind: "step" | "checks", node: any, after: number }?,
 	-- A step's agent button or menu waiting for the service to say which agent tabs
 	-- this window has (`model.agentChoice`, newer than `after`).
 	agentAsk = nil :: { kind: string, node: any, anchor: string, coords: { x: number, y: number }?, after: number,
 		machinesAfter: number }?,
-	-- The step menu while it is up: drawn again as the other computers answer
+	-- The agents and machines menu while it is up: drawn again as the other computers answer
 	-- (`model.machines`, newer than `after`). `shown` is what it says of them now,
 	-- `replaced` how many cancellations of earlier drawings are still to arrive.
 	openMenu = nil :: { node: any, anchor: string, coords: { x: number, y: number }?, tabs: { any }, after: number,
@@ -359,28 +364,58 @@ local function agentRows(n: any, tabs: { any }): { any }
 	return rows
 end
 
-local function openNodeMenu(ui: PaneUI, anchorKey: string, n: any, coords: { x: number, y: number }?, tabs: { any },
+-- The second menus a step's menu leads to. Each ends with the way back.
+local BACK = { id = "back", label = "Back" }
+
+local function openAgentMenu(ui: PaneUI, anchorKey: string, n: any, coords: { x: number, y: number }?, tabs: { any },
 	machines: { any })
 	st.pendingMenuNode = n
 	local rows = agentRows(n, tabs)
 	addMachineRows(rows, machines)
 	table.insert(rows, "-")
-	table.insert(rows, { id = "dissent", label = "Dissent in new session" })
-	table.insert(rows, { id = "review", label = "Review in new session" })
-	table.insert(rows, { id = "salvage", label = "Salvage in new session" })
-	table.insert(rows, "-")
-	table.insert(rows, { id = "nest", label = "Add sub-step" })
+	table.insert(rows, BACK)
+	ui.menu(anchorKey, rows, coords)
+end
+
+local function openCheckMenu(ui: PaneUI, anchorKey: string, n: any, coords: { x: number, y: number }?)
+	st.pendingMenuNode = n
+	ui.menu(anchorKey, {
+		{ id = "dissent", label = "Dissent" },
+		{ id = "review", label = "Review" },
+		{ id = "salvage", label = "Salvage" },
+		"-",
+		BACK,
+	}, coords)
+end
+
+-- A step's menu: what is done to the step itself, few enough rows to take in at a glance.
+-- Its agents and its checks each have a second menu, so opening this one asks nothing of
+-- the service or of another machine.
+local function openStepMenu(ui: PaneUI, anchorKey: string, n: any, coords: { x: number, y: number }?)
+	if n.disposition == "rejected" then
+		return
+	end
+	st.pendingMenuNode = n
+	st.openMenu = nil
+	st.stepMenu = { anchor = anchorKey, coords = coords }
+	local rows: { any } = {
+		{ id = "copy_id", label = "Copy step id" },
+		{ id = "nest", label = "Add sub-step" },
+	}
 	if n.needsAttention and not n.isDone then
 		table.insert(rows, { id = "decide", label = "Record decision" })
 	end
 	table.insert(rows, "-")
-	table.insert(rows, {
-		id = "pause",
-		label = (n.status == "paused") and "Resume step" or "Pause step",
-	})
-	if not n.isDone then
+	table.insert(rows, { id = "agents", label = "Choose agent or machine…" })
+	table.insert(rows, { id = "checks", label = "Check in new session…" })
+	table.insert(rows, "-")
+	-- Both ask the step's agent: with none on the step there is nobody to ask.
+	if not n.isDone and (n.hasLivePane or #n.workers > 0) then
 		table.insert(rows, { id = "update_tree", label = "Update tree" })
 		table.insert(rows, { id = "wrap_up", label = "Wrap up" })
+	end
+	table.insert(rows, { id = "pause", label = if n.status == "paused" then "Resume step" else "Pause step" })
+	if not n.isDone then
 		table.insert(rows, { id = "done", label = "Mark done" })
 	end
 	table.insert(rows, { id = "archive", label = "Archive step", destructive = true })
@@ -390,8 +425,27 @@ end
 -- The agent button of a step that has an agent acts at once. Otherwise the service is
 -- asked which agent tabs this window has, and `answerAgentAsk` opens the menu when it
 -- answers:
+-- A menu chosen from another menu: asked for now, opened by `drawNextMenu`.
+local function openNext(ui: PaneUI, kind: "step" | "checks", n: any)
+	st.nextMenu = { kind = kind, node = n, after = (model and model.menuTick) or 0 }
+	ui.send("svc", "menu_next", n.id)
+end
+
+local function drawNextMenu(ui: PaneUI)
+	local next, from = st.nextMenu, st.stepMenu
+	if not next or not from or not model or (model.menuTick or 0) <= next.after then
+		return
+	end
+	st.nextMenu = nil
+	if next.kind == "checks" then
+		openCheckMenu(ui, from.anchor, next.node, from.coords)
+	else
+		openStepMenu(ui, from.anchor, next.node, from.coords)
+	end
+end
+
 -- "pick" (the agent button) offers the tabs, or starts an agent when there are none;
--- "menu" is the step's whole menu with the tabs in it.
+-- "menu" is the step menu's second menu: the tabs, then the owner's other machines.
 local function askAgent(ui: PaneUI, kind: "pick" | "menu", n: any, anchorKey: string, coords: { x: number, y: number }?)
 	if n.disposition == "rejected" or (kind == "pick" and isProposed(n)) then
 		return
@@ -425,7 +479,7 @@ local function answerAgentAsk(ui: PaneUI)
 	end
 end
 
--- The step menu, drawn when its tabs are known and again as the other computers answer.
+-- The agents and machines menu, drawn when its tabs are known and again as the other computers answer.
 local function drawOpenMenu(ui: PaneUI)
 	local open = st.openMenu
 	if not open then
@@ -442,7 +496,7 @@ local function drawOpenMenu(ui: PaneUI)
 			open.replaced += 1
 		end
 		open.shown = shown
-		openNodeMenu(ui, open.anchor, open.node, open.coords, open.tabs, machines)
+		openAgentMenu(ui, open.anchor, open.node, open.coords, open.tabs, machines)
 	end
 end
 
@@ -463,7 +517,16 @@ local function handleMenuChoice(ui: PaneUI, choice: string)
 	if not n or choice == "" then
 		return
 	end
-	if choice == "launch" then
+	local from = st.stepMenu
+	if choice == "agents" and from then
+		askAgent(ui, "menu", n, from.anchor, from.coords)
+	elseif choice == "checks" and from then
+		openNext(ui, "checks", n)
+	elseif choice == "back" and from then
+		openNext(ui, "step", n)
+	elseif choice == "copy_id" then
+		ui.send("svc", "copy_id", n.id)
+	elseif choice == "launch" then
 		askAgent(ui, "pick", n, "shell/menu-host", nil)
 	elseif choice == "launch_new" or choice == "launch_resume" then
 		ui.send("svc", choice, n.id)
@@ -993,7 +1056,7 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 		swipe = { right = "zoom", left = "agent" },
 		on = {
 			contextmenu = function(u, ev)
-				askAgent(u, "menu", n, "shell/menu-host", { x = ev.clientX, y = ev.clientY })
+				openStepMenu(u, "shell/menu-host", n, { x = ev.clientX, y = ev.clientY })
 			end,
 			swipe = function(u, ev, rowNode)
 				local val = ev.value or ""
@@ -1410,7 +1473,7 @@ local function renderFocusCard(parent: any, n: any, ui: PaneUI)
 			["aria-label"] = "More actions",
 			on = {
 				click = function(u, _ev, btnNode)
-					askAgent(u, "menu", n, btnNode.key, nil)
+					openStepMenu(u, btnNode.key, n, nil)
 				end,
 			},
 		})
@@ -1931,6 +1994,7 @@ return {
 		renderTree(ui)
 		answerAgentAsk(ui)
 		drawOpenMenu(ui)
+		drawNextMenu(ui)
 	end,
 
 	event = function(ui: PaneUI, ev: PaneEvent)

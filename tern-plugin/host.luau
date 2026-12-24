@@ -108,6 +108,8 @@ type State = {
 	tetherOnline: boolean,
 	-- Why to want Tether and whom to ask, where it is not set up on this computer; empty where it is.
 	tetherHelp: { string },
+	-- Counts the pane's requests to open a menu from another menu.
+	menuTick: number,
 	nodes: { OutcomeNode },
 	byId: { [string]: OutcomeNode },
 	childrenByParent: { [string]: { OutcomeNode } },
@@ -952,6 +954,7 @@ local function buildModel(state: State): any
 		here = state.here,
 		storeName = state.storeName,
 		tetherOnline = state.tetherOnline,
+		menuTick = state.menuTick,
 		peerLimits = state.peerLimits,
 		copyProblem = state.copyProblem or "",
 		busyId = state.busyId or "",
@@ -2150,6 +2153,7 @@ tern.block.define("tree", {
 			here = "",
 			tetherOnline = false,
 			tetherHelp = {},
+			menuTick = 0,
 			nodes = {},
 			byId = {},
 			childrenByParent = {},
@@ -2392,6 +2396,16 @@ tern.block.define("tree", {
 			local n = state.byId[val]
 			if n then
 				askAgentToRun(state, n, "update", cx)
+			end
+		elseif action == "menu_next" then
+			-- A second menu is opened on this answer, not in the answer to the first.
+			state.menuTick += 1
+			cx:render()
+		elseif action == "copy_id" then
+			-- What a command or an agent is given to name this step.
+			if state.byId[val] then
+				cx:copy(val)
+				cx:toast("info", "Copied step id", val)
 			end
 		elseif action == "toggle_pause" then
 			local n = state.byId[val]

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Where Tether is not set up there are no other machines to list. The step's menu says so in
-# one row, without asking the CLI about machines; choosing it shows what Tether gives and
+# Where Tether is not set up there are no other machines to list. The step's menu for agents
+# and machines says so in one row, without asking the CLI about machines; choosing it shows what Tether gives and
 # whom to ask for it, and that goes away when dismissed.
 set -euo pipefail
 plugin=$(cd "$(dirname "$0")/../.." && pwd)
@@ -47,7 +47,13 @@ ctl plugins run plugin.outcomes.open > /dev/null
 await shown .oc-btn-primary
 
 ctl click .oc-btn-icon > /dev/null
-await says .pop 'Other machines need Tether · How to get it'
+await says .pop 'Choose agent or machine…'
+row=$(ctl tree '.pop button.mi' | jq -er '[.nodes[].text] | index("Choose agent or machine…") + 1')
+ctl click ".pop button.mi:nth-of-type($row)" > /dev/null
+# The menu it takes the place of is still fading when the second one is drawn.
+second_menu() { ctl tree .pop | jq -e '.count == 1 and (.nodes[0].text | contains("Back"))' > /dev/null; }
+await second_menu
+says .pop 'Other machines need Tether · How to get it'
 ! says .pop 'On '
 ! grep -qE '(^| )machines( |$)' "$sandbox/cli.log"
 ! shown .oc-notice

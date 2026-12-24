@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Open agent starts here at once, asking no Tether. The step's menu beside it also lists the
-# owner's other computers: asked about when it opens, then one that can take the step and
+# owner's other computers, in its second menu: asked about when that opens, then one that can take the step and
 # one that cannot with its reason. Choosing the first starts a new agent there.
 set -euo pipefail
 plugin=$(cd "$(dirname "$0")/../.." && pwd)
@@ -127,6 +127,27 @@ await() {
 }
 text() { ctl tree "$1" | jq -r '[.nodes[].text // empty] | join(" | ")'; }
 says() { text "$1" | grep -qF "$2"; }
+# The step's menu, then the second menu its agents and machines are in.
+# A menu just put away or replaced is still fading: the one with this row must be the only one up.
+only_menu_with() { ctl tree .pop | jq -e --arg text "$1" '.count == 1 and (.nodes[0].text | contains($text))' > /dev/null; }
+pick() {
+    local row
+    await only_menu_with "$1"
+    row=$(ctl tree '.pop button.mi' | jq -er --arg text "$1" '[.nodes[].text] | index($text) + 1')
+    ctl click ".pop button.mi:nth-of-type($row)" > /dev/null
+}
+machines_menu() {
+    ctl click .oc-btn-icon > /dev/null
+    pick 'Choose agent or machine…'
+    await only_menu_with Back
+}
+# A machine's row, by how it starts: the menu is drawn again as each machine answers.
+pick_on() {
+    local row
+    await only_menu_with "$1"
+    row=$(ctl tree '.pop button.mi' | jq -er --arg text "$1" '[.nodes[].text] | map(startswith($text)) | index(true) + 1')
+    ctl click ".pop button.mi:nth-of-type($row)" > /dev/null
+}
 touch "$sandbox/silent"
 ctl plugins load "$plugin" > /dev/null
 ctl plugins run plugin.outcomes.open > /dev/null
@@ -141,9 +162,14 @@ await test -s "$sandbox/opened"
 ! grep -qE '/accounts|/restart|/usage' "$sandbox/asked"
 rm "$sandbox/silent"
 
-# The menu beside it: this computer's rows first, then each other one as it answers.
+# The menu beside it asks no machine. Its second menu does: this computer's rows first, then
+# each other one as it answers.
 touch "$sandbox/hold"
 ctl click .oc-btn-icon > /dev/null
+await says .pop 'Choose agent or machine…'
+ctl wait 300 > /dev/null
+! grep -qE '(^| )machines( |$)' "$sandbox/cli.log"
+pick 'Choose agent or machine…'
 await says .pop 'On server — asking…'
 await says .pop 'On attic — No model provider is signed in there.'
 says .pop 'On server — asking…'
@@ -161,16 +187,16 @@ fi
 ctl key Escape > /dev/null
 ! shown .pop
 touch "$sandbox/hold"
-ctl click .oc-btn-icon > /dev/null
+machines_menu
 await says .pop 'On server — asking…'
 ctl key Escape > /dev/null
 rm "$sandbox/hold"
 for _ in {1..10}; do ctl wait 100 > /dev/null; sleep 0.1; done
 ! shown .pop
 
-ctl click .oc-btn-icon > /dev/null
+machines_menu
 await says .pop 'On server · anthropic 67% left'
-ctl click '.pop button.mi:nth-of-type(5)' > /dev/null
+pick_on 'On server · anthropic 67% left'
 await test -s "$sandbox/posted"
 await says .toast 'Started new agent on server'
 [[ $(wc -l < "$sandbox/posted") -eq 1 ]]
@@ -184,9 +210,9 @@ says .oc-ref 'working'
 
 # A start that fails without saying how stays in the pane, where it can be read.
 touch "$sandbox/break"
-ctl click .oc-btn-icon > /dev/null
+machines_menu
 await says .pop 'On server · anthropic 67% left'
-ctl click '.pop button.mi:nth-of-type(5)' > /dev/null
+pick_on 'On server · anthropic 67% left'
 await says .oc-notice 'the start fell over'
 says .oc-notice 'It is not known whether an agent was started on server for “Restore filters”:'
 rm "$sandbox/break"
@@ -197,9 +223,9 @@ await ctl click .oc-nav-back
 await says .oc-row 'Second step'
 ctl click '.oc-branch:last-child .oc-row' > /dev/null
 await says .oc-card-title 'Second step'
-ctl click .oc-btn-icon > /dev/null
+machines_menu
 await says .pop 'On server · anthropic 67% left'
-ctl click '.pop button.mi:nth-of-type(5)' > /dev/null
+pick_on 'On server · anthropic 67% left'
 await says .oc-notice 'No agent was started on server for “Second step”:'
 says .oc-notice 'the start fell over'
 echo ok
