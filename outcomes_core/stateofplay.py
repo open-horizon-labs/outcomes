@@ -153,11 +153,12 @@ def code_line(node: Dict[str, Any], registry: WorktreeRegistry, worktrees_root: 
         checkout = checkout_of(registry, worktrees_root, node["id"], str(name))
         head = _rev(checkout, "HEAD") if checkout else ""
         if head != commit:
-            apart.append(f"{name} is at {head[:12]}" if head else f"{name} has no checkout here")
+            past = ", past it" if head and _within(checkout, commit, head) else ""
+            apart.append(f"{name} is at {head[:12]}{past}" if head else f"{name} has no checkout here")
     if not apart:
         return ""
-    return (f"**This computer's code is not at the recorded commit:** {', '.join(apart)}. "
-            f"`outcomes take {node['id']}` brings it there, or says why it cannot.")
+    return (f"This machine's code is not at the recorded commit: {', '.join(apart)}. "
+            f"`outcomes take {node['id']}` says what to do.")
 
 
 # -- Taking a step up ---------------------------------------------------------------

@@ -136,9 +136,26 @@ def state_of_play_lines(state: Dict[str, Any]) -> List[str]:
     lines = [f"- **Where it stands:** {state.get('stands', '')}", f"- **Next:** {state.get('next', '')}"]
     if state.get("blocker"):
         lines.append(f"- **Waits on:** {state['blocker']}")
-    lines += [f"- **Code:** `{w.get('repo')}` on `{w.get('branch')}` at `{w.get('commit')}`" for w in state.get("work") or []]
-    lines.append(f"- Recorded {state.get('at', '')}")
+    lines += [f"- **Code:** `{w.get('repo')}` on `{w.get('branch')}` at `{str(w.get('commit') or '')[:12]}`"
+              for w in state.get("work") or []]
+    at = str(state.get("at") or "")
+    age = age_of(at)
+    lines.append(f"- **Recorded:** {age} ({at})" if age else f"- **Recorded:** {at}")
     return lines
+
+
+def age_of(stamp: str) -> str:
+    """How long ago a `utc_now` stamp was, in words; "" when it is not one."""
+    try:
+        then = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return ""
+    seconds = (datetime.now(timezone.utc) - then).total_seconds()
+    for size, unit in ((86400, "day"), (3600, "hour"), (60, "minute")):
+        if seconds >= size:
+            count = int(seconds // size)
+            return f"{count} {unit}{'' if count == 1 else 's'} ago"
+    return "just now"
 
 
 def can_receive_work(node: Dict[str, Any]) -> bool:
@@ -444,9 +461,10 @@ class OutcomeStore:
 
     def read_pack(self, outcome_id: str) -> str:
         with self._lock:
-            self._read_node(outcome_id)
+            node = self._read_node(outcome_id)
             pack_path = self.root / "packs" / outcome_id / "general.md"
-            if not pack_path.is_file():
+            # A state of play says how old it is, which a stored copy cannot keep true.
+            if node.get("stateOfPlay") or not pack_path.is_file():
                 return self._render_pack_markdown(outcome_id)
             return pack_path.read_text(encoding="utf-8")
 

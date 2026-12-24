@@ -943,24 +943,33 @@ def hydrate_outcome(
     reach_paths: Dict[str, Path] = {}
     warnings: List[str] = []
     skills_linked: List[str] = []
+    failed: List[str] = []
+    primary_failed = ""
 
     for repo in repos:
         name = repo["name"]
         role = repo.get("role", "reach")
-        recorded_branch, commit = recorded_work(outcome, name)
-        branch = recorded_branch or repo.get("branch") or f"outcome/{oid}"
-        existing = registry.resolve(oid, host, name)
-        if existing and existing.is_dir():
-            wt_path = existing
-        else:
-            base = Path(repo["localPath"]).expanduser().resolve() if repo.get("localPath") else (r_root / name)
-            target = wt_root / oid / name
-            wt_path, wt_warning = _ensure_worktree(base, target, branch, backend=backend, commit=commit)
-            if wt_warning:
-                warnings.append(wt_warning)
-            # Only bind dedicated worktrees (or existing repo paths) so orphan matching works
-            if wt_path != base or _has_git_head(base):
-                registry.bind(oid, host, name, wt_path)
+        # One repository that cannot be had does not stop the others being made ready.
+        try:
+            recorded_branch, commit = recorded_work(outcome, name)
+            branch = recorded_branch or repo.get("branch") or f"outcome/{oid}"
+            existing = registry.resolve(oid, host, name)
+            if existing and existing.is_dir():
+                wt_path = existing
+            else:
+                base = Path(repo["localPath"]).expanduser().resolve() if repo.get("localPath") else (r_root / name)
+                target = wt_root / oid / name
+                wt_path, wt_warning = _ensure_worktree(base, target, branch, backend=backend, commit=commit)
+                if wt_warning:
+                    warnings.append(wt_warning)
+                # Only bind dedicated worktrees (or existing repo paths) so orphan matching works
+                if wt_path != base or _has_git_head(base):
+                    registry.bind(oid, host, name, wt_path)
+        except HydrationError as exc:
+            failed.append(f"{name}: {exc}")
+            if role == "primary":
+                primary_failed = name
+            continue
 
         linked, sw = _link_skills(wt_path, repo.get("skills") or [], s_root)
         skills_linked.extend(linked)
@@ -984,8 +993,13 @@ def hydrate_outcome(
             reach_paths[name] = wt_path
 
     if primary_path is None:
+        if not reach_paths:
+            raise HydrationError(" ".join(failed))
         first_name = next(iter(reach_paths))
         primary_path = reach_paths.pop(first_name)
+        if primary_failed:
+            warnings.append(f"{primary_failed} could not be checked out here, so the agent starts in {primary_path} instead.")
+    warnings = failed + warnings
 
     return HydrationResult(
         outcome_id=oid,

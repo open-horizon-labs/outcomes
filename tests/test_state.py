@@ -183,9 +183,15 @@ class TwoComputers(unittest.TestCase):
         self.assertEqual(two.git(checkout, "rev-parse", "HEAD"), mine)
         self.assertEqual((checkout / "draft").read_text(encoding="utf-8"), "unsaved")
         pack = two.ok("pack", self.step, cwd=app)
-        section = pack[pack.index("## State of play"):]
-        self.assertIn(f"not at the recorded commit:** lib is at {mine[:12]}", section)
-        self.assertIn(commit, section)
+        # The section belongs to the current step: nothing else comes between them.
+        before, section = pack.split("## State of play\n")
+        self.assertIn("(CURRENT STEP)", before.rsplit("\n## ", 1)[-1])
+        section = section.split("\n## ")[0]
+        self.assertIn(f"not at the recorded commit: lib is at {mine[:12]}, past it", section)
+        for line in ("**Where it stands:** work done", "**Next:** carry on", "**Recorded:** just now",
+                     f"`lib` on `{self.branch}` at `{commit[:12]}`"):
+            self.assertIn(line, section)
+        self.assertNotIn(commit, section)
 
     def test_work_that_went_two_ways_is_reported_and_the_branch_is_not_touched(self) -> None:
         self.leave("work")
@@ -223,13 +229,27 @@ class TwoComputers(unittest.TestCase):
         for private in ("host-one", str(self.root), "session-private-1"):
             self.assertNotIn(private, published)
 
-    def test_a_step_with_nothing_recorded_still_launches_when_a_repository_cannot_be_had(self) -> None:
-        step = json.loads(self.one.ok("--json", "add", "No code yet", "--repo", "ghost", cwd=self.app))["outcome"]["id"]
-        code, taken = self.one.take(step, cwd=self.app)
-        self.assertEqual((code, taken["ok"], taken["repos"][0]["state"]), (3, False, "no-origin"), taken)
-        launched = self.one.run("launch", step, "--new", "--dry-run", cwd=self.app)
-        self.assertEqual(launched.returncode, 0, launched.stderr)
-        self.assertIn("names no origin", " ".join(json.loads(launched.stdout)["warnings"]))
+    def test_one_repository_that_cannot_be_had_stops_the_launch_but_not_the_others(self) -> None:
+        step = json.loads(self.one.ok("--json", "add", "Two repositories", "--repo", "ghost", "--repo", f"lib:{LIB}",
+                                      cwd=self.app))["outcome"]["id"]
+        refused = self.one.run("launch", step, "--new", "--dry-run", cwd=self.app)
+        self.assertEqual(refused.returncode, 3, refused.stdout)
+        self.assertIn("ghost: this computer has no checkout of it", refused.stderr)
+        lib = self.one.home / ".outcomes" / "worktrees" / step / "lib"
+        self.assertTrue((lib / ".git").exists())
+
+        forced = self.one.run("launch", step, "--new", "--dry-run", "--anyway", cwd=self.app)
+        self.assertEqual(forced.returncode, 0, forced.stderr)
+        info = json.loads(forced.stdout)
+        self.assertEqual(info["cwd"], str(lib))
+        self.assertIn(f"ghost could not be checked out here, so the agent starts in {lib} instead.", info["warnings"])
+
+    def test_a_fallback_folder_is_named(self) -> None:
+        step = json.loads(self.one.ok("--json", "add", "No code", "--repo", "ghost", cwd=self.app))["outcome"]["id"]
+        forced = self.one.run("launch", step, "--new", "--dry-run", "--anyway", cwd=self.app)
+        self.assertEqual(forced.returncode, 0, forced.stderr)
+        info = json.loads(forced.stdout)
+        self.assertIn(f"the agent starts in the fallback folder {info['cwd']}.", " ".join(info["warnings"]))
 
     # -- from any folder ----------------------------------------------------------------
 
@@ -325,6 +345,13 @@ class NewerStateWins(unittest.TestCase):
                 share(one)
                 share(two)
                 share(one)
+
+    def test_the_pack_says_how_old_the_statement_is_now(self) -> None:
+        one = self.trees[0]
+        self.say(one, "2020-01-01T00:00:00Z", "long ago", blocker="a decision")
+        pack = OutcomeStore(one).read_pack(self.step)
+        self.assertIn("**Waits on:** a decision", pack)
+        self.assertRegex(pack, r"\*\*Recorded:\*\* \d{4} days ago \(2020-01-01T00:00:00Z\)")
 
     def test_a_statement_made_after_seeing_another_wins_although_this_clock_is_behind(self) -> None:
         one, two = self.trees

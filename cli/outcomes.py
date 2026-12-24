@@ -56,7 +56,7 @@ from outcomes_core.project import preview as preview_project  # noqa: E402
 from outcomes_core.project import share as share_project  # noqa: E402
 from outcomes_core.project import start as start_project  # noqa: E402
 from outcomes_core.tether_client import local_peer_name, tether_enabled  # noqa: E402
-from outcomes_core.store import OH_ADVERSARIAL_KINDS, OH_STAGE_ORDER, ValidationError, state_of_play_lines  # noqa: E402
+from outcomes_core.store import OH_ADVERSARIAL_KINDS, OH_STAGE_ORDER, ValidationError, age_of, state_of_play_lines  # noqa: E402
 
 
 def machine_store_dir() -> Path:
@@ -447,7 +447,8 @@ def _prepare_launch(
             warnings.extend(res.preflight_warnings)
         except HydrationError as exc:
             cwd = default_workspace_dir(default_repos_root())
-            warnings.append(f"{exc} Falling back to workspace directory {cwd}.")
+            warnings.append(f"{exc} No repository of this step is checked out here, so the agent starts in the "
+                            f"fallback folder {cwd}.")
     else:
         cwd = default_workspace_dir(default_repos_root())
 
@@ -539,8 +540,7 @@ def _launch_omp(
 
     def prepare() -> List[str]:
         result, notes = stateofplay.take(store, outcome_id, repos_root=default_repos_root(), **_step_checkouts())
-        # Without a state of play there is nothing to be ready for: say what failed and start as before.
-        if not result["ok"] and store.get_node(outcome_id).get("stateOfPlay"):
+        if not result["ok"]:
             if not anyway:
                 raise _NotReady(result)
             held_back.extend(result["problems"])
@@ -1413,6 +1413,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             snap = store.snapshot(include_archived=include_all)
             _enrich_snapshot(store, snap, fast=fast)
             if args.json:
+                for n in snap["nodes"]:
+                    if n.get("stateOfPlay"):
+                        n["stateOfPlay"]["age"] = age_of(str(n["stateOfPlay"].get("at") or ""))
                 snap["now"] = time.time()
                 if not fast:
                     snap["copyProblem"] = store.save_copy()
