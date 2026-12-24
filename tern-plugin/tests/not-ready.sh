@@ -1,12 +1,22 @@
 #!/usr/bin/env bash
-# Open agent on a step this computer is not ready for: the pane keeps the reason and no
-# tab is opened. Once the commit is pushed, the same button opens one.
+# Open agent on a step this computer is not ready for: the pane says it is getting ready,
+# runs it once however often it is asked, keeps the reason and opens no tab. Once the
+# commit is pushed the reason goes by itself, and the same button opens one.
 set -euo pipefail
 plugin=$(cd "$(dirname "$0")/../.." && pwd)
 sandbox=$(mktemp -d)
 trap 'if [[ -n ${server:-} ]]; then kill "$server" 2>/dev/null || :; fi; rm -rf "$sandbox"' EXIT
 export HOME="$sandbox" TERN_CONFIG_DIR="$sandbox/config" TERN_DAEMON_SOCKET="$sandbox/socket"
-export OUTCOMES_STORE="$sandbox/store" OUTCOMES_CLI="$plugin/cli/outcomes.py" OUTCOMES_SESSIONS="$sandbox/sessions.json"
+export OUTCOMES_STORE="$sandbox/store" OUTCOMES_CLI="$sandbox/slow.py" OUTCOMES_SESSIONS="$sandbox/sessions.json"
+export REAL_CLI="$plugin/cli/outcomes.py" LAUNCHES="$sandbox/launches"
+# The real CLI, with a launch that takes long enough to be seen.
+cat > "$OUTCOMES_CLI" <<'PY'
+import os, sys, time
+if "launch" in sys.argv:
+    open(os.environ["LAUNCHES"], "a").write("launch\n")
+    time.sleep(2)
+os.execv(sys.executable, [sys.executable, "-B", os.environ["REAL_CLI"], *sys.argv[1:]])
+PY
 export OUTCOMES_REPOS_ROOT="$sandbox/src" OUTCOMES_WORKTREES="$sandbox/worktrees" OUTCOMES_REGISTRY="$sandbox/registry.json"
 export GIT_CONFIG_GLOBAL="$sandbox/gitconfig" GIT_CONFIG_NOSYSTEM=1
 git config --global user.name t
@@ -43,6 +53,8 @@ commit=${commit:0:12}
 
 ctl() { tern ctl --control "$sandbox/control" "$@"; }
 shown() { ctl tree "$1" | jq -e '.count > 0' > /dev/null; }
+# `ctl tree` cuts long text short, so each line is read by itself.
+says() { ctl tree "$1" | jq -e --arg text "$2" 'any(.nodes[]; (.text // "") | contains($text))' > /dev/null; }
 # The CLI runs on real time, the headless app on its own clock.
 await() {
     for _ in $(seq 100); do
@@ -61,16 +73,19 @@ ctl plugins run plugin.outcomes.open
 # The only step there is gets the focused card.
 await shown .oc-btn-primary
 ctl click .oc-btn-primary
+await shown .oc-preparing
+says .oc-preparing 'Getting this computer ready'
+ctl click .oc-btn-primary
 
 # The reason is in the pane, and nothing was opened.
 await shown .oc-refused
-# `ctl tree` cuts long text short, so each line is read by itself.
-says() { ctl tree "$1" | jq -e --arg text "$2" 'any(.nodes[]; (.text // "") | contains($text))' > /dev/null; }
 says .oc-refused 'was not opened'
 says .oc-refused-why "$commit"
 says .oc-refused-why 'git push origin'
 says .oc-refused-foot "launch $id --anyway"
 [[ ! -e $sandbox/opened ]]
+[[ $(wc -l < "$LAUNCHES") == 1 ]]
+! shown .oc-preparing
 if [[ -n ${OUTCOMES_SHOT_DIR:-} ]]; then
     cp "$(ctl shot refused | jq -er .png)" "$OUTCOMES_SHOT_DIR/"
 fi
@@ -87,8 +102,21 @@ if [[ -n ${OUTCOMES_SHOT_DIR:-} ]]; then
     cp "$(ctl shot details | jq -er .png)" "$OUTCOMES_SHOT_DIR/"
 fi
 
-# Pushed: the reason goes and the tab opens.
+# A Dissent tab gets the same preparation: refused the same way, and not opened.
+ctl click .oc-btn-icon
+await shown '.pop > .mi:nth-of-type(3)'
+ctl tree '.pop > .mi:nth-of-type(3)' | jq -e 'any(.nodes[]; .text == "Dissent in new session")'
+ctl click '.pop > .mi:nth-of-type(3)'
+dissent() { says .oc-refused 'Dissent on'; }
+await dissent
+says .oc-refused-foot 'run Dissent again'
+[[ ! -e $sandbox/opened ]]
+
+# Pushed: the next look finds nothing in the way, and the same button opens the tab.
 git -C "$work" push -q origin "outcome/$id"
+gone() { ! shown .oc-refused; }
+await gone
+[[ ! -e $sandbox/opened ]]
 ctl click .oc-btn-primary
 await test -s "$sandbox/opened"
 await shown .toast

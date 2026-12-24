@@ -114,8 +114,13 @@ type State = {
 	showDone: boolean,
 	expanded: { [string]: boolean },
 	busyId: string?,
-	-- The last step Open agent refused to start, and why; kept until dismissed or retried.
-	refused: { id: string, title: string, problems: { string } }?,
+	-- Steps whose computer is being got ready, by id; a repeat of one is ignored meanwhile.
+	preparing: { [string]: string },
+	-- The last step nothing was opened for, and why; kept until dismissed, until opening it
+	-- succeeds, or until looking again finds nothing in the way.
+	refused: { id: string, title: string, check: string?, problems: { string } }?,
+	recheckTick: number?,
+	rechecking: boolean?,
 	-- The latest answer to a pane asking which agent a step can use (see `offerAgentTabs`).
 	agentChoice: { seq: number, id: string, kind: string, tabs: { any } }?,
 	choiceSeq: number,
@@ -654,6 +659,14 @@ local function runningOn(state: State, n: OutcomeNode): string
 	return if peer ~= "" and peer ~= state.here then peer else ""
 end
 
+local function preparingTitles(state: State): any
+	local titles = tern.json.array()
+	for _, title in state.preparing do
+		table.insert(titles, title)
+	end
+	return titles
+end
+
 -- The step's state of play as rows for its details; empty when none is recorded.
 local function stateOfPlayRows(n: OutcomeNode): any
 	local rows = tern.json.array()
@@ -671,7 +684,8 @@ local function stateOfPlayRows(n: OutcomeNode): any
 	add("Waits on", s.blocker)
 	local code = {}
 	for _, w in (if type(s.work) == "table" then s.work else {}) :: { any } do
-		table.insert(code, string.format("%s on %s at %s", tostring(w.repo), tostring(w.branch), string.sub(tostring(w.commit), 1, 12)))
+		local on = if type(w.branch) == "string" then " on " .. w.branch else ""
+		table.insert(code, tostring(w.repo) .. on .. " at " .. string.sub(tostring(w.commit), 1, 12))
 	end
 	add("Code", table.concat(code, "; "))
 	add("Recorded", if type(s.age) == "string" and s.age ~= "" then s.age else s.at)
@@ -921,6 +935,7 @@ local function buildModel(state: State): any
 		copyProblem = state.copyProblem or "",
 		busyId = state.busyId or "",
 		refused = state.refused,
+		preparing = preparingTitles(state),
 		agentChoice = state.agentChoice,
 		stepTabs = if state.stepTabs and focused and state.stepTabs.id == focused.id then state.stepTabs.repos else tern.json.array(),
 		viewMode = state.viewMode,
@@ -1205,12 +1220,33 @@ end
 
 -- `windowKey` is the Tern window the request came from (`ev.window`; "" is the
 -- first window). Without it tern acts on the first window, not the one you are in.
+-- Longer than the CLI allows itself, so that it is the CLI that ends and says why.
+local PREPARE_LIMIT_MS = 30 * 60 * 1000
+local PREPARE_TOO_LONG = "Getting this computer ready took more than 30 minutes and was stopped."
+
+-- A refusal (`launch` or `adversarial` exit 3) stays in the pane with its reasons. Returns
+-- false when the answer is anything else.
+local function keepRefusal(state: State, node: OutcomeNode, res: any, check: string?): boolean
+	if res.status ~= 3 then
+		return false
+	end
+	local read, result = pcall(tern.json.decode, res.stdout)
+	if not (read and type(result) == "table" and type(result.problems) == "table") then
+		return false
+	end
+	state.refused = { id = node.id, title = node.title, check = check, problems = result.problems }
+	return true
+end
+
 local function launchSession(state: State, node: OutcomeNode, mode: "open" | "new" | "auto", cx: BlockCx, windowKey: string?)
-	if state.busyId == node.id then
+	if state.busyId == node.id or state.preparing[node.id] then
 		return
 	end
 	state.busyId = node.id
-	state.refused = nil
+	-- An agent that is already there is only focused: nothing to get ready.
+	if mode == "new" or not (node.session and node.session.hasLivePane) then
+		state.preparing[node.id] = node.title
+	end
 	cx:render()
 	local argv = {
 		"python3",
@@ -1232,22 +1268,21 @@ local function launchSession(state: State, node: OutcomeNode, mode: "open" | "ne
 		table.insert(argv, windowKey)
 	end
 	-- Before opening, the CLI fetches and may clone the step's repositories.
-	tern.process.run(argv, { timeout_ms = 600000 }, function(res)
+	tern.process.run(argv, { timeout_ms = PREPARE_LIMIT_MS }, function(res)
 		state.busyId = nil
-		if res.status == 3 then
-			-- Nothing was opened: the pane keeps the reasons where they can be read.
-			local read, result = pcall(tern.json.decode, res.stdout)
-			if read and type(result) == "table" and type(result.problems) == "table" then
-				state.refused = { id = node.id, title = node.title, problems = result.problems }
-				refresh(state, cx, state.zoomId)
-				cx:render()
-				return
-			end
+		state.preparing[node.id] = nil
+		if keepRefusal(state, node, res, nil) then
+			refresh(state, cx, state.zoomId)
+			cx:render()
+			return
 		end
 		if res.status ~= 0 then
-			cx:toast("error", "Could not open agent", friendlyError(res.stderr, node.title))
+			cx:toast("error", "Could not open agent", if res.timed_out then PREPARE_TOO_LONG else friendlyError(res.stderr, node.title))
 			refresh(state, cx, state.zoomId)
 			return
+		end
+		if state.refused and state.refused.id == node.id then
+			state.refused = nil
 		end
 		local ok, decoded = pcall(tern.json.decode, res.stdout)
 		local verb = "Opened agent"
@@ -1458,10 +1493,14 @@ local function runWorkflowCheck(
 	pane: string?,
 	sid: string?
 )
-	if state.busyId == node.id then
+	if state.busyId == node.id or state.preparing[node.id] then
 		return
 	end
 	state.busyId = node.id
+	-- A tab of its own is opened on the step's code; a running session is only asked.
+	if not (pane and sid) then
+		state.preparing[node.id] = node.title
+	end
 	cx:render()
 	local labels = { dissent = "Dissent", review = "Review", salvage = "Salvage" }
 	local argv = {
@@ -1487,13 +1526,19 @@ local function runWorkflowCheck(
 	end
 	tern.process.run(
 		argv,
-		nil,
+		{ timeout_ms = PREPARE_LIMIT_MS },
 		function(res)
 			state.busyId = nil
+			state.preparing[node.id] = nil
 			local label = labels[kind] or kind
-			if res.status ~= 0 then
-				cx:toast("error", label .. " failed", friendlyError(res.stderr, node.title))
+			if keepRefusal(state, node, res, label) then
+				cx:render()
+			elseif res.status ~= 0 then
+				cx:toast("error", label .. " failed", if res.timed_out then PREPARE_TOO_LONG else friendlyError(res.stderr, node.title))
 			else
+				if state.refused and state.refused.id == node.id then
+					state.refused = nil
+				end
 				cx:toast("info", if pane then "Queued " .. label .. " in this session" else "Opened " .. label, node.title)
 			end
 			refresh(state, cx, state.zoomId)
@@ -1848,6 +1893,32 @@ local function readStoreRevision(storePath: string): number?
 	return tonumber(trimmed)
 end
 
+-- While a refusal is shown, look again: what has been sorted out is taken off, and with
+-- nothing left the banner goes.
+local function recheckRefused(state: State, cx: BlockCx)
+	local refused = state.refused
+	state.recheckTick = ((state.recheckTick or 0) + 1) % 4
+	if not refused or state.recheckTick ~= 0 or state.rechecking or state.preparing[refused.id] then
+		return
+	end
+	state.rechecking = true
+	local argv = { "python3", state.cliPath, "--store", state.storePath, "--json", "take", refused.id, "--check" }
+	tern.process.run(argv, { timeout_ms = 180000 }, function(res)
+		state.rechecking = false
+		local ok, result = pcall(tern.json.decode, res.stdout)
+		if state.refused ~= refused or not ok or type(result) ~= "table" or type(result.problems) ~= "table" then
+			return
+		end
+		if res.status == 0 then
+			state.refused = nil
+			cx:render()
+		elseif res.status == 3 and table.concat(result.problems, "\n") ~= table.concat(refused.problems, "\n") then
+			refused.problems = result.problems
+			cx:render()
+		end
+	end)
+end
+
 local function scheduleWatcher(state: State, cx: BlockCx)
 	if state.unmounted then
 		return
@@ -1871,6 +1942,7 @@ local function scheduleWatcher(state: State, cx: BlockCx)
 			fetchStepTabs(state, cx)
 		end
 		closeWrappedTabs(state, cx)
+		recheckRefused(state, cx)
 		scheduleWatcher(state, cx)
 	end)
 end
@@ -1939,6 +2011,7 @@ tern.block.define("tree", {
 			showDone = type(saved) == "table" and saved.showDone == true,
 			expanded = {},
 			busyId = nil,
+			preparing = {},
 			workers = {},
 			said = {},
 			saying = {},

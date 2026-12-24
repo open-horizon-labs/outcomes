@@ -1603,16 +1603,24 @@ local function renderTree(ui: PaneUI)
 			})
 		end
 
-		-- Why Open agent opened nothing
+		for i, title in model.preparing or {} do
+			kit.el(shell, "preparing-" .. tostring(i), "div", { class = "oc-coverage oc-preparing", text = "Getting this computer ready… “" .. title .. "”" })
+		end
+
+		-- Why nothing was opened
 		local refused = model.refused
 		if refused then
 			local box = kit.el(shell, "refused", "div", { class = "oc-refused" })
-			kit.el(box, "t", "strong", { text = "“" .. refused.title .. "” was not opened. This computer is not ready for the step:" })
+			local what = if refused.check then refused.check .. " on “" .. refused.title .. "”" else "“" .. refused.title .. "”"
+			kit.el(box, "t", "strong", { text = what .. " was not opened. This computer is not ready for the step:" })
 			for i, problem in refused.problems do
 				kit.el(box, "p-" .. tostring(i), "p", { class = "oc-refused-why", text = problem })
 			end
 			local foot = kit.el(box, "foot", "div", { class = "oc-refused-foot" })
-			kit.el(foot, "hint", "span", { text = "`outcomes launch " .. refused.id .. " --anyway` starts an agent regardless." })
+			local hint = if refused.check
+				then "Sort these out, then run " .. refused.check .. " again."
+				else "`outcomes launch " .. refused.id .. " --anyway` starts an agent regardless."
+			kit.el(foot, "hint", "span", { text = hint })
 			kit.el(foot, "x", "button", {
 				class = "oc-btn oc-btn-ghost oc-btn-sm",
 				text = "Dismiss",

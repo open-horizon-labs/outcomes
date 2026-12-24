@@ -25,6 +25,7 @@ import { spawn, spawnSync } from "node:child_process";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { computed, signal } from "@oh-my-pi/pi-tui";
 import { invokedStage, stageNote, stageOfSkillPath, type Stage } from "./stage-notes";
+import { runLaunch } from "./launch";
 import { observeHelperActivity } from "./helper-activity";
 import { renderOutcomeCall, renderOutcomeResult, type OutcomeToolDetails } from "./tool-render";
 
@@ -517,26 +518,19 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		if (ternPane) fs.unwatchFile(sessionsPath, onStoreChange);
 	});
 
-	// A launch first fetches, and may clone, the step's repositories: far longer than `runCli`
-	// waits, and too long to hold up the interface.
-	function runLaunch(args: string[]): Promise<{ ok: boolean; stdout: string; stderr: string }> {
-		if (!storeDir) return Promise.resolve({ ok: false, stdout: "", stderr: storeError });
-		const { promise, resolve } = Promise.withResolvers<{ ok: boolean; stdout: string; stderr: string }>();
-		let stdout = "";
-		let stderr = "";
-		const child = spawn("python3", [cliPath, "--store", storeDir, ...args], {
-			stdio: ["ignore", "pipe", "pipe"],
-			timeout: 600_000,
-		});
-		child.stdout.setEncoding("utf8").on("data", chunk => (stdout += chunk));
-		child.stderr.setEncoding("utf8").on("data", chunk => (stderr += chunk));
-		child.on("error", err => resolve({ ok: false, stdout: "", stderr: err.message }));
-		child.on("close", code => resolve({ ok: code === 0, stdout: stdout.trim(), stderr: stderr.trim() }));
-		return promise;
-	}
-
 	async function launchInTern(ctx: ExtensionContext, node: OutcomeNode, mode: "open" | "new" | "auto"): Promise<void> {
-		const res = await runLaunch(["--json", "launch", node.id, "--mode", mode, "--tern"]);
+		if (!storeDir) {
+			ctx.ui.notify(storeError, "error");
+			return;
+		}
+		const running = runLaunch(node.id, "python3", [cliPath, "--store", storeDir, "--json", "launch", node.id, "--mode", mode, "--tern"]);
+		if (!running) {
+			ctx.ui.notify(`Already getting this computer ready for '${node.title}'`, "info");
+			return;
+		}
+		ctx.ui.setStatus?.("outcomes-launch", "Getting this computer ready…");
+		const res = await running;
+		ctx.ui.setStatus?.("outcomes-launch", undefined);
 		if (res.ok) {
 			try {
 				const parsed = JSON.parse(res.stdout) as { sessionMode?: string; cwd?: string; warnings?: string[] };
@@ -993,11 +987,6 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 				text = fs.readFileSync(packPath || path.join(storeDir, "packs", oid, "general.md"), "utf8").trim();
 			} catch {
 				return;
-			}
-			// The file does not carry what a launch with `--anyway` found; `pack` would have.
-			const problems = oid === process.env.OUTCOMES_ACTIVE_ID ? (process.env.OUTCOMES_PROBLEMS || "").trim() : "";
-			if (problems) {
-				text = `## This computer was not ready for the step\nThe agent was started anyway. Sort these out before relying on the code:\n- ${problems.split("\n").join("\n- ")}\n\n${text}`;
 			}
 		}
 		if (!text) return;
