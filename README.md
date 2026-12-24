@@ -49,9 +49,9 @@ To sketch ideas without starting them, ask the agent to propose a step:
 ## Work with agents
 
 - **Launch or attach:** Click **Open agent** to start an `omp` tab in its own worktree with the step’s context pack, or pick an existing tab from **Use …** in the agent menu. Click any agent’s name in the tree to jump to its tab.
-- **Run the workflow:** Click **Solution**, **Build**, or **Next** to advance stages, or **Play** for autopilot (pauses whenever the agent needs you, and always stops before **Ship**). Run **Dissent**, **Review**, or **Salvage** at any stage.
+- **Run the workflow:** Click **Solution**, **Build**, or **Next** to advance stages, or **Play** for autopilot (pauses whenever the agent needs you, and always stops before **Ship**). Run **Dissent**, **Review**, or **Salvage** at any stage: beside a step’s agent to ask that agent, or from **Check in new session…** in the step’s **···** menu to get a fresh one.
 - **Catch the tree up:** Agents forget to record stages, decisions and finished work. **Update tree**, beside a step's agent and in the step's **···** menu, has that agent write down what its session did, in its own chat after its current turn, without you typing there. From a terminal that is `outcomes update STEP_ID`.
-- **Close it out:** Click **Wrap up** to have the agent record what it learned, commit and push its changes, update the shared tree if you have published it, and mark the step done.
+- **Close it out:** Click **Wrap up** in the step’s **···** menu, where it shows once the step has an agent, to have that agent record what it learned, commit and push its changes, update the shared tree if you have published it, and mark the step done.
 
 Questions from nested steps surface at the top of the tree:
 
@@ -63,9 +63,11 @@ Inside `omp`, `outcome_tree` calls render inline as trees and step cards:
 
 ![Inline outcome_tree rendering in omp chat showing the tree for sharing search filters and the Restore filters step card with Goal, Approach, and sub-steps.](docs/omp-chat-outcomes.png)
 
-In any Tern shell pane, running `outcomes` or `outcomes list` renders through a native command lens with **All** and **Active** filters and one-click ID copy:
+In any Tern shell pane, running `outcomes` or `outcomes list` renders through a native command lens with **All** and **Active** filters, a **Decisions** filter while something is waiting on you, and one-click ID copy:
 
 ![Tern shell command lens rendering outcomes list as an interactive table with tree branches, Solution, Build, and Aim stages, Proposed and Done badges, and clickable step ID buttons.](docs/tern-lens-list.png)
+
+In the pane, **Copy step id** at the top of a step’s **···** menu copies the same ID, for commands such as `outcomes update STEP_ID`.
 
 ## Share with your team
 
@@ -115,10 +117,11 @@ The store is plain Git and every action is available through a headless JSON CLI
 
 ### Example custom stack: wm³ and Tether
 
-Pairing Outcomes with our custom wm³ and Tether stack adds cross-machine memory, swarm orchestration, and a dedicated memory pane inside Tern:
+Pairing Outcomes with our custom wm³ and Tether stack adds cross-machine memory, a choice of machine for each agent, and a dedicated memory pane inside Tern:
 
 - **Prior decisions in context packs:** Tether and wm³ extract concepts, thoughts, and relationships across past sessions and machines. Linking a concept (`outcomes ref STEP_ID concept:KEY`, found with `wm-here`) pulls earlier decisions into the next agent’s context pack.
 - **Tether HTTP API:** Build custom clients, follow chats, and dispatch `omp`, Codex, or Pi turns across machines.
+- **Your machines, from a step:** Tether is what lists your other machines under **Choose agent or machine…**, starts an agent on the one you pick, and supplies the chats in a step’s references and in **Serves no step** (see [Share with your team](#share-with-your-team)).
 - **wm³ pane in Tern (requires Tether):** An example of the custom Tern integrations built on this stack, sitting beside Outcomes with **Map**, **Thoughts**, and **Named things** views.
 
 ![wm³ Map view in Tern showing concept cards, solid relationship links, dashed Dreams associations, and the Price range validation detail card with related concepts, dream associations, earlier work, and Start a session.](docs/tern-wm3-map.png)
@@ -129,7 +132,7 @@ Pairing Outcomes with our custom wm³ and Tether stack adds cross-machine memory
 
 **Thoughts** searches summarized notes and full-text matches across all sessions; open any hit to read the original exchange and start a session directly from that passage.
 
-Tether and wm³ are closed source. Contact **Drazen or Muness** for licensing or custom integrations.
+Tether and wm³ are closed source. Contact **Drazen or Muness** for licensing or custom integrations; Muness takes DMs on [LinkedIn](https://linkedin.com/in/muness) and [X](https://x.com/muness).
 
 ## Contribute
 
