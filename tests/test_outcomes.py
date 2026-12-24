@@ -1017,17 +1017,13 @@ class OutcomeCoreTests(unittest.TestCase):
         self.assertEqual(cli("match-pane", "105"), {"outcomeId": None, "store": ""})
 
     def test_tether_client_live_http_and_offline_degradation(self) -> None:
-        recorded: List[Tuple[str, str, Any]] = []
-
         class MockTetherHandler(BaseHTTPRequestHandler):
             def log_message(self, format: str, *args: Any) -> None:
                 return
 
             def do_GET(self) -> None:
-                recorded.append(("GET", self.path, None))
                 if self.path == "/chats":
                     body = json.dumps({
-                        "swarm": [{"name": "9950x-columbus", "address": "100.64.0.9", "port": 8733}],
                         "chats": [{"id": "c-101", "title": "Step", "peer": "muness-mbp", "state": "ended"}],
                     }).encode("utf-8")
                     self.send_response(200)
@@ -1037,26 +1033,6 @@ class OutcomeCoreTests(unittest.TestCase):
                     return
                 self.send_response(404)
                 self.end_headers()
-
-            def do_POST(self) -> None:
-                length = int(self.headers.get("Content-Length", "0"))
-                raw = self.rfile.read(length).decode("utf-8") if length else "{}"
-                payload = json.loads(raw)
-                recorded.append(("POST", self.path, payload))
-                if self.path == "/chats":
-                    resp = {"id": "c-202", "state": "ended"}
-                elif self.path.endswith("/rename"):
-                    resp = {"ok": True}
-                elif self.path.endswith("/chats"):
-                    resp = {"ok": True, "movedTo": payload["args"]["to"]}
-                else:
-                    self.send_response(404)
-                    self.end_headers()
-                    return
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.end_headers()
-                self.wfile.write(json.dumps(resp).encode("utf-8"))
 
         srv = ThreadingHTTPServer(("127.0.0.1", 0), MockTetherHandler)
         port = srv.server_address[1]
@@ -1068,19 +1044,9 @@ class OutcomeCoreTests(unittest.TestCase):
         client = TetherClient(base_url=f"http://127.0.0.1:{port}")
         st = client.status()
         self.assertTrue(st["online"])
-        self.assertEqual(st["swarm"][0]["name"], "9950x-columbus")
+        self.assertEqual(st["chats"][0]["id"], "c-101")
 
-        chat = client.start_chat("Zoom Step")
-        self.assertEqual(chat["id"], "c-202")
-        moved = client.move_chat("c-202", "9950x-columbus")
-        self.assertEqual(moved["to"], "9950x-columbus")
-        self.assertIn(
-            ("POST", "/chats/c-202/chats", {"tool": "move", "args": {"to": "9950x-columbus"}}),
-            recorded,
-        )
-
-        # Offline Tether degrades cleanly without raising on status()
-        # The commands exist only where Tether is set up; elsewhere nothing asks for it.
+        # Where Tether is not set up nothing asks for it; where it is, the listing says so.
         cli = Path(__file__).resolve().parent.parent / "cli" / "outcomes.py"
         home = self.root / "tether-home"
         home.mkdir()
@@ -1091,26 +1057,14 @@ class OutcomeCoreTests(unittest.TestCase):
             return subprocess.run([sys.executable, str(cli), *argv], capture_output=True, text=True, env={**env, **extra})
 
         there = {"WMMM_TETHER": f"http://127.0.0.1:{port}"}
-        step = json.loads(run("--json", "add", "Moves with its chat").stdout)["outcome"]["id"]
-        self.assertNotIn("tether", run("--help").stdout.lower())
-        self.assertEqual(run("tether-swarm", "peers").returncode, 2)
+        run("--json", "add", "A step")
         self.assertEqual(json.loads(run("--json", "list").stdout)["tetherUrl"], "")
-
-        self.assertIn("9950x-columbus", run("tether-swarm", "peers", **there).stdout)
         self.assertTrue(json.loads(run("--json", "list", **there).stdout)["tetherOnline"])
-        moved_step = run("tether-swarm", "move", step, "9950x-columbus", "--chat-id", "c-202", **there)
-        self.assertIn("-> 9950x-columbus", moved_step.stdout, moved_step.stderr)
-        self.assertEqual(run("swarm", "peers", **there).returncode, 2)
 
-        for service in (".config/systemd/user/wmmm-tether.service", "Library/LaunchAgents/me.wmmm.tether.plist"):
-            (home / service).parent.mkdir(parents=True)
-            (home / service).touch()
-            self.assertIn("tether-swarm", run("--help").stdout)
-            (home / service).unlink()
-
+        # An offline Tether degrades cleanly: status() does not raise.
         offline = TetherClient(base_url="http://127.0.0.1:1", timeout=0.3).status()
         self.assertFalse(offline["online"])
-        self.assertEqual(offline["swarm"], [])
+        self.assertEqual(offline["chats"], [])
 
     def test_cli_repo_specs_keep_origins_that_contain_colons(self) -> None:
         cli = Path(__file__).resolve().parent.parent / "cli" / "outcomes.py"

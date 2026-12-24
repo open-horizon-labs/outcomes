@@ -214,24 +214,28 @@ outcomes archive STEP_ID                    # "drop", "remove", "archive": hidde
 
 ## 7. Keep going on another machine
 
-Outcomes does not keep machines: Tether does. When the user says to keep going,
-continue, or move this work on or to another machine, find the step first: the
-bound step (`$OUTCOMES_ACTIVE_ID`), else `outcomes match-cwd "$PWD"`. Then:
+Chats do not move between machines, and Outcomes does not keep machines. The step
+carries the work: an agent opened on it on the other machine starts from its
+context pack, which holds the path down to the step, what was decided and the
+latest checkpoints.
+
+When the user says to keep going, continue, or pick this work up on another
+machine, find the step first: the bound step (`$OUTCOMES_ACTIVE_ID`), else
+`outcomes match-cwd "$PWD"`. Then leave the step so the next agent can start from it:
 
 ```sh
-outcomes tether-swarm peers                  # the machines in the user's Tether Swarm
-outcomes tether-swarm move STEP_ID PEER      # ask Tether to move the step's chat there
+outcomes steer STEP_ID steer "A decision made here, in the user's words"
+outcomes checkpoint STEP_ID --session-id "SESSION_ID" --next "Where the work stands and what comes next"
 ```
 
-Both exist only where Tether is set up on this computer. Where `outcomes` does not
-know `tether-swarm`, say that moving a step to another machine needs Tether, and
-stop: do not copy the tree, the work or the conversation over by hand.
+Commit the work and push its branch so the other machine can fetch it. The tree
+reaches that machine through the project's repository: `outcomes project push`
+here, under the rules in "Where the tree lives", and `outcomes project init`
+there. Then tell the user to open an agent on the step from the Outcomes pane on
+that machine.
 
-Tether moves the chat after its current turn, and the step then shows the peer it
-runs on. Setting a machine up, signing it in and adding it to the Swarm are
-Tether's: point the user there for those. The tree itself reaches another machine
-through the project's repository: `outcomes project push` here, `outcomes project
-init` there. In Tern the peers are in each step's menu as "Move to PEER with Tether".
+Do not copy the tree, the work or the conversation over by hand, and do not ask
+Tether to move the chat. Setting a machine up and signing it in are the user's.
 
 ## 8. Bring the tree up to date from this session
 

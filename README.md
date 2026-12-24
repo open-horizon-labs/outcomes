@@ -87,7 +87,7 @@ outcomes project pull
 
 **Where trees live.** A project's tree is in its repository at `refs/outcomes/tree`, separate from code branches and tags. After every change it is also saved to `~/.outcomes/copies`: if you delete the checkout, run `outcomes project init` in a new one to bring its outcomes back, unpublished steps included.
 
-**Another machine.** The tree travels with the repository: `outcomes project push` on one machine, `outcomes project init` on the other. Outcomes does not set machines up or move work between them; moving a step's conversation to another machine needs Tether (below).
+**Another machine.** The tree travels with the repository: `outcomes project push` on one machine, `outcomes project init` on the other. Outcomes does not set machines up, and chats do not move between them. To keep going on a step there, open an agent on it on that machine: it starts from the step's context pack, so it knows what the work is for and what was decided.
 
 ## Custom integrations
 
@@ -102,8 +102,7 @@ The store is plain Git and every action is available through a headless JSON CLI
 Pairing Outcomes with our custom wm³ and Tether stack adds cross-machine memory, swarm orchestration, and a dedicated memory pane inside Tern:
 
 - **Prior decisions in context packs:** Tether and wm³ extract concepts, thoughts, and relationships across past sessions and machines. Linking a concept (`outcomes edit STEP_ID --concept KEY` via `wm-here`) pulls earlier decisions into the next agent’s context pack.
-- **Tether Swarm:** `outcomes tether-swarm peers` lists the machines in your Swarm, and `outcomes tether-swarm move STEP_ID PEER` moves a step’s Tether chat to one. The command appears only where Tether is set up: wm³ installed it on that computer, or `WMMM_TETHER` holds its address. In Tern the peers are in each step's menu as **Move to … with Tether**.
-- **Tether HTTP API:** Build custom clients, follow chats, and dispatch `omp`, Codex, or Pi turns across machines, or move idle neutral-workspace `omp` sessions between hosts.
+- **Tether HTTP API:** Build custom clients, follow chats, and dispatch `omp`, Codex, or Pi turns across machines.
 - **wm³ pane in Tern (requires Tether):** An example of the custom Tern integrations built on this stack, sitting beside Outcomes with **Map**, **Thoughts**, and **Named things** views.
 
 ![wm³ Map view in Tern showing concept cards, solid relationship links, dashed Dreams associations, and the Price range validation detail card with related concepts, dream associations, earlier work, and Start a session.](docs/tern-wm3-map.png)
