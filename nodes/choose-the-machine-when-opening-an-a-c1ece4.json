@@ -13,7 +13,15 @@
   "id": "choose-the-machine-when-opening-an-a-c1ece4",
   "invalidationSignal": "He opens agents on other machines by going to them anyway, or the started agent lands on a different machine than the one chosen.",
   "necessity": "",
-  "notes": [],
+  "notes": [
+    {
+      "at": "2026-12-24T15:36:40Z",
+      "id": "1437107cfd",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Built and on main (pushed, not released). outcomes machines lists both computers with what Tether says of each; outcomes launch STEP --on MACHINE and the step menu in the pane start a new agent there. Tried for real once: the agent started on the chosen computer, took the step up by itself and the step now shows that chat, its computer and its state. The chat works in Tether's own folder and is told where the code is, because omp gives an extension no way to set a session's folder. The menu in the pane has only been tried against stand-in Tethers."
+    }
+  ],
   "ohStage": "execute",
   "owner": "muness",
   "parallelAssumption": "This is what replaces a remote workspace manager: placement is one choice at launch. It needs the step to be portable first.",
@@ -27,5 +35,5 @@
   "sufficiencyGroup": "",
   "tactic": "Open agent offers the machines Tether knows, each with what Tether says about it now and, for one that cannot take the work, the reason. Choosing one starts a new agent there on the step, from its context pack; no chat is moved. Tether is asked over the interface it already serves.",
   "title": "Choose the machine when opening an agent",
-  "updatedAt": "2026-12-24T15:03:07Z"
+  "updatedAt": "2026-12-24T15:36:40Z"
 }

@@ -6,12 +6,22 @@
   "id": "check-a-second-computer-takes-up-a-h-93195f",
   "invalidationSignal": "",
   "necessity": "",
-  "notes": [],
+  "notes": [
+    {
+      "at": "2026-12-24T15:36:39Z",
+      "id": "99c2de7061",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Check passed. The step was left on one computer with one scratch commit and a state of play. Started from there on a second computer that had no copy of the repository, a new agent was working eight seconds later in a fresh checkout on the same branch and commit, read the token from the scratch file correctly, and changed nothing. Before the branch and the tree were pushed, the start was refused on the first computer with both reasons and nothing was sent."
+    }
+  ],
   "ohStage": "aim",
   "owner": "muness",
   "parallelAssumption": "",
   "parentId": "any-machine-can-pick-up-any-step-d89356",
-  "refs": [],
+  "refs": [
+    "chat:b93526d4e7c1"
+  ],
   "repos": [
     {
       "branch": "",
@@ -22,14 +32,14 @@
   ],
   "reviewTrigger": "",
   "stateOfPlay": {
-    "at": "2026-12-24T15:34:41Z",
-    "next": "Say which commit this folder is on and what the token in COLD-START-CHECK.txt is, then stop. Change nothing and push nothing.",
-    "seq": 1,
-    "stands": "One scratch commit adds COLD-START-CHECK.txt, which holds a token. Nothing else was done.",
+    "at": "2026-12-24T15:55:37Z",
+    "next": "Say which commit this folder is on and what the second line of COLD-START-CHECK.txt is, then stop. Change nothing and push nothing.",
+    "seq": 2,
+    "stands": "Two scratch commits. COLD-START-CHECK.txt now has two lines, each with a token.",
     "work": [
       {
         "branch": "outcome/check-a-second-computer-takes-up-a-h-93195f",
-        "commit": "b957505cd66186ed4039a6b44d32ea9855a661a6",
+        "commit": "74168925f151dffb6d21ec6b6564456db6d744d6",
         "repo": "outcomes"
       }
     ]
@@ -40,5 +50,5 @@
   "sufficiencyGroup": "",
   "tactic": "A scratch branch with one commit, a recorded state of play, and an agent started on the other computer from Open agent. The branch is deleted and this step closed once the check has been read.",
   "title": "Check: a second computer takes up a half-done step",
-  "updatedAt": "2026-12-24T15:34:41Z"
+  "updatedAt": "2026-12-24T15:55:37Z"
 }

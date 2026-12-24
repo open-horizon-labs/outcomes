@@ -20,6 +20,13 @@
       "source": "pc-plugin",
       "stance": "note",
       "text": "Built and on main on this computer (not pushed, not released): outcomes state records where a step stands, what comes next and the branch and commit; outcomes take brings another computer to that commit, cloning what is missing, and opening an agent now opens nothing when the recorded code is not there. 130 tests and five pane checks pass. A review reproduced ten defects, among them an ignored local file being overwritten and a wrong repository of the same name being used; they are being fixed before anything is released. Not yet tried on a second real machine."
+    },
+    {
+      "at": "2026-12-24T15:36:39Z",
+      "id": "afcbcfad5f",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "Tried on a second real machine and it works: see the check step under this one. The review's ten defects are fixed and tested (155 tests then, 169 now with machine choice)."
     }
   ],
   "ohStage": "execute",
@@ -35,5 +42,5 @@
   "sufficiencyGroup": "",
   "tactic": "The step holds its own state of play: one current statement of where the work stands, what comes next, and the branch and commit it is on, written for readers and published with the step. Opening an agent on a step first brings the tree and that branch up to date, fetches the repository if it is missing, and says so plainly when the recorded commit is not there, instead of starting from whatever is checked out.",
   "title": "Any machine can pick up any step",
-  "updatedAt": "2026-12-24T15:03:07Z"
+  "updatedAt": "2026-12-24T15:36:39Z"
 }
