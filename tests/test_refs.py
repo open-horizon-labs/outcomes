@@ -125,6 +125,24 @@ class OldTrees(Case):
         self.assertEqual(merged["refs"], ["concept:a", "concept:c"])
         self.assertNotIn("conceptRefs", merged)
 
+    def test_a_copy_written_by_a_release_without_references_removes_none(self) -> None:
+        step = self.step("Sleep")
+        refs.add(self.store, step, ["concept:sleep", "chat:abc", "acme/app#1"])
+        identify(self.store.root)
+        other = self.root / "other"
+        subprocess.run(["git", "clone", "-q", str(self.store.root), str(other)], check=True)
+        identify(other)
+        path = other / "nodes" / f"{step}.json"
+        node = json.loads(path.read_text(encoding="utf-8"))
+        del node["refs"]  # what it publishes of a step: the fields it knows
+        node["title"] = "Sleep well"
+        path.write_text(json.dumps(node), encoding="utf-8")
+        git(other, "commit", "-qam", "renamed")
+        refs.remove(self.store, step, ["chat:abc"])
+        git(self.store.root, "fetch", "-q", str(other), "HEAD")
+        merge_store(self.store, "FETCH_HEAD", "the other machine", public.public_file)
+        self.assertEqual(self.store.get_node(step)["refs"], ["concept:sleep", "issue:acme/app#1"])
+
     def test_an_old_machine_tree_can_still_be_taken_into_a_repository(self) -> None:
         step = self.step("Sleep")
         as_written_before(self.store, step, "sleep")

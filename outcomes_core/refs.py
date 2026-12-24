@@ -83,6 +83,28 @@ def upgraded(path: str, content: Optional[bytes]) -> Optional[bytes]:
     return (json.dumps(node, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
 
+def incoming(path: str, content: Optional[bytes], base: Optional[bytes]) -> Optional[bytes]:
+    """A file of another copy as it merges here; `base` is what both started from, upgraded.
+
+    A step with no `refs` was written by a release that does not know them, so what it
+    could not carry it did not remove. Only its `conceptRefs` speak, and only for concepts."""
+    if content is None or not path.startswith("nodes/"):
+        return content
+    try:
+        node = json.loads(content)
+        before = json.loads(base) if base else {}
+    except ValueError:
+        return content
+    if "refs" in node:
+        return upgraded(path, content)
+    says_concepts = "conceptRefs" in node
+    carried = [ref for ref in before.get("refs") or [] if not (says_concepts and ref.startswith("concept:"))]
+    if not upgrade(node) and not carried:
+        return content
+    node["refs"] = sorted({*(node.get("refs") or []), *carried})
+    return (json.dumps(node, indent=2, sort_keys=True) + "\n").encode("utf-8")
+
+
 def _save(store: OutcomeStore, node: Dict[str, Any], refs: set) -> List[str]:
     """Inside `store.exclusive()`."""
     ordered = sorted(refs)

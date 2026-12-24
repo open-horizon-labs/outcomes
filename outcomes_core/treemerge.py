@@ -12,7 +12,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from .refs import upgraded
+from .refs import incoming, upgraded
 from .store import OutcomeStore
 
 
@@ -187,7 +187,7 @@ def merge_store(store: OutcomeStore, theirs_ref: str, host: str,
             for path in changed_theirs:
                 if path == ".revision" or path.startswith("packs/"):
                     continue
-                tv = read(theirs, path)
+                tv = incoming(path, _blob(root, theirs, path), read(base, path))
                 if view is not None:
                     tv = view(path, tv)
                     if tv is None:
