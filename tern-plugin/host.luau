@@ -39,7 +39,7 @@ type CoherenceInfo = {
 	latestCheckpoint: Checkpoint?,
 }
 
--- What a step's agent has been asked to do (`outcomes next`, `outcomes wrap-up`): `takenAt` is
+-- What a step's agent has been asked to do (`outcomes next`, `outcomes update`, `outcomes wrap-up`): `takenAt` is
 -- empty while the agent has not picked it up.
 type StepRequest = {
 	id: string?,
@@ -656,6 +656,8 @@ local function requestNote(n: OutcomeNode): string
 		return "Queued: " .. stageWords(req.stage or "next") .. ". Waiting for the agent to pick it up."
 	elseif req.kind == "wrap-up" then
 		return "Asked the agent to wrap up. Waiting for it to pick that up."
+	elseif req.kind == "update" then
+		return "Asked the agent to bring the tree up to date. Waiting for it to pick that up."
 	elseif req.kind == "dissent" or req.kind == "review" or req.kind == "salvage" then
 		return "Queued " .. req.kind .. " in the selected session."
 	end
@@ -1447,7 +1449,7 @@ local function askMachines(state: State, node: OutcomeNode, cx: BlockCx)
 end
 
 -- Let the CLI check for an agent: the pane's worker list may be stale.
-local function askAgentToRun(state: State, node: OutcomeNode, kind: "next" | "wrap-up", cx: BlockCx, stage: string?)
+local function askAgentToRun(state: State, node: OutcomeNode, kind: "next" | "wrap-up" | "update", cx: BlockCx, stage: string?)
 	if state.busyId == node.id or isClosed(node) or node.disposition == "candidate" then
 		return
 	end
@@ -1469,7 +1471,10 @@ local function askAgentToRun(state: State, node: OutcomeNode, kind: "next" | "wr
 		function(res)
 			state.busyId = nil
 			if res.status ~= 0 then
-				local action = if stage then stageLabel(stage) elseif kind == "next" then "Next" else "Wrap-up"
+				local action = if stage then stageLabel(stage)
+					elseif kind == "next" then "Next"
+					elseif kind == "update" then "Tree update"
+					else "Wrap-up"
 				cx:toast("warning", action .. " not requested", friendlyError(res.stderr, node.title))
 			else
 				local ok, decoded = pcall(tern.json.decode, res.stdout)
@@ -2380,6 +2385,11 @@ tern.block.define("tree", {
 			local n = state.byId[val]
 			if n then
 				askAgentToRun(state, n, "wrap-up", cx)
+			end
+		elseif action == "update_tree" then
+			local n = state.byId[val]
+			if n then
+				askAgentToRun(state, n, "update", cx)
 			end
 		elseif action == "toggle_pause" then
 			local n = state.byId[val]

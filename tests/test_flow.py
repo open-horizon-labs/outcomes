@@ -400,6 +400,43 @@ class FlowTests(unittest.TestCase):
         self.assertFalse(res["due"])
         self.assertEqual(res["waiting"], "The step is paused.")
 
+    # -- Update -------------------------------------------------------------------
+
+    def test_an_update_is_asked_once_and_tells_the_agent_what_to_record(self) -> None:
+        self.assertTrue(flow.request_update(self.store, self.step, source="tern")["created"])
+        self.assertFalse(flow.request_update(self.store, self.step, source="tern")["created"])
+        with self.assertRaises(ConflictError):
+            flow.request_next(self.store, self.step, source="tern", stage="execute")
+        told = flow.due(self.store, self.step, taken_by="agent")
+        self.assertEqual(told["kind"], "update")
+        self.assertIn("read skill://outcomes first", told["text"])
+        # The section it names is one the skill has.
+        skill = Path(__file__).resolve().parent.parent / "omp-extension" / "skills" / "outcomes" / "SKILL.md"
+        self.assertIn("## 8. Bring the tree up to date from this session", skill.read_text(encoding="utf-8"))
+        self.assertIn("\u201cBring the tree up to date from this session\u201d", told["text"])
+        self.assertFalse(flow.due(self.store, self.step, taken_by="agent")["due"])
+
+    def test_an_update_between_two_stages_leaves_autopilot_where_it_was(self) -> None:
+        self.start_autopilot("aim")  # problem-space is running
+        flow.request_update(self.store, self.step, source="tern")
+        # The stage's turn ends: the update is what the agent is told next, not another stage.
+        self.assertEqual(flow.due(self.store, self.step, turn_end=True, taken_by="agent")["kind"], "update")
+        self.assertEqual((self.node()["request"]["kind"], self.node()["request"]["stage"]), ("next", "problem-space"))
+        self.assertTrue(self.node()["autopilot"])
+        # Recording the stage the agent forgot is what an update is for.
+        self.store.set_oh_stage(self.step, "problem-space")
+        with patch("time.time", return_value=100):
+            res = flow.due(self.store, self.step, turn_end=True, taken_by="agent")
+        self.assertEqual(res, {"due": False, "stage": "problem-statement", "wakeAt": 105})
+
+    def test_an_update_during_a_wrap_up_does_not_keep_its_tab_open(self) -> None:
+        flow.request_wrap_up(self.store, self.step, source="test")
+        flow.due(self.store, self.step, taken_by="agent")
+        flow.request_update(self.store, self.step, source="tern")
+        self.assertEqual(flow.due(self.store, self.step, taken_by="agent")["kind"], "update")
+        self.store.archive_outcome(self.step, status="done")
+        self.assertEqual(flow.may_close_tab(self.node(), []), (True, ""))
+
     # -- Wrap-up ------------------------------------------------------------------
 
     def wrapped_up_and_done(self) -> Dict[str, Any]:

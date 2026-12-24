@@ -286,6 +286,10 @@ this session, the tree must end up telling what the session set out to change
 and what came of it, finished work included. Do it. Do not ask them to pick a
 step or bind anything first, and do not open a tree browser.
 
+The same request can reach you from the Outcomes pane (**Bring tree up to date**
+in a step's menu, or `outcomes update STEP_ID`) without the user typing it. Treat
+it as if they had: change only the tree, then show them what you wrote.
+
 1. Find the step the session serves (section 1). With none bound, use the step
    whose Strategy the work serves; ask only when nothing on the tree is related
    (section 2).

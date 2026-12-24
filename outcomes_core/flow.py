@@ -17,6 +17,7 @@ from .store import OH_STAGE_ORDER, OutcomeStore, ValidationError, can_receive_wo
 
 NEXT = "next"
 WRAP_UP = "wrap-up"
+UPDATE = "update"
 AUTOPILOT_DELAY = 5
 
 # Why autopilot waits when the next stage is ship.
@@ -57,6 +58,17 @@ def wrap_up_text(outcome_id: str, title: str) -> str:
         "(the ship rule in skill://outcomes, section 4). "
         "If something still has to happen first, leave the step open and record where it stands and what comes next "
         f"with `outcomes state {outcome_id} --stands TEXT --next TEXT`."
+    )
+
+
+def update_text(outcome_id: str, title: str) -> str:
+    """What `/outcomes update` says in the chat, asked from outside it."""
+    return (
+        "Use the outcomes skill (read skill://outcomes first) for this request about the Outcomes tree:\n\n"
+        "Bring the tree up to date with what this session did, as the skill's section \u201cBring the tree up to date "
+        "from this session\u201d describes: the outcomes the session pursued, the decisions made, the stages run and "
+        f"the work finished. I asked for this from the Outcomes pane, on the step \u201c{title}\u201d ({outcome_id}). "
+        "Change only the tree, then show me the part you wrote."
     )
 
 
@@ -169,6 +181,17 @@ def request_wrap_up(store: OutcomeStore, outcome_id: str, *, source: str) -> Dic
     node = store.get_node(outcome_id)
     res = store.request_run(
         outcome_id, kind=WRAP_UP, text=wrap_up_text(outcome_id, node.get("title") or outcome_id), source=source
+    )
+    return {"requested": True, "created": res["created"], "requestId": res["request"]["id"]}
+
+
+def request_update(store: OutcomeStore, outcome_id: str, *, source: str) -> Dict[str, Any]:
+    """Ask the step's agent to bring the tree up to date with what its session did.
+
+    It travels as every request does, and is an errand: no stage, and nothing the workflow waits for."""
+    node = store.get_node(outcome_id)
+    res = store.request_run(
+        outcome_id, kind=UPDATE, text=update_text(outcome_id, node.get("title") or outcome_id), source=source, errand=True
     )
     return {"requested": True, "created": res["created"], "requestId": res["request"]["id"]}
 

@@ -1084,12 +1084,15 @@ class OutcomeStore:
         session_id: str = "",
         not_before: Optional[float] = None,
         autopilot: Optional[bool] = None,
+        errand: bool = False,
     ) -> Dict[str, Any]:
         """Write a request on a step for the agent working on it: `text` is what that agent is told.
 
         One request lives on a step at a time. Asking again for what is still waiting (the
         same kind, stage and target) changes nothing. Different work must wait.
         A delayed advance retains the prior receipt until pickup so Pause can undo it.
+        An `errand` is no part of the workflow: once it is picked up, the request it came
+        after is the step's request again, so Autopilot and a wrap-up carry on from there.
         """
         with self.exclusive():
             current_rev = self._check_cas(None)
@@ -1130,6 +1133,10 @@ class OutcomeStore:
             if not_before is not None:
                 req["notBefore"] = not_before
                 req["previous"] = waiting
+            if errand:
+                prior = waiting.get("previous") if waiting and waiting.get("kind") == "ack" else waiting
+                if prior and prior.get("takenAt"):
+                    req["after"] = prior
             # Publish the mode and the request together: an idle watcher can
             # claim the first stage immediately after this write.
             if autopilot is True:
@@ -1156,9 +1163,12 @@ class OutcomeStore:
                 return None
             req.pop("previous", None)
             req.pop("notBefore", None)
+            after = req.pop("after", None)
             node.pop("autopilotWait", None)
             req["takenAt"] = utc_now()
             req["takenBy"] = taken_by
+            if after:
+                node["request"] = after  # an errand is handed out; the workflow's own request stands again
             self._write_node(outcome_id, node, f"outcome: take request {outcome_id}", current_rev)
             return dict(req)
 

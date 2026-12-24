@@ -1040,7 +1040,7 @@ def _stage_target(node: Dict[str, Any]) -> Tuple[str, str]:
 
 
 def _ask_cmd(store: OutcomeStore, args: argparse.Namespace) -> int:
-    """`outcomes next STEP` and `outcomes wrap-up STEP`: ask the step's agent to run something.
+    """`outcomes next STEP`, `outcomes update STEP` and `outcomes wrap-up STEP`: ask the step's agent to run something.
 
     Nothing is written when no agent is working on the step. `--here` is the agent itself
     asking (the `/next` chat command), which needs no lookup of who is working.
@@ -1064,12 +1064,13 @@ def _ask_cmd(store: OutcomeStore, args: argparse.Namespace) -> int:
     else:
         if not args.here and not _step_agent(store, args.id)["hasLivePane"]:
             raise OutcomeError(flow.NO_AGENT)
-        res = flow.request_wrap_up(store, args.id, source=args.source)
-        said = (
-            f"Asked the agent to wrap up \u201c{node['title']}\u201d."
-            if res["created"]
-            else "That is already asked. The agent has not picked it up yet."
-        )
+        if args.cmd == "update":
+            res = flow.request_update(store, args.id, source=args.source)
+            asked = f"Asked the agent to bring the tree up to date with what its session did on \u201c{node['title']}\u201d."
+        else:
+            res = flow.request_wrap_up(store, args.id, source=args.source)
+            asked = f"Asked the agent to wrap up \u201c{node['title']}\u201d."
+        said = asked if res["created"] else "That is already asked. The agent has not picked it up yet."
     print(json.dumps({**res, "message": said}) if args.json else said)
     return 0
 
@@ -1395,6 +1396,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_wrap.add_argument("--here", action="store_true", help="The agent on the step is the one asking (no lookup of who is working)")
     p_wrap.add_argument("--source", default="cli", help="Who asked, for the record")
     p_wrap.add_argument("--close", action="store_true", help="Close the step's agent tab once it is done with nothing uncommitted (the pane asks this)")
+    p_update = sub.add_parser("update", help="Ask the agent working on a step to bring the tree up to date with what its session did")
+    p_update.add_argument("id")
+    p_update.add_argument("--here", action="store_true", help="The agent on the step is the one asking (no lookup of who is working)")
+    p_update.add_argument("--source", default="cli", help="Who asked, for the record")
     p_auto = sub.add_parser("autopilot", help="Let a step's agent run each stage after the one before, stopping where you are needed")
     p_auto.add_argument("id")
     p_auto.add_argument("state", choices=["on", "off", "play"], help="play starts the workflow now; on arms it for the next request")
@@ -1791,7 +1796,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                     print(f"This agent now works on {bound['title']}")
             return 0
 
-        if args.cmd in ("next", "wrap-up"):
+        if args.cmd in ("next", "wrap-up", "update"):
             return _ask_cmd(store, args)
 
         if args.cmd == "autopilot":

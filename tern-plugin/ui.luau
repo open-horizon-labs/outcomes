@@ -355,6 +355,7 @@ local function openNodeMenu(ui: PaneUI, anchorKey: string, n: any, coords: { x: 
 		label = (n.status == "paused") and "Resume step" or "Pause step",
 	})
 	if not n.isDone then
+		table.insert(rows, { id = "update_tree", label = "Bring tree up to date" })
 		table.insert(rows, { id = "wrap_up", label = "Wrap up" })
 		table.insert(rows, { id = "done", label = "Mark done" })
 	end
@@ -456,6 +457,8 @@ local function handleMenuChoice(ui: PaneUI, choice: string)
 		st.composer = { mode = "decide", targetId = n.id, title = n.title, draft = "" }
 	elseif choice == "wrap_up" then
 		ui.send("svc", "wrap_up", n.id)
+	elseif choice == "update_tree" then
+		ui.send("svc", "update_tree", n.id)
 	elseif choice == "pause" then
 		ui.send("svc", "toggle_pause", n.id)
 	elseif choice == "done" then

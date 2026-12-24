@@ -104,9 +104,10 @@ fi
 
 # A Dissent tab gets the same preparation: refused the same way, and not opened.
 ctl click .oc-btn-icon
-await shown '.pop > .mi:nth-of-type(3)'
-ctl tree '.pop > .mi:nth-of-type(3)' | jq -e 'any(.nodes[]; .text == "Dissent in new session")'
-ctl click '.pop > .mi:nth-of-type(3)'
+# Found by what it says: the rows above it differ with what this computer has.
+await says '.pop > .mi' 'Dissent in new session'
+row=$(ctl tree '.pop > .mi' | jq -er '[.nodes[].text] | index("Dissent in new session") + 1')
+ctl click ".pop > .mi:nth-of-type($row)"
 dissent() { says .oc-refused 'Dissent on'; }
 await dissent
 says .oc-refused-foot 'run Dissent again'
