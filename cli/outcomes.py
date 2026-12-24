@@ -1644,6 +1644,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                 "skillsLinked": res.skills_linked,
                 "warnings": res.preflight_warnings,
             }
+            if not args.json:
+                for warning in res.preflight_warnings:
+                    print(f"[preflight] {warning}", file=sys.stderr)
             print(json.dumps(payload, indent=2) if args.json else str(res.primary_path))
             return 0
 
