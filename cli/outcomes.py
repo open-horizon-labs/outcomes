@@ -43,6 +43,7 @@ from outcomes_core.hydration import (  # noqa: E402
     is_omp_plugin_linked,
 )
 from outcomes_core import flow  # noqa: E402
+from outcomes_core import readers  # noqa: E402
 from outcomes_core import record as step_record  # noqa: E402
 from outcomes_core import refs as step_refs  # noqa: E402
 from outcomes_core.hydration import OUTCOMES_PANE_PROGRAM  # noqa: E402
@@ -937,6 +938,10 @@ def _add_ref_parsers(sub: Any) -> None:
     p_ref.add_argument("id")
     p_ref.add_argument("refs", nargs="*", help="concept:KEY, chat:ID, owner/repo#12, an issue's address, or #12")
     p_ref.add_argument("--remove", nargs="+", action="extend", default=[], metavar="REF", help="Stop pointing at these")
+    p_refs = sub.add_parser("refs", help="What a step points at, as each owner says now; or the steps that name one")
+    p_refs.add_argument("id", nargs="?")
+    p_refs.add_argument("--for", dest="for_ref", metavar="REF", help="List the steps that name this reference")
+    sub.add_parser("unaligned", help="Chats and open GitHub issues that no step points at")
 
 
 def _run_ref(store: OutcomeStore, args: argparse.Namespace) -> int:
@@ -948,6 +953,50 @@ def _run_ref(store: OutcomeStore, args: argparse.Namespace) -> int:
         print(json.dumps({"id": args.id, "refs": now}, indent=2))
     else:
         print(f"{args.id} now points at {', '.join(now)}." if now else f"{args.id} now points at nothing.")
+    return 0
+
+
+def _ref_line(entry: Dict[str, Any]) -> str:
+    said = f"not read: {entry['error']}" if entry["error"] else entry["state"]
+    where = f" on {entry['where']}" if entry["where"] else ""
+    title = f"  {entry['title']}" if entry["title"] else ""
+    return f"- {entry['ref']}  ({said}{where}){title}"
+
+
+def _run_refs(store: OutcomeStore, args: argparse.Namespace) -> int:
+    if bool(args.id) == bool(args.for_ref):
+        raise ValidationError("Name one step, or give --for and one reference.")
+    if args.for_ref:
+        steps = [{"id": n["id"], "title": n["title"], "status": n.get("status")}
+                 for n in step_refs.steps_for(store, args.for_ref)]
+        if args.json:
+            print(json.dumps({"ref": step_refs.normalise(args.for_ref), "steps": steps}, indent=2))
+        else:
+            print("\n".join(f"- {s['id']}  ({s['status']})  {s['title']}" for s in steps) or "No step names it.")
+        return 0
+    entries = readers.read(store.get_node(args.id).get("refs") or [])
+    if args.json:
+        print(json.dumps({"refs": entries}, indent=2))
+    else:
+        print("\n".join(map(_ref_line, entries)) or f"{args.id} points at nothing.")
+    return 0
+
+
+def _run_unaligned(store: OutcomeStore, args: argparse.Namespace) -> int:
+    found = readers.unaligned(store, default_sessions_path())
+    if args.json:
+        print(json.dumps(found, indent=2))
+        return 0
+    coverage = found["coverage"]
+    lines: List[str] = []
+    for title, entries in (("Chats no step points at:", found["chats"]), ("Open issues no step points at:", found["issues"])):
+        if entries:
+            lines += [title, *map(_ref_line, entries)]
+    missing = [f"- {c['member']} did not answer, so its chats may be missing." for c in coverage["chats"] if not c["answered"]]
+    missing += [f"- {r['repo']}: {r['reason']}" for r in coverage["issues"] if r["reason"]]
+    if missing:
+        lines += ["Not everything was read:", *missing]
+    print("\n".join(lines) or "Every chat and open issue that was found is pointed at by a step.")
     return 0
 
 
@@ -1248,6 +1297,10 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         if args.cmd == "ref":
             return _run_ref(store, args)
+        if args.cmd == "refs":
+            return _run_refs(store, args)
+        if args.cmd == "unaligned":
+            return _run_unaligned(store, args)
 
         if args.cmd == "detail":
             view = store.step_view(args.id, include_archived=False)

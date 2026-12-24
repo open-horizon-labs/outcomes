@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 from outcomes_core import public, refs  # noqa: E402
+from outcomes_core.hydration import SessionRegistry  # noqa: E402
 from outcomes_core.project import adopt_machine_store, preview, share, start  # noqa: E402
 from outcomes_core.store import OutcomeStore, ValidationError  # noqa: E402
 from outcomes_core.treemerge import merge_store  # noqa: E402
@@ -156,6 +160,153 @@ class Publishing(Case):
     def test_concepts_an_older_release_published_are_not_dropped(self) -> None:
         old = json.dumps({"id": "s", "title": "Step", "conceptRefs": ["sleep"]}).encode()
         self.assertEqual(json.loads(public.public_file("nodes/s.json", old))["refs"], ["concept:sleep"])
+
+
+FAKE_GH = """#!/bin/sh
+if [ -n "$GH_SIGNED_OUT" ]; then
+  echo "To get started with GitHub CLI, please run:  gh auth login" >&2; exit 4
+fi
+case "$*" in
+  "api repos/acme/app/issues/1") echo '{"title":"Crashes on wake","state":"closed","html_url":"https://github.com/acme/app/issues/1"}';;
+  "issue list --repo acme/app "*) echo '[{"number":2,"title":"Pointed at","url":"u2"},{"number":3,"title":"Nobody","url":"u3"}]';;
+  *) echo "gh: Not Found (HTTP 404)" >&2; exit 1;;
+esac
+"""
+
+
+def serve(test: unittest.TestCase) -> tuple:
+    """A Tether that answers `GET /chats` with `listing`, set by the test."""
+    class Handler(BaseHTTPRequestHandler):
+        listing: dict = {}
+
+        def do_GET(self) -> None:
+            body = json.dumps(self.listing).encode()
+            self.send_response(200 if self.path == "/chats" else 404)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    test.addCleanup(server.server_close)
+    test.addCleanup(server.shutdown)
+    return Handler, server.server_address[1]
+
+
+def chat(cid: str, peer: str, **more: object) -> dict:
+    return {"id": cid, "peer": peer, "title": f"Chat {cid}", "state": "working", "kind": "blank", "archived": None, **more}
+
+
+class Reading(Case):
+    """Through the CLI, with a local Tether and a `gh` of our own."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.tether, self.port = serve(self)
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        (bin_dir / "gh").write_text(FAKE_GH, encoding="utf-8")
+        (bin_dir / "gh").chmod(0o755)
+        self.sessions = self.root / "sessions.json"
+        self.env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}", "OUTCOMES_WM_HERE": "",
+                    "OUTCOMES_SESSIONS": str(self.sessions), "WMMM_TETHER": f"http://127.0.0.1:{self.port}",
+                    "no_proxy": "127.0.0.1", "GH_SIGNED_OUT": ""}
+
+    def cli(self, *args: str, **env: str) -> dict:
+        done = subprocess.run([sys.executable, str(CLI), "--store", str(self.store.root), "--json", *args],
+                              capture_output=True, text=True, env={**self.env, **env}, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return json.loads(done.stdout)
+
+    def read(self, step: str, **env: str) -> dict:
+        return {entry["ref"]: entry for entry in self.cli("refs", step, **env)["refs"]}
+
+    def test_a_chat_is_read_from_the_member_that_holds_it(self) -> None:
+        other, port = serve(self)
+        self.tether.listing = {
+            "chats": [chat("a", "there", state="ended")],  # a stale account of a peer's chat
+            "swarm": [{"name": "here", "address": "127.0.0.1", "port": self.port},
+                      {"name": "there", "address": "127.0.0.1", "port": port}],
+        }
+        other.listing = {"chats": [chat("a", "there", state="question")]}
+        step = self.step("Sleep")
+        self.cli("ref", step, "chat:a")
+        entry = self.read(step)["chat:a"]
+        self.assertEqual((entry["state"], entry["where"], entry["title"]), ("question", "there", "Chat a"))
+        self.assertEqual([s["id"] for s in self.cli("refs", "--for", "chat:a")["steps"]], [step])
+
+    def test_a_tether_that_does_not_answer_gives_no_state(self) -> None:
+        step = self.step("Sleep")
+        self.cli("ref", step, "chat:a")
+        entry = self.read(step, WMMM_TETHER="http://127.0.0.1:1")["chat:a"]
+        self.assertNotIn("state", entry)
+        self.assertIn("did not answer", entry["error"])
+
+    def test_a_member_that_is_away_is_not_reported_from_another_members_copy(self) -> None:
+        self.tether.listing = {
+            "chats": [chat("a", "there", state="ended")],
+            "swarm": [{"name": "here", "address": "127.0.0.1", "port": self.port},
+                      {"name": "there", "address": "127.0.0.1", "port": 1}],
+        }
+        step = self.step("Sleep")
+        self.cli("ref", step, "chat:a")
+        entry = self.read(step)["chat:a"]
+        self.assertNotIn("state", entry)
+        self.assertEqual(entry["where"], "there")
+
+    def test_github_signed_out_fails_only_the_issues(self) -> None:
+        self.tether.listing = {"chats": [chat("a", "here")]}
+        step = self.step("Sleep")
+        self.cli("ref", step, "chat:a", "acme/app#1")
+        found = self.read(step, GH_SIGNED_OUT="1")
+        self.assertIn("gh auth login", found["issue:acme/app#1"]["error"])
+        self.assertNotIn("state", found["issue:acme/app#1"])
+        self.assertEqual((found["chat:a"]["state"], found["chat:a"]["error"]), ("working", None))
+
+    def test_a_closed_issue_reads_closed(self) -> None:
+        step = self.step("Sleep")
+        self.cli("ref", step, "acme/app#1", "acme/app#404")
+        found = self.read(step)
+        self.assertEqual(found["issue:acme/app#1"]["state"], "closed")
+        self.assertNotIn("state", found["issue:acme/app#404"])
+
+    def test_concepts_are_known_or_not(self) -> None:
+        tool = self.root / "wm-here"
+        tool.write_text("#!/bin/sh\nprintf '## Sleep (wm³ concept `sleep`)\\n\\n## nope\\n\\nnope: not on this map.\\n'\n",
+                        encoding="utf-8")
+        tool.chmod(0o755)
+        step = self.step("Sleep")
+        self.cli("ref", step, "concept:sleep", "concept:nope")
+        found = self.read(step, OUTCOMES_WM_HERE=str(tool))
+        self.assertEqual((found["concept:sleep"]["state"], found["concept:sleep"]["title"]), ("known", "Sleep"))
+        self.assertEqual(found["concept:nope"]["state"], "unknown")
+
+    def test_unaligned_lists_what_no_step_points_at_and_says_who_did_not_answer(self) -> None:
+        self.tether.listing = {
+            "chats": [chat("named", "here"), chat("bound", "here"), chat("loose", "here"),
+                      chat("put-away", "here", archived=True), chat("lib", "here", kind="librarian")],
+            "swarm": [{"name": "here", "address": "127.0.0.1", "port": self.port},
+                      {"name": "asleep", "address": "127.0.0.1", "port": 1}],
+        }
+        step = self.step("Sleep", repos=REPO)
+        refs.add(self.store, step, ["chat:named", "#2"])
+        SessionRegistry(self.sessions).record(step, tether_chat_id="bound")
+        found = self.cli("unaligned")
+        self.assertEqual([c["ref"] for c in found["chats"]], ["chat:loose"])
+        self.assertEqual([i["ref"] for i in found["issues"]], ["issue:acme/app#3"])
+        self.assertEqual(found["coverage"]["chats"],
+                         [{"member": "here", "answered": True}, {"member": "asleep", "answered": False}])
+        self.assertEqual(found["coverage"]["issues"], [{"repo": "acme/app", "answered": True, "reason": None}])
+
+    def test_unaligned_does_not_pass_off_an_unread_repository_as_clean(self) -> None:
+        self.step("Sleep", repos=REPO)
+        found = self.cli("unaligned", GH_SIGNED_OUT="1", WMMM_TETHER="http://127.0.0.1:1")
+        self.assertEqual(found["issues"], [])
+        self.assertFalse(found["coverage"]["issues"][0]["answered"])
+        self.assertEqual([c["answered"] for c in found["coverage"]["chats"]], [False])
 
 
 if __name__ == "__main__":

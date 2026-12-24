@@ -5,6 +5,7 @@ to Tether's real HTTP API (`WMMM_TETHER` or `http://<tailscale-ip>:8733`).
 """
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import socket
@@ -89,10 +90,17 @@ class TetherClient:
         except urllib.error.HTTPError as exc:
             raw = exc.read().decode("utf-8", errors="replace").strip()
             raise TetherError(f"Tether returned HTTP {exc.code} for GET {path}: {raw or exc.reason}") from exc
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, http.client.HTTPException) as exc:
             raise TetherError(
                 f"Tether is offline at {self.base_url} ({exc}). Start wm3/tether or set WMMM_TETHER."
             ) from exc
+
+    def listing(self) -> Dict[str, Any]:
+        """The chats this Tether lists, and `swarm` when it belongs to one."""
+        data = self._get_json("/chats")
+        if not isinstance(data, dict) or not isinstance(data.get("chats"), list):
+            raise TetherError(f"{self.base_url} did not answer with a list of chats.")
+        return data
 
     def status(self, *, timeout: Optional[float] = None) -> Dict[str, Any]:
         """Non-throwing snapshot of Tether reachability and the chats it holds."""
