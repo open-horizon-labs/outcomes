@@ -217,7 +217,8 @@ outcomes archive STEP_ID                    # "drop", "remove", "archive": hidde
 Chats do not move between machines, and Outcomes does not keep machines. The step
 carries the work: an agent opened on it on the other machine starts from its
 context pack, which holds the path down to the step, what was decided and the
-latest checkpoints.
+notes left on it. Checkpoints stay on the machine that wrote them, so what the
+next agent must know goes in a note.
 
 When the user says to keep going, continue, or pick this work up on another
 machine, find the step first: the bound step (`$OUTCOMES_ACTIVE_ID`), else
@@ -225,7 +226,7 @@ machine, find the step first: the bound step (`$OUTCOMES_ACTIVE_ID`), else
 
 ```sh
 outcomes steer STEP_ID steer "A decision made here, in the user's words"
-outcomes checkpoint STEP_ID --session-id "SESSION_ID" --next "Where the work stands and what comes next"
+outcomes steer STEP_ID note "Where the work stands, what comes next, and the branch and commit it is on"
 ```
 
 Commit the work and push its branch so the other machine can fetch it. The tree
