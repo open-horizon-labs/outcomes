@@ -91,10 +91,11 @@ outcomes project pull
 
 In the Outcomes pane, a step's **Details** show each reference with what its owner says now; one that could not be asked reads “not known”. **Serves no step**, at the foot of the tree, lists the chats on your Tether machines and the open issues of the steps' GitHub repositories that no step points at, each with a **Link** button for the step you are showing. It is work nothing on the tree asks for yet. Archived chats are left out, and chats appear only on a computer set up for Tether.
 
-**Another machine.** The tree travels with the repository: `outcomes project push` on one machine, `outcomes project init` on the other. Outcomes does not set machines up, and chats do not move between them. Before you leave a step, commit and push its branch and say where it stands:
+**Another machine.** The tree travels with the repository: `outcomes project push` on one machine, `outcomes project init` on the other. Outcomes does not set machines up, and chats do not move between them. Work travels only when it is committed and pushed and the tree is pushed. Before you leave a step, commit and push its branch, say where it stands, and push the tree:
 
 ```sh
 outcomes state STEP_ID --stands "Filters restore; price range still swaps wrongly" --next "Fix the swapped range"
+outcomes project push
 ```
 
 It tells you what the other machine would not get. There, open an agent on the step: the machine first brings in the tree and the branch, clones the repository if it is missing, and checks out the recorded commit. If it cannot, it says why and opens nothing. `outcomes take STEP_ID` does the same without starting an agent, and `outcomes take STEP_ID --origin URL` works from any folder.

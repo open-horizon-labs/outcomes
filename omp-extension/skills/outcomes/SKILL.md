@@ -232,12 +232,14 @@ outcomes archive STEP_ID                    # "drop", "remove", "archive": hidde
 Chats do not move between machines, and Outcomes does not keep machines. The step
 carries the work: an agent opened on it on the other machine starts from its
 context pack, which holds the path down to the step, what was decided, the notes
-left on it and its state of play. Checkpoints stay on the machine that wrote them.
+left on it and its state of play. Checkpoints stay on the machine that wrote them,
+and a note is no substitute for the state of play.
 
 When the user says to keep going, continue, or pick this work up on another
 machine, find the step first: the bound step (`$OUTCOMES_ACTIVE_ID`), else
-`outcomes match-cwd "$PWD"`. Commit the work and push its branch, then leave the
-step so the next agent can start from it:
+`outcomes match-cwd "$PWD"`. Work travels only when it is committed and pushed
+and the tree is pushed: commit, push the branch, then leave the step so the next
+agent can start from it:
 
 ```sh
 outcomes steer STEP_ID steer "A decision made here, in the user's words"
@@ -254,12 +256,15 @@ The tree reaches the other machine through the project's repository:
 `outcomes project push` here, under the rules in "Where the tree lives", and
 `outcomes project init` there. Then tell the user to open an agent on the step
 from the Outcomes pane on that machine. Opening it (or `outcomes launch`) first
-runs `outcomes take STEP_ID`: it brings in the tree, clones a repository that is
-missing and puts the step's checkout at the recorded commit. When something is in
-the way it says what and opens nothing; `outcomes launch STEP_ID --anyway`
-starts regardless, with the problems at the top of the context pack.
-`outcomes take STEP_ID --origin URL` does the same from any folder, for the
-project whose repository is at URL.
+does what `outcomes take STEP_ID` does: it brings in the tree, clones a
+repository that is missing and puts the step's checkout at the recorded commit.
+When something is in the way it says what and opens nothing;
+`outcomes launch STEP_ID --anyway` starts regardless, with the problems at the
+top of the context pack. `outcomes take STEP_ID --origin URL` does the same
+without an agent from any folder, for the project whose repository is at URL.
+
+If the context pack says this machine's code is not at the recorded commit, run
+`outcomes take STEP_ID` before changing anything.
 
 Do not copy the tree, the work or the conversation over by hand, and do not ask
 Tether to move the chat. Setting a machine up and signing it in are the user's.

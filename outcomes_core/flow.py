@@ -55,7 +55,8 @@ def wrap_up_text(outcome_id: str, title: str) -> str:
         "yet, leave them on this computer; publishing them is my decision.\n"
         "4. Mark the step done (outcome_tree done): closing the step is the last act of shipping "
         "(the ship rule in skill://outcomes, section 4). "
-        "If something still has to happen first, leave the step open and record what as a note."
+        "If something still has to happen first, leave the step open and record where it stands and what comes next "
+        f"with `outcomes state {outcome_id} --stands TEXT --next TEXT`."
     )
 
 

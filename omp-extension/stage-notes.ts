@@ -51,10 +51,11 @@ const OWES: Record<Stage, (step: string) => string> = {
 		`Lay the options out as a tree: one nested step per candidate (outcome_tree add, parentId ${step}, disposition candidate, tactic = the option, justification = why it might be right). ` +
 		`When one is chosen, set the step's own tactic and justification (outcome_tree edit ${step}) and mark every candidate: outcome_tree edit with disposition selected, rejected or deferred. Selecting is never refused; say why the chosen one is needed and why this way when you know. Then outcome_tree stage solution-space.`,
 	execute: step =>
-		`Record each decision the user makes when they make it, in their words (outcome_tree steer ${step}), and nest a step when the work forks into something that could be finished or dropped by itself. outcome_tree stage execute as you start.`,
+		`Record each decision the user makes when they make it, in their words (outcome_tree steer ${step}), and nest a step when the work forks into something that could be finished or dropped by itself. outcome_tree stage execute as you start. ` +
+		`Before you stop with the step unfinished, or when the work is to go on elsewhere, commit and push it and run \`outcomes state ${step} --stands "…" --next "…"\`: work reaches another machine only when it is committed and pushed and the tree is pushed (\`outcomes project push\`, where the tree is shared). \`outcomes take ${step}\` brings it in there.`,
 	ship: step =>
 		`Closing the step is the last act of shipping. Once the work is pushed or merged, running where it runs and checked there, mark it done (outcome_tree done ${step}) without asking, and tell the user it is closed and how to reopen it (outcomes edit ${step} --status active). ` +
-		`Leave it open only while something still has to happen, and record what as a note.`,
+		`Leave it open only while something still has to happen, and record what with \`outcomes state ${step} --stands "…" --next "…"\`.`,
 };
 
 /** Said with every stage: what the step answers and who works it belong on the step too. */
