@@ -76,6 +76,17 @@ class Recording(Case):
                 refs.add(self.store, step, ["concept:good", bad])
         self.assertEqual(self.store.get_node(step)["refs"], [])
 
+    def test_a_mistyped_chat_id_is_told_what_one_looks_like(self) -> None:
+        step = self.step("Sleep")
+        for bad in ("chat:abc123", "chat:01a2a4a1-855c-77be-9afd-44327eaa39fa", "chat:"):
+            with self.subTest(bad=bad), self.assertRaises(ValidationError) as refused:
+                refs.add(self.store, step, [bad])
+            self.assertIn("12 characters", str(refused.exception))
+            self.assertIn("chat:0123456789ab", str(refused.exception))
+        with self.assertRaises(ValidationError) as refused:
+            refs.add(self.store, step, ["acme/app"])
+        self.assertNotIn("12 characters", str(refused.exception))
+
     def test_issues_and_steps_are_many_to_many(self) -> None:
         one, two = self.step("Sleep"), self.step("Wake")
         refs.add(self.store, one, ["acme/app#1", "acme/app#2"])

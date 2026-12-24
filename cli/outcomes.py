@@ -56,7 +56,9 @@ from outcomes_core.project import TREE_REF, ProjectError, adopt_machine_store, p
 from outcomes_core.project import preview as preview_project  # noqa: E402
 from outcomes_core.project import share as share_project  # noqa: E402
 from outcomes_core.project import start as start_project  # noqa: E402
-from outcomes_core.tether_client import local_peer_name, tether_enabled  # noqa: E402
+from outcomes_core.tether_client import (  # noqa: E402
+    ASK_FOR_TETHER, GET_TETHER, NOT_SET_UP, WHY_TETHER, local_peer_name, tether_enabled,
+)
 from outcomes_core.store import OH_ADVERSARIAL_KINDS, OH_STAGE_ORDER, ValidationError, age_of, state_of_play_lines  # noqa: E402
 
 
@@ -431,7 +433,10 @@ def _machines_cmd(args: argparse.Namespace) -> int:
         print(json.dumps(names) if args.json else "\n".join(names))
         return 0
     listed = [machines.machine(args.name)] if args.name else machines.machines()
-    print(json.dumps(listed, indent=2) if args.json else "\n".join(map(_machine_line, listed)))
+    if args.json:
+        print(json.dumps(listed, indent=2))
+    else:
+        print("\n".join([*map(_machine_line, listed), *sorted({m["help"] for m in listed if m.get("help")})]))
     return 0
 
 
@@ -995,6 +1000,8 @@ def _enrich_snapshot(
     snap["here"] = here
     snap["tetherOnline"] = bool(tether_st.get("online", False))
     snap["tetherUrl"] = tether_st.get("url") or ""
+    # For the pane, which lists no machines without Tether: its lines, none where Tether is set up.
+    snap["tetherHelp"] = [] if tether_enabled() else [WHY_TETHER, ASK_FOR_TETHER]
     return snap
 
 
@@ -1164,7 +1171,10 @@ def _run_refs(store: OutcomeStore, args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps({"refs": entries}, indent=2))
     else:
-        print("\n".join(map(_ref_line, entries)) or f"{args.id} points at nothing.")
+        lines = list(map(_ref_line, entries))
+        if any(NOT_SET_UP in (entry["error"] or "") for entry in entries):
+            lines.append(GET_TETHER)
+        print("\n".join(lines) or f"{args.id} points at nothing.")
     return 0
 
 
@@ -1183,7 +1193,7 @@ def _run_unaligned(store: OutcomeStore, args: argparse.Namespace) -> int:
     if "note" in coverage:
         missing.append(f"- {coverage['note']}")
     if args.only != "issue" and not coverage["chats"]:
-        missing.append("- Tether is not set up on this computer, so no chats were listed.")
+        missing.append(f"- Tether is not set up on this computer, so no chats were listed.\n  {GET_TETHER}")
     if missing:
         lines += ["Not everything was read:", *missing]
     print("\n".join(lines) or "Every chat and open issue that was found is pointed at by a step.")

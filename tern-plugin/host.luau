@@ -106,6 +106,8 @@ type State = {
 	revision: number,
 	here: string,
 	tetherOnline: boolean,
+	-- Why to want Tether and whom to ask, where it is not set up on this computer; empty where it is.
+	tetherHelp: { string },
 	nodes: { OutcomeNode },
 	byId: { [string]: OutcomeNode },
 	childrenByParent: { [string]: { OutcomeNode } },
@@ -1222,6 +1224,7 @@ refresh = function(state: State, cx: BlockCx, preferredZoomId: string?)
 			startCountdown(state, cx, decoded.now or 0)
 			state.here = type(decoded.here) == "string" and decoded.here or ""
 			state.tetherOnline = decoded.tetherOnline == true
+			state.tetherHelp = type(decoded.tetherHelp) == "table" and decoded.tetherHelp or {}
 			state.copyProblem = type(decoded.copyProblem) == "string" and decoded.copyProblem or ""
 			rebuildIndex(state)
 			rollUpWorkers(state)
@@ -1404,6 +1407,12 @@ local function askMachines(state: State, node: OutcomeNode, cx: BlockCx)
 		end
 		state.machines = { seq = seq, id = node.id, rows = shown }
 		cx:render()
+	end
+	-- Without Tether there is none to ask about: one row says so and leads to how to get it.
+	if #state.tetherHelp > 0 then
+		rows[1] = { name = "", needsTether = true, canTake = false, line = "" }
+		publish()
+		return
 	end
 	local function ask(what: string, answered: (any) -> ())
 		local argv = { "python3", state.cliPath, "--json", "machines", what }
@@ -2133,6 +2142,7 @@ tern.block.define("tree", {
 			revision = -1,
 			here = "",
 			tetherOnline = false,
+			tetherHelp = {},
 			nodes = {},
 			byId = {},
 			childrenByParent = {},
@@ -2279,6 +2289,16 @@ tern.block.define("tree", {
 				else
 					offerAgentTabs(state, n, "pick", cx, windowKey)
 				end
+			end
+		elseif action == "tether_help" then
+			local n = state.byId[val]
+			if n and #state.tetherHelp > 0 then
+				state.notices[n.id] = {
+					id = n.id,
+					heading = "Starting an agent on another machine needs Tether, which is not set up on this computer.",
+					problems = state.tetherHelp,
+				}
+				cx:render()
 			end
 		elseif action == "launch_on" then
 			local id, machine = string.match(val, "^([^:]+):(.+)$")

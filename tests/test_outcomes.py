@@ -1060,6 +1060,13 @@ class OutcomeCoreTests(unittest.TestCase):
         run("--json", "add", "A step")
         self.assertEqual(json.loads(run("--json", "list").stdout)["tetherUrl"], "")
         self.assertTrue(json.loads(run("--json", "list", **there).stdout)["tetherOnline"])
+        # The pane is told how to get Tether only where there is none.
+        help_lines = json.loads(run("--json", "list", "--fast").stdout)["tetherHelp"]
+        self.assertEqual(len(help_lines), 2)
+        self.assertIn("contact Drazen or Muness", help_lines[1])
+        self.assertEqual(json.loads(run("--json", "list", **there).stdout)["tetherHelp"], [])
+        said = run("unaligned", "--only", "chat").stdout
+        self.assertIn("so no chats were listed.\n  With Tether", said)
 
         # An offline Tether degrades cleanly: status() does not raise.
         offline = TetherClient(base_url="http://127.0.0.1:1", timeout=0.3).status()

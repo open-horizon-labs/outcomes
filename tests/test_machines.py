@@ -249,8 +249,21 @@ class Listing(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home, \
                 mock.patch.dict(os.environ, {"HOME": home, "WMMM_TETHER": ""}):
             only = machines.machines()
+            other = machines.machine("server")
         self.assertEqual([(m["here"], m["canTake"], m["reason"]) for m in only],
                          [(True, False, "Tether is not set up on this computer.")])
+        # Not "Tether cannot reach it": nothing was asked.
+        self.assertEqual((other["canTake"], other["reason"]), (False, "Tether is not set up on this computer."))
+        for record in (*only, other):
+            self.assertIn("contact Drazen or Muness", record["help"])
+
+    def test_the_listing_printed_without_tether_says_how_to_get_it_once(self) -> None:
+        with tempfile.TemporaryDirectory() as home:
+            env = {**os.environ, "HOME": home, "WMMM_TETHER": ""}
+            said = subprocess.run([sys.executable, str(CLI), "machines"], env=env, capture_output=True, text=True)
+        self.assertEqual(said.returncode, 0, said.stderr)
+        self.assertIn("cannot take the work. Tether is not set up on this computer.", said.stdout)
+        self.assertEqual(said.stdout.count("contact Drazen or Muness"), 1, said.stdout)
 
 
 class LaunchOn(unittest.TestCase):
@@ -282,6 +295,16 @@ class LaunchOn(unittest.TestCase):
         if push_tree:
             self.one.ok("project", "push", "--publish", cwd=self.app)
         return commit
+
+    def test_without_tether_that_is_the_reason_given_before_any_other(self) -> None:
+        # The tree is not published and the remote is a folder: each would be a reason of its own.
+        res = self.one.run("--json", "launch", self.step, "--on", "server", cwd=self.app, WMMM_TETHER="")
+        said = json.loads(res.stdout)
+        self.assertEqual((res.returncode, said["started"], len(said["problems"])), (3, False, 2), said)
+        self.assertEqual(said["problems"][0],
+                         "Starting an agent on another computer needs Tether. Tether is not set up on this computer.")
+        self.assertIn("contact Drazen or Muness", said["problems"][1])
+        self.assertEqual(self.laptop.requests + self.server.requests, [])
 
     def launch(self, on: str = "server") -> Tuple[int, Dict[str, Any]]:
         res = self.one.run("--json", "launch", self.step, "--on", on, cwd=self.app, WMMM_TETHER=self.laptop.url)

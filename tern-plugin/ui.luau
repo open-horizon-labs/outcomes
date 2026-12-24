@@ -279,17 +279,20 @@ end
 -- Menu rows for a step's agent. A step with no agent of its own can use an agent
 -- tab already open in this window (`tabs`, from the service) or start one.
 -- The owner's other computers: one that cannot take the work is shown with its reason.
+-- Without Tether there are none, and one row leads to how to get it.
 local function addMachineRows(rows: { any }, machines: { any })
 	if #machines == 0 then
 		return
 	end
 	table.insert(rows, "-")
 	for _, m in machines do
-		table.insert(rows, {
-			id = "on:" .. m.name,
-			label = "On " .. m.name .. (if m.canTake then " · " else " — ") .. m.line,
-			disabled = not m.canTake,
-		})
+		table.insert(rows, if m.needsTether
+			then { id = "tether", label = "Other machines need Tether · How to get it" }
+			else {
+				id = "on:" .. m.name,
+				label = "On " .. m.name .. (if m.canTake then " · " else " — ") .. m.line,
+				disabled = not m.canTake,
+			})
 	end
 end
 
@@ -441,6 +444,8 @@ local function handleMenuChoice(ui: PaneUI, choice: string)
 		ui.send("svc", choice, n.id)
 	elseif string.sub(choice, 1, 3) == "on:" then
 		ui.send("svc", "launch_on", n.id .. ":" .. string.sub(choice, 4))
+	elseif choice == "tether" then
+		ui.send("svc", "tether_help", n.id)
 	elseif string.sub(choice, 1, 4) == "use:" then
 		ui.send("svc", "attach", n.id .. ":" .. string.sub(choice, 5))
 	elseif choice == "dissent" or choice == "review" or choice == "salvage" then

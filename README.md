@@ -100,7 +100,7 @@ outcomes project push
 
 It tells you what the other machine would not get.
 
-Where Tether joins your machines, choose the machine when you open the agent: **Open agent** starts one here, and the step's menu (the **···** button beside it) also lists your other machines with what each says now (signed in, quota left, chats working), or why it cannot take the work. Choosing one starts a new agent there on the step; no chat moves. From a terminal that is `outcomes machines` and `outcomes launch STEP_ID --on MACHINE`. Nothing is sent until the step and its recorded commit are on the remote, and the tree is never pushed for you.
+Where Tether joins your machines, choose the machine when you open the agent: **Open agent** starts one here, and the step's menu (the **···** button beside it) also lists your other machines with what each says now (signed in, quota left, chats working), or why it cannot take the work. Choosing one starts a new agent there on the step; no chat moves. From a terminal that is `outcomes machines` and `outcomes launch STEP_ID --on MACHINE`. Nothing is sent until the step and its recorded commit are on the remote, and the tree is never pushed for you. Without Tether the menu has one row instead, **Other machines need Tether**, which opens what Tether adds and whom to ask for it; `outcomes machines` and `outcomes launch STEP_ID --on MACHINE` say the same.
 
 Without Tether, open an agent on the step on the other machine. Either way the machine first brings in the tree and the branch, clones the repository if it is missing, and checks out the recorded commit. If it cannot, it says why and opens nothing. `outcomes take STEP_ID` does the same without starting an agent, and `outcomes take STEP_ID --origin URL` works from any folder.
 

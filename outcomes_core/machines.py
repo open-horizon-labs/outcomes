@@ -22,7 +22,7 @@ from .project import step_is_published, written_origin
 from .readers import member_url, not_connected, swarm_members, sync_peers
 from .stateofplay import bring_tree, not_on_remote
 from .store import OutcomeError, OutcomeStore, _scrub_secret_url
-from .tether_client import TetherClient, TetherError, local_peer_name, tether_enabled
+from .tether_client import GET_TETHER, NOT_SET_UP, TetherClient, TetherError, local_peer_name, tether_enabled
 
 # However many computers hang or trickle, the list is done by these; a later answer is not known.
 LIST_TIMEOUT = 1.0
@@ -168,10 +168,17 @@ def other_names() -> List[str]:
     return sorted({*urls, *off} - {here})
 
 
+def _without_tether(name: str, *, here: bool) -> Dict[str, Any]:
+    """A computer where Tether is not set up here: `help` says why to want Tether and whom to ask."""
+    return {**_record(name, "", here=here, why=NOT_SET_UP), "help": GET_TETHER}
+
+
 def machine(name: str) -> Dict[str, Any]:
     """One of the other computers, and what it says now."""
+    if not tether_enabled():
+        return _without_tether(name, here=False)
     deadline = time.monotonic() + LIST_DEADLINE
-    url = (_swarm_listed(TetherClient().base_url, deadline) or {}).get(name) if tether_enabled() else None
+    url = (_swarm_listed(TetherClient().base_url, deadline) or {}).get(name)
     if not url:
         return _record(name, "", here=False, why="Tether cannot reach it now.")
     return _record(name, url, here=False, facts=_ask({name: url}, _PATHS, deadline)[name])
@@ -181,7 +188,7 @@ def machines() -> List[Dict[str, Any]]:
     """Every enrolled computer with what it says now, this one first. Without a swarm, or
     without Tether here, this computer alone, its `reason` saying why it is alone."""
     if not tether_enabled():
-        return [_record(local_peer_name(), "", here=True, why="Tether is not set up on this computer.")]
+        return [_without_tether(local_peer_name(), here=True)]
     found = _survey(_PATHS, time.monotonic() + LIST_DEADLINE)
     if not found:
         url = TetherClient().base_url
@@ -214,6 +221,9 @@ def launch_on(store: OutcomeStore, step_id: str, machine: str, *, registry: Work
         return {"ok": not problems, "chat": chat, "machine": where, "problems": problems, "started": started,
                 **({"note": note} if note else {})}
 
+    # Asked first: without Tether no other reason matters, and nothing here needs fetching to say so.
+    if not tether_enabled():
+        return result([f"Starting an agent on another computer needs Tether. {NOT_SET_UP}", GET_TETHER])
     tree, why = bring_tree(store)
     if tree == "unreachable":
         return result([why])

@@ -42,6 +42,10 @@ def normalise(ref: str, node: Optional[Dict[str, Any]] = None) -> str:
         body = body.strip()
         if (body and body.isprintable()) if kind == "concept" else _CHAT_ID.fullmatch(body):
             return f"{kind}:{body}"
+        if kind == "chat":
+            raise ValidationError(f"'{ref}' is not a chat reference. A chat id is the 12 characters Tether gives "
+                                  "a chat, each 0-9 or a-f, as in chat:0123456789ab. `outcomes unaligned` lists "
+                                  "chats with their ids.")
     else:
         if colon and kind == "issue":
             text = body.strip()

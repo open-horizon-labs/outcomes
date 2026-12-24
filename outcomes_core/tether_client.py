@@ -61,6 +61,14 @@ def tether_enabled() -> bool:
         return True
     return any((Path.home() / service).is_file() for service in _TETHER_SERVICES)
 
+NOT_SET_UP = "Tether is not set up on this computer."
+# Said once wherever something needs Tether and it is not here: why to want it, and whom to ask.
+WHY_TETHER = ("With Tether your computers work as one: see which of them is signed in and free, start an agent "
+              "on any of them from a step, and find every chat they hold.")
+ASK_FOR_TETHER = ("Tether is closed source. To get it, contact Drazen or Muness: "
+                  "https://github.com/open-horizon-labs/outcomes")
+GET_TETHER = f"{WHY_TETHER} {ASK_FOR_TETHER}"
+
 
 def resolve_tether_url(env: Optional[Dict[str, str]] = None) -> str:
     """Resolve Tether's base HTTP URL: WMMM_TETHER -> Tailscale IPv4:8733 -> 127.0.0.1:8733."""

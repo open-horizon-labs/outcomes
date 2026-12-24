@@ -20,7 +20,7 @@ from .hydration import SessionRegistry
 from .memory import wm_here
 from .refs import github_repo
 from .store import OutcomeStore
-from .tether_client import TetherClient, TetherError, tether_enabled
+from .tether_client import NOT_SET_UP, TetherClient, TetherError, tether_enabled
 
 TETHER_TIMEOUT = 3.0
 GITHUB_TIMEOUT = 10.0
@@ -140,7 +140,7 @@ def _swarm() -> Tuple[Chats, Dict[str, bool], str]:
     `swarm` lists only the members connected now, so those a member keeps copies with and
     cannot reach are added as not answering."""
     if not tether_enabled():
-        return {}, {}, "Tether is not set up on this computer."
+        return {}, {}, NOT_SET_UP
     first = TetherClient(timeout=TETHER_TIMEOUT)
     data, reason = _listing(first)
     urls = swarm_members(data) or {first.base_url: first.base_url}
