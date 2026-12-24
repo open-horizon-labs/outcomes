@@ -723,6 +723,86 @@
   text-transform: capitalize;
 }
 
+/* ------------------------------------ What steps point at, and what none does */
+
+.oc-ref-v {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.oc-ref-title {
+  color: var(--t2);
+}
+
+.oc-ref-state {
+  font-size: 11.5px;
+  color: var(--t3);
+}
+
+.oc-ref-unknown {
+  color: var(--warn);
+}
+
+.oc-loose {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 8px 0 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--l1);
+}
+
+.oc-loose-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--t3);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.oc-loose-head:hover {
+  background: var(--fill-2);
+}
+
+.oc-loose-count {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--t3);
+}
+
+.oc-loose-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 8px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.oc-link-btn {
+  flex: none;
+}
+
+.oc-loose-note {
+  margin: 2px 8px;
+  font-size: 12px;
+  color: var(--t3);
+}
+
+.oc-loose-note.oc-ref-unknown {
+  color: var(--warn);
+}
+
 /* ------------------------------------------------- Spatial Branch Tree */
 
 /* Geometry: every row is [pad][marker][title …]. A step's rail drops from the

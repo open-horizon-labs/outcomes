@@ -18,6 +18,7 @@ local model: any = nil
 -- Local UI state (ephemeral, stays crisp across model refreshes)
 local st = {
 	detailsOpen = false,
+	looseOpen = false,
 	composer = nil :: { mode: string, targetId: string, title: string, draft: string }?,
 	pendingMenuNode = nil :: any,
 	-- A step's agent button or menu waiting for the service to say which agent tabs
@@ -1060,6 +1061,130 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 	end
 end
 
+-- What steps point at --------------------------------------------------------
+
+local REF_KINDS: { [string]: string } = { issue = "Issue", chat = "Chat", concept = "wm³ subject" }
+local MAX_LOOSE_ROWS = 50
+
+local function refTitle(r: any): string
+	local id = string.match(r.ref, "^%a+:(.*)$") or r.ref
+	if r.kind == "issue" then
+		return if (r.title or "") ~= "" then id .. " · " .. r.title else id
+	end
+	return if (r.title or "") ~= "" then r.title else id
+end
+
+-- What the owner last said. An owner that could not be asked is "not known", never closed or idle.
+local function refState(r: any): string
+	if r.pending then
+		return "reading…"
+	elseif r.error ~= "" then
+		return "not known: " .. r.error
+	elseif r.kind == "concept" then
+		return if r.state == "unknown" then "not on this wm³ map" else ""
+	elseif r.kind == "chat" and r.where ~= "" then
+		return r.state .. " on " .. r.where
+	end
+	return r.state
+end
+
+local function renderRefLines(parent: any, r: any)
+	kit.el(parent, "t", "span", { class = "oc-ref-title", text = refTitle(r) })
+	local state = refState(r)
+	if state ~= "" then
+		kit.el(parent, "s", "span", {
+			class = if not r.pending and r.error ~= "" then "oc-ref-state oc-ref-unknown" else "oc-ref-state",
+			text = state,
+		})
+	end
+end
+
+local function renderRefs(parent: any, refs: { any })
+	for i, r in ipairs(refs) do
+		local row = kit.el(parent, "ref-" .. tostring(i), "div", { class = "oc-kv oc-ref" })
+		kit.el(row, "k", "span", { class = "oc-kv-k", text = REF_KINDS[r.kind] or r.kind })
+		renderRefLines(kit.el(row, "v", "div", { class = "oc-kv-v oc-ref-v" }), r)
+	end
+end
+
+local LOOSE_KINDS = {
+	{ key = "chat", one = "chat", many = "chats" },
+	{ key = "issue", one = "issue", many = "issues" },
+}
+
+-- "Serves no step", at the foot of the tree: chats and open issues no step points at.
+local function renderLoose(parent: any, loose: any, step: any)
+	local parts = {}
+	local counts: { string } = {}
+	for _, spec in LOOSE_KINDS do
+		local part = loose and loose[spec.key]
+		if part and part.asked then
+			table.insert(parts, { spec = spec, part = part })
+			local n = #part.items
+			local noun = if n == 1 then spec.one else spec.many
+			-- A list an owner did not answer for is never counted as if it were whole.
+			table.insert(counts, if #part.missing == 0 then tostring(n) .. " " .. noun
+				elseif n > 0 then "at least " .. tostring(n) .. " " .. noun
+				else spec.many .. " not known")
+		end
+	end
+	if #parts == 0 then
+		return
+	end
+
+	local sec = kit.el(parent, "loose", "section", { class = "oc-loose" })
+	local head = kit.el(sec, "head", "button", {
+		class = "oc-loose-head",
+		["aria-expanded"] = if st.looseOpen then "true" else "false",
+		on = {
+			click = function()
+				st.looseOpen = not st.looseOpen
+			end,
+		},
+	})
+	kit.el(head, "ic", "span", { class = "oc-btn-ic", svg = if st.looseOpen then SVG_CHEV_D else SVG_CHEV_R })
+	kit.el(head, "lbl", "span", { class = "oc-sec-label", text = "Serves no step" })
+	kit.el(head, "cnt", "span", { class = "oc-loose-count", text = table.concat(counts, " · ") })
+	if not st.looseOpen then
+		return
+	end
+
+	if not step then
+		kit.el(sec, "hint", "p", { class = "oc-loose-note", text = "Open a step to link one of these to it." })
+	end
+	for _, p in parts do
+		local key = p.spec.key
+		for i, r in ipairs(p.part.items) do
+			if i > MAX_LOOSE_ROWS then
+				kit.el(sec, key .. "-more", "p", {
+					class = "oc-loose-note",
+					text = string.format("%d more %s. `outcomes unaligned` lists them all.", #p.part.items - MAX_LOOSE_ROWS, p.spec.many),
+				})
+				break
+			end
+			local row = kit.el(sec, "r-" .. sk(r.ref), "div", { class = "oc-loose-row oc-loose-" .. key })
+			local words = kit.el(row, "w", "div", { class = "oc-ref-v" })
+			renderRefLines(words, r)
+			if step then
+				kit.el(row, "link", "button", {
+					class = "oc-btn oc-btn-subtle oc-btn-sm oc-link-btn",
+					text = if model.linking == r.ref then "Linking…" else "Link",
+					title = "Link to “" .. step.title .. "”",
+					disabled = model.linking ~= "",
+					on = {
+						click = function(u)
+							u.send("svc", "link_ref", step.id .. ":" .. r.ref)
+						end,
+					},
+				})
+			end
+		end
+		for i, line in ipairs(p.part.missing) do
+			kit.el(sec, key .. "-missing-" .. tostring(i), "p", { class = "oc-loose-note oc-ref-unknown", text = line })
+		end
+	end
+end
+
 local function renderFocusCard(parent: any, n: any, ui: PaneUI)
 	local card = kit.el(parent, "focus-card", "section", { class = "oc-card" })
 
@@ -1176,7 +1301,7 @@ local function renderFocusCard(parent: any, n: any, ui: PaneUI)
 	end
 
 	local detBtn = kit.el(actions, "details-btn", "button", {
-		class = st.detailsOpen and "oc-btn oc-btn-subtle oc-btn-active" or "oc-btn oc-btn-subtle",
+		class = "oc-btn oc-btn-subtle oc-details-toggle" .. (if st.detailsOpen then " oc-btn-active" else ""),
 		on = {
 			click = function()
 				st.detailsOpen = not st.detailsOpen
@@ -1218,9 +1343,6 @@ local function renderFocusCard(parent: any, n: any, ui: PaneUI)
 		if n.lastDecision and n.lastDecision ~= "" then
 			table.insert(rows, { k = "Last decision", v = n.lastDecision })
 		end
-		if n.subject and n.subject ~= "" then
-			table.insert(rows, { k = "wm³ subject", v = n.subject })
-		end
 		if n.repos and #n.repos > 0 then
 			table.insert(rows, { k = "Repos", v = table.concat(n.repos, ", ") })
 		end
@@ -1231,7 +1353,8 @@ local function renderFocusCard(parent: any, n: any, ui: PaneUI)
 			table.insert(rows, { k = "Peer", v = hostInfo })
 		end
 
-		if #rows == 0 then
+		local refs = model.refs or {}
+		if #rows == 0 and #refs == 0 then
 			kit.el(det, "empty", "p", {
 				class = "oc-details-empty",
 				text = "No reasoning recorded yet — open an agent to flesh out this step's Strategy & Tactic.",
@@ -1242,6 +1365,7 @@ local function renderFocusCard(parent: any, n: any, ui: PaneUI)
 				kit.el(dl, "k", "span", { class = "oc-kv-k", text = item.k })
 				kit.el(dl, "v", "span", { class = "oc-kv-v", text = item.v })
 			end
+			renderRefs(det, refs)
 		end
 
 		local notesBtn = kit.el(det, "open-notes", "button", {
@@ -1643,6 +1767,7 @@ local function renderTree(ui: PaneUI)
 			end
 		end
 		renderStepTabs(body, model.stepTabs)
+		renderLoose(body, model.loose, model.focused)
 	end)
 end
 

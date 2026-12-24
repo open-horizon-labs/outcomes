@@ -86,6 +86,11 @@ type OutcomeNode = {
 	updatedAt: string?,
 }
 
+-- What an owner last said about one reference.
+type Said = { entry: any, at: number, raw: string }
+-- One half of "Serves no step": the chats, or the issues, no step points at.
+type Loose = { entries: { any }, coverage: { any }, at: number, read: boolean, busy: boolean, raw: string, failed: string? }
+
 type State = {
 	cliPath: string,
 	folder: string, -- the folder whose tree this panel shows
@@ -129,6 +134,11 @@ type State = {
 	helpers: { [string]: { any } },
 	workersRaw: string?,
 	workersBusy: boolean?,
+	-- What Tether, GitHub and wm³ say, kept in memory only and asked again as it ages.
+	said: { [string]: Said },
+	saying: { [string]: boolean },
+	loose: { chat: Loose, issue: Loose },
+	linking: string?,
 	lastRetired: { id: string, title: string, note: string? }?,
 	undoTimer: TimerHandle?,
 	-- Wrap-ups whose agent tab is waiting to be closed (see `closeWrappedTabs`)
@@ -305,18 +315,6 @@ local function nodeCheckpoint(n: OutcomeNode): Checkpoint
 		return n.coherence.latestCheckpoint
 	end
 	return n.lastCheckpoint or {}
-end
-
--- The wm³ concepts among a step's references.
-local function conceptKeys(refs: { string }?): { string }
-	local keys = {}
-	for _, ref in refs or {} do
-		local key = string.match(ref, "^concept:(.+)$")
-		if key then
-			table.insert(keys, key)
-		end
-	end
-	return keys
 end
 
 local function isDone(n: OutcomeNode): boolean
@@ -716,7 +714,6 @@ local function serializeNode(state: State, n: OutcomeNode, includeChildren: bool
 		stageIndex = stageIndex(stId),
 		repos = repos,
 		preferredHost = n.preferredHost or "",
-		subject = table.concat(conceptKeys(n.refs), ", "),
 		tetherPeer = n.tetherPeer or n.peer or "",
 		runningOn = runningOn(state, n),
 		requestNote = requestNote(n),
@@ -749,6 +746,76 @@ local function serializeNode(state: State, n: OutcomeNode, includeChildren: bool
 		checks = checks,
 		children = serializedKids,
 	}
+end
+
+-- How long what an owner said is used before it is asked again.
+local CHAT_TTL_MS = 10000
+local ISSUE_TTL_MS = 120000
+
+-- A JSON null or a missing field is "" to the pane.
+local function plainEntry(e: any): any
+	local function text(v: any): string
+		return if type(v) == "string" then v else ""
+	end
+	return {
+		ref = text(e.ref),
+		kind = text(e.kind),
+		title = text(e.title),
+		state = text(e.state),
+		where = text(e.where),
+		error = text(e.error),
+	}
+end
+
+-- The focused step's references, each with what its owner last said.
+local function refsModel(state: State, node: OutcomeNode?): { any }
+	local out = tern.json.array()
+	for _, ref in (node and node.refs) or {} do
+		local kind = string.match(ref, "^(%a+):") or ""
+		local said = state.said[ref]
+		-- One read long ago (the step was not on screen since) is not shown as how things are now.
+		local fresh = said ~= nil and tern.now() - said.at < 2 * (if kind == "chat" then CHAT_TTL_MS else ISSUE_TTL_MS)
+		table.insert(out, if said and fresh then said.entry else { ref = ref, kind = kind, pending = true })
+	end
+	return out
+end
+
+-- "Serves no step": what was last read, less what a step has come to point at since.
+local function looseModel(state: State): any
+	local pointed: { [string]: boolean } = {}
+	for _, n in state.nodes do
+		for _, ref in n.refs or {} do
+			pointed[ref] = true
+		end
+	end
+	local out = {}
+	for kind, part in state.loose :: { [string]: Loose } do
+		local items = tern.json.array()
+		for _, e in part.entries do
+			if not pointed[e.ref] then
+				table.insert(items, e)
+			end
+		end
+		local missing = tern.json.array()
+		if part.failed then
+			table.insert(missing, (if kind == "chat" then "Chats" else "Issues") .. " could not be read: " .. part.failed)
+		end
+		for _, c in part.coverage do
+			if kind == "chat" and c.answered ~= true then
+				table.insert(missing, tostring(c.member) .. " did not answer, so its chats may be missing.")
+			elseif kind == "issue" and type(c.reason) == "string" then
+				table.insert(missing, tostring(c.repo) .. ": " .. c.reason)
+			end
+		end
+		out[kind] = {
+			items = items,
+			missing = missing,
+			-- Nothing to say until an owner was asked: none is where Tether is not set up
+			-- or no step names a GitHub repository.
+			asked = part.read and (#part.coverage > 0 or part.failed ~= nil),
+		}
+	end
+	return out
 end
 
 local function buildModel(state: State): any
@@ -833,6 +900,9 @@ local function buildModel(state: State): any
 		decisions = allDecisions,
 		stages = stages,
 		lastRetired = state.lastRetired,
+		refs = refsModel(state, focused),
+		loose = looseModel(state),
+		linking = state.linking or "",
 	}
 end
 
@@ -894,6 +964,119 @@ local function fetchWorkers(state: State, cx: BlockCx)
 		rollUpWorkers(state)
 		cx:render()
 	end)
+end
+
+-- Readings of what steps point at. Each runs beside the tree: one that is slow or
+-- fails changes only the lines it was asked for.
+local READ_TIMEOUT_MS = 60000 -- the CLI's own limits are far shorter
+local SAID_GROUPS = {
+	{ name = "chat", ttl = CHAT_TTL_MS, kinds = { "chat" } },
+	{ name = "slow", ttl = ISSUE_TTL_MS, kinds = { "issue", "concept" } },
+}
+
+local function emptyLoose(): Loose
+	return { entries = {}, coverage = {}, at = -math.huge, read = false, busy = false, raw = "" }
+end
+
+-- Ask about the zoomed step's references that were never read or have aged.
+local function fetchSaid(state: State, cx: BlockCx)
+	local node = state.zoomId and state.byId[state.zoomId] or nil
+	if not node or state.unmounted or state.storePath == "" then
+		return
+	end
+	local now = tern.now()
+	for _, group in SAID_GROUPS do
+		local asked: { string } = {}
+		local stale = false
+		for _, ref in node.refs or {} do
+			local kind = string.match(ref, "^(%a+):")
+			if kind and table.find(group.kinds, kind) then
+				table.insert(asked, ref)
+				local said = state.said[ref]
+				stale = stale or said == nil or now - said.at >= group.ttl
+			end
+		end
+		local key = node.id .. ":" .. group.name
+		if stale and not state.saying[key] then
+			state.saying[key] = true
+			local argv = { "python3", state.cliPath, "--store", state.storePath, "--json", "refs", node.id }
+			for _, kind in group.kinds do
+				table.insert(argv, "--only")
+				table.insert(argv, kind)
+			end
+			tern.process.run(argv, { timeout_ms = READ_TIMEOUT_MS }, function(res)
+				state.saying[key] = nil
+				if state.unmounted then
+					return
+				end
+				local answers: { [string]: any } = {}
+				local ok, decoded = pcall(tern.json.decode, res.stdout)
+				if res.status == 0 and ok and type(decoded) == "table" and type(decoded.refs) == "table" then
+					for _, e in decoded.refs do
+						answers[e.ref] = plainEntry(e)
+					end
+				end
+				local changed = false
+				for _, ref in asked do
+					-- Without an answer an earlier one is not repeated: it may no longer be so.
+					local entry = answers[ref] or plainEntry({
+						ref = ref,
+						kind = string.match(ref, "^(%a+):"),
+						error = friendlyError(res.stderr, "It could not be read."),
+					})
+					local raw = tern.json.encode(entry)
+					local before = state.said[ref]
+					changed = changed or before == nil or before.raw ~= raw
+					state.said[ref] = { entry = entry, at = tern.now(), raw = raw }
+				end
+				if changed then
+					cx:render()
+				end
+			end)
+		end
+	end
+end
+
+-- Ask which chats and open issues no step points at, each half as it ages.
+local function fetchLoose(state: State, cx: BlockCx)
+	if state.unmounted or not state.loaded or state.storePath == "" or state.viewMode ~= "outline" then
+		return
+	end
+	for kind, ttl in { chat = CHAT_TTL_MS, issue = ISSUE_TTL_MS } do
+		local part = (state.loose :: { [string]: Loose })[kind]
+		if part.busy or tern.now() - part.at < ttl then
+			continue
+		end
+		part.busy = true
+		local argv = { "python3", state.cliPath, "--store", state.storePath, "--json", "unaligned", "--only", kind }
+		tern.process.run(argv, { timeout_ms = READ_TIMEOUT_MS }, function(res)
+			part.busy = false
+			if state.unmounted then
+				return
+			end
+			part.at = tern.now()
+			part.read = true
+			local field = kind .. "s"
+			local ok, decoded = pcall(tern.json.decode, res.stdout)
+			local good = res.status == 0 and ok and type(decoded) == "table" and type(decoded.coverage) == "table"
+			local failed = if good then nil else friendlyError(res.stderr, "no answer")
+			local raw = if good then res.stdout else "failed: " .. tostring(failed)
+			if raw == part.raw then
+				return
+			end
+			part.raw = raw
+			part.failed = failed
+			part.entries = {}
+			part.coverage = {}
+			if good then
+				for _, e in decoded[field] do
+					table.insert(part.entries, plainEntry(e))
+				end
+				part.coverage = decoded.coverage[field]
+			end
+			cx:render()
+		end)
+	end
 end
 
 -- Translate the CLI's wall-clock deadlines to Tern's monotonic clock at load.
@@ -972,6 +1155,8 @@ refresh = function(state: State, cx: BlockCx, preferredZoomId: string?)
 			cx:status("idle", { msg = string.format("%d steps", #state.nodes) })
 			cx:render()
 			fetchStepTabs(state, cx)
+			fetchSaid(state, cx)
+			fetchLoose(state, cx)
 		end
 	)
 end
@@ -1570,6 +1755,30 @@ local function closeWrappedTabs(state: State, cx: BlockCx)
 	)
 end
 
+-- Point the step the pane is showing at a chat or issue listed under "Serves no step".
+local function linkRef(state: State, cx: BlockCx, id: string, ref: string)
+	local node = state.byId[id]
+	if not node or state.linking then
+		return
+	end
+	state.linking = ref
+	cx:render()
+	local argv = { "python3", state.cliPath, "--store", state.storePath, "--json", "ref", id, ref }
+	tern.process.run(argv, nil, function(res)
+		state.linking = nil
+		if state.unmounted then
+			return
+		end
+		if res.status ~= 0 then
+			cx:toast("error", "Could not link it", friendlyError(res.stderr, ref))
+			cx:render()
+			return
+		end
+		cx:toast("info", "Linked", ref .. " → " .. node.title)
+		refresh(state, cx, state.zoomId)
+	end)
+end
+
 local function readStoreRevision(storePath: string): number?
 	local ok, content = pcall(tern.fs.read, storePath .. "/.revision")
 	if not ok or type(content) ~= "string" then
@@ -1588,6 +1797,8 @@ local function scheduleWatcher(state: State, cx: BlockCx)
 			return
 		end
 		refreshRemote(state, cx)
+		fetchSaid(state, cx)
+		fetchLoose(state, cx)
 		local diskRev = readStoreRevision(state.storePath)
 		if diskRev and diskRev ~= state.revision and not state.loading then
 			refresh(state, cx, state.zoomId)
@@ -1669,6 +1880,10 @@ tern.block.define("tree", {
 			expanded = {},
 			busyId = nil,
 			workers = {},
+			said = {},
+			saying = {},
+			loose = { chat = emptyLoose(), issue = emptyLoose() },
+			linking = nil,
 			workersBelow = {},
 			remote = {},
 			remoteBelow = {},
@@ -1760,6 +1975,7 @@ tern.block.define("tree", {
 			end
 			cx:render()
 			fetchStepTabs(state, cx)
+			fetchSaid(state, cx)
 		elseif action == "zoom_parent" then
 			local focused = state.zoomId and state.byId[state.zoomId] or nil
 			if focused and focused.parentId and state.byId[focused.parentId] then
@@ -1769,6 +1985,7 @@ tern.block.define("tree", {
 			end
 			cx:render()
 			fetchStepTabs(state, cx)
+			fetchSaid(state, cx)
 		elseif action == "toggle_expand" then
 			if state.byId[val] then
 				state.expanded[val] = not (state.expanded[val] == true)
@@ -1886,9 +2103,18 @@ tern.block.define("tree", {
 			if n then
 				openNotes(state, n, cx)
 			end
+		elseif action == "link_ref" then
+			local id, ref = string.match(val, "^([^:]+):(.+)$")
+			if id and ref then
+				linkRef(state, cx, id, ref)
+			end
 		elseif action == "undo_retire" then
 			undoLastRetire(state, cx)
 		elseif action == "refresh" then
+			-- Asking for a refresh asks the owners again too.
+			state.said = {}
+			state.loose.chat.at = -math.huge
+			state.loose.issue.at = -math.huge
 			if state.storePath == "" then
 				openStore(state, cx)
 			else
