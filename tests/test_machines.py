@@ -411,9 +411,13 @@ class LaunchOn(unittest.TestCase):
         self.assertIn("Look at the chats on server", res.stderr)
         self.assertEqual((res.returncode, self.refs()), (3, []))
 
-    def test_an_answer_after_45_seconds_is_still_waited_for(self) -> None:
+    def test_the_start_is_waited_for_longer_than_tether_takes_to_answer_it(self) -> None:
+        # Tether gives omp 60 seconds to become ready before it answers the request that
+        # starts a chat (`@launch_timeout` in its runtime). Giving up sooner reports a chat
+        # that was started as not started.
+        self.assertGreater(machines.START_TIMEOUT, 60 * 1.5)
         self.leave()
-        self.server.answers_after = 45
+        self.server.answers_after = 1.5
         code, said = self.launch()
         self.assertEqual((code, said["started"], said["chat"]), (0, True, "0a1b2c3d4e5f"), said)
         self.assertEqual(self.refs(), ["chat:0a1b2c3d4e5f"])
