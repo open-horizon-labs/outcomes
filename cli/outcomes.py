@@ -941,7 +941,9 @@ def _add_ref_parsers(sub: Any) -> None:
     p_refs = sub.add_parser("refs", help="What a step points at, as each owner says now; or the steps that name one")
     p_refs.add_argument("id", nargs="?")
     p_refs.add_argument("--for", dest="for_ref", metavar="REF", help="List the steps that name this reference")
-    sub.add_parser("unaligned", help="Chats and open GitHub issues that no step points at")
+    p_refs.add_argument("--only", action="append", choices=("concept", "chat", "issue"), help="Ask only these owners")
+    p_loose = sub.add_parser("unaligned", help="Chats and open GitHub issues that no step points at")
+    p_loose.add_argument("--only", choices=("chat", "issue"), help="Look at chats alone or issues alone")
 
 
 def _run_ref(store: OutcomeStore, args: argparse.Namespace) -> int:
@@ -974,7 +976,8 @@ def _run_refs(store: OutcomeStore, args: argparse.Namespace) -> int:
         else:
             print("\n".join(f"- {s['id']}  ({s['status']})  {s['title']}" for s in steps) or "No step names it.")
         return 0
-    entries = readers.read(store.get_node(args.id).get("refs") or [])
+    named = store.get_node(args.id).get("refs") or []
+    entries = readers.read([ref for ref in named if not args.only or ref.partition(":")[0] in args.only])
     if args.json:
         print(json.dumps({"refs": entries}, indent=2))
     else:
@@ -983,7 +986,7 @@ def _run_refs(store: OutcomeStore, args: argparse.Namespace) -> int:
 
 
 def _run_unaligned(store: OutcomeStore, args: argparse.Namespace) -> int:
-    found = readers.unaligned(store, default_sessions_path())
+    found = readers.unaligned(store, default_sessions_path(), args.only)
     if args.json:
         print(json.dumps(found, indent=2))
         return 0
@@ -994,6 +997,8 @@ def _run_unaligned(store: OutcomeStore, args: argparse.Namespace) -> int:
             lines += [title, *map(_ref_line, entries)]
     missing = [f"- {c['member']} did not answer, so its chats may be missing." for c in coverage["chats"] if not c["answered"]]
     missing += [f"- {r['repo']}: {r['reason']}" for r in coverage["issues"] if r["reason"]]
+    if args.only != "issue" and not coverage["chats"]:
+        missing.append("- Tether is not set up on this computer, so no chats were listed.")
     if missing:
         lines += ["Not everything was read:", *missing]
     print("\n".join(lines) or "Every chat and open issue that was found is pointed at by a step.")

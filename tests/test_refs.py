@@ -154,6 +154,15 @@ class OldTrees(Case):
         self.assertEqual(OutcomeStore(tree).get_node(step)["refs"], ["concept:sleep"])
 
 
+class ContextPack(Case):
+    def test_the_pack_lists_references_by_kind_and_says_how_to_read_them(self) -> None:
+        step = self.step("Sleep")
+        refs.add(self.store, step, ["acme/app#7", "chat:abc", "concept:sleep"])
+        pack = self.store.read_pack(step)
+        for line in ("concepts: sleep", "chats: abc", "issues: acme/app#7", f"`outcomes refs {step}`"):
+            self.assertIn(line, pack)
+
+
 class Publishing(Case):
     def test_readers_get_the_references_and_the_preview_prints_a_new_one(self) -> None:
         remote, repo, home = self.root / "remote.git", self.root / "app", self.root / "home"
@@ -290,6 +299,26 @@ class Reading(Case):
         found = self.read(step)
         self.assertEqual(found["issue:acme/app#1"]["state"], "closed")
         self.assertNotIn("state", found["issue:acme/app#404"])
+
+    def test_each_owner_can_be_asked_alone(self) -> None:
+        self.tether.listing = {"chats": [chat("a", "here")]}
+        step = self.step("Sleep", repos=REPO)
+        refs.add(self.store, step, ["chat:b", "#1"])
+        self.assertEqual([e["ref"] for e in self.cli("refs", step, "--only", "chat")["refs"]], ["chat:b"])
+        chats = self.cli("unaligned", "--only", "chat")
+        self.assertEqual(([c["ref"] for c in chats["chats"]], chats["issues"], chats["coverage"]["issues"]),
+                         (["chat:a"], [], []))
+        issues = self.cli("unaligned", "--only", "issue")
+        self.assertEqual((issues["chats"], issues["coverage"]["chats"]), ([], []))
+        self.assertEqual([i["ref"] for i in issues["issues"]], ["issue:acme/app#2", "issue:acme/app#3"])
+
+    def test_a_computer_without_tether_says_so_instead_of_listing_no_chats(self) -> None:
+        step = self.step("Sleep")
+        refs.add(self.store, step, ["chat:a"])
+        unset = {"WMMM_TETHER": "", "HOME": str(self.root)}
+        self.assertIn("not set up", self.read(step, **unset)["chat:a"]["error"])
+        found = self.cli("unaligned", **unset)
+        self.assertEqual((found["chats"], found["coverage"]["chats"]), ([], []))
 
     def test_concepts_are_known_or_not(self) -> None:
         tool = self.root / "wm-here"

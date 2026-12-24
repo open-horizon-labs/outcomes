@@ -1384,6 +1384,8 @@ class OutcomeStore:
             f"reach: {reach_str}",
             f"capabilities: {', '.join(node.get('capabilityTags', []))}",
             *(f"{kind}s: {', '.join(refs.of_kind(node, kind))}" for kind in ("concept", "chat", "issue")),
+            *([f"`outcomes refs {outcome_id}` says what each of these is now: an issue's title and whether it is "
+               "open, a chat's state and machine, a concept's name."] if node.get("refs") else []),
             "",
             "## Strategy & Tactics Lineage (Ancestor Spine)",
         ]

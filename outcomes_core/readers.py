@@ -20,7 +20,7 @@ from .hydration import SessionRegistry
 from .memory import wm_here
 from .refs import github_repo
 from .store import OutcomeStore
-from .tether_client import TetherClient, TetherError
+from .tether_client import TetherClient, TetherError, tether_enabled
 
 TETHER_TIMEOUT = 3.0
 GITHUB_TIMEOUT = 10.0
@@ -93,7 +93,9 @@ def _listing(client: TetherClient) -> Tuple[Optional[Dict[str, Any]], str]:
 
 def _swarm() -> Tuple[Chats, Dict[str, bool], str]:
     """The chats of every swarm member, which members answered, and why one did not.
-    Without a swarm the one Tether is the only member."""
+    Without a swarm the one Tether is the only member; a computer not set up for Tether has none."""
+    if not tether_enabled():
+        return {}, {}, "Tether is not set up on this computer."
     first = TetherClient(timeout=TETHER_TIMEOUT)
     data, reason = _listing(first)
     urls: Dict[str, str] = {}
@@ -201,21 +203,23 @@ def read(refs: List[str]) -> List[Dict[str, Any]]:
     return [found.get(ref) or _entry(ref, error="This kind of reference is not known.") for ref in refs]
 
 
-def unaligned(store: OutcomeStore, sessions_path: Path) -> Dict[str, Any]:
+def unaligned(store: OutcomeStore, sessions_path: Path, only: Optional[str] = None) -> Dict[str, Any]:
     """The chats of the swarm and the open issues of the tree's repositories that no step points at.
 
-    `coverage` says who was asked and who answered: a list is only complete where they did."""
+    `coverage` says who was asked and who answered: a list is only complete where they did.
+    `only` ("chat" or "issue") asks that owner alone and leaves the other list empty."""
     steps = store.list_nodes()
     pointed = {ref for step in steps for ref in step.get("refs") or []}
     archived = {node["id"] for node in store.list_nodes(include_archived=True) if node.get("status") == "archived"}
     pointed.update(f"chat:{entry['tetherChatId']}"
                    for step, entries in SessionRegistry(sessions_path).all().items() if step not in archived
                    for entry in entries if entry.get("tetherChatId"))
-    repos = sorted({repo for step in steps for r in step.get("repos") or [] if (repo := github_repo(r.get("origin")))})
+    repos = [] if only == "chat" else sorted(
+        {repo for step in steps for r in step.get("repos") or [] if (repo := github_repo(r.get("origin")))})
     with ThreadPoolExecutor(max_workers=8) as pool:
-        swarm = pool.submit(_swarm)
+        swarm = pool.submit(_swarm) if only != "issue" else None
         listed = list(pool.map(_open_issues, repos))
-    chats, answered, reason = swarm.result()
+    chats, answered, reason = swarm.result() if swarm else ({}, {}, "")
     loose = [_chat(cid, chats, answered, reason) for cid, (chat, _) in chats.items()
              if not chat.get("archived") and chat.get("kind") not in _TETHER_OWN_KINDS and f"chat:{cid}" not in pointed]
     return {
