@@ -425,8 +425,12 @@ def _machine_line(machine: Dict[str, Any]) -> str:
 
 
 def _machines_cmd(args: argparse.Namespace) -> int:
-    """`outcomes machines`."""
-    listed = machines.machines()
+    """`outcomes machines [NAME | --names]`."""
+    if args.names:
+        names = machines.other_names()
+        print(json.dumps(names) if args.json else "\n".join(names))
+        return 0
+    listed = [machines.machine(args.name)] if args.name else machines.machines()
     print(json.dumps(listed, indent=2) if args.json else "\n".join(map(_machine_line, listed)))
     return 0
 
@@ -453,7 +457,10 @@ def _launch_on(args: argparse.Namespace, store: OutcomeStore) -> int:
 def _add_machine_parsers(sub: Any, launch: argparse.ArgumentParser) -> None:
     launch.add_argument("--on", metavar="MACHINE",
                         help="Start a new agent on this one of your computers (see `outcomes machines`)")
-    sub.add_parser("machines", help="Your computers as Tether lists them, and whether each could take work now")
+    listing = sub.add_parser("machines", help="Your computers as Tether lists them, and whether each could take work now")
+    which = listing.add_mutually_exclusive_group()
+    which.add_argument("name", nargs="?", help="Ask only this one of your other computers")
+    which.add_argument("--names", action="store_true", help="Only name your other computers, without asking them")
 
 
 def _prepare_launch(

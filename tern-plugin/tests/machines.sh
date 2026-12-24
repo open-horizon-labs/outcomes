@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Open agent lists the owner's other computers: one that can take the step, one that cannot
-# with its reason. Choosing the first starts a new agent there.
+# Open agent starts here at once, asking no Tether. The step's menu beside it also lists the
+# owner's other computers: asked about when it opens, then one that can take the step and
+# one that cannot with its reason. Choosing the first starts a new agent there.
 set -euo pipefail
 plugin=$(cd "$(dirname "$0")/../.." && pwd)
 sandbox=$(mktemp -d)
@@ -15,7 +16,7 @@ trap cleanup EXIT
 
 # Three computers' Tethers. `laptop` is this one; `server` starts chats; nobody is signed in on `attic`.
 cat > "$sandbox/tether.py" <<'PY'
-import json, pathlib, sys, threading
+import json, pathlib, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 home = pathlib.Path(sys.argv[1])
 chats, swarm = [], []
@@ -28,6 +29,12 @@ def member(name):
             self.end_headers()
             self.wfile.write(raw)
         def do_GET(self):
+            with (home / "asked").open("a") as out:
+                out.write(name + " " + self.path + "\n")
+            while (home / "silent").exists():  # accepts, never answers
+                time.sleep(0.05)
+            while name == "server" and self.path == "/accounts" and (home / "hold").exists():
+                time.sleep(0.05)
             state = "missing" if name == "attic" else "local"
             self.reply({
                 "/chats": {"chats": chats, "swarm": swarm},
@@ -68,6 +75,8 @@ export REAL_CLI="$plugin/cli/outcomes.py" WMMM_TETHER="http://127.0.0.1:$(<"$san
 # The pane's commands are told which Tether is ours.
 cat > "$OUTCOMES_CLI" <<PY
 import os, sys
+with open("$sandbox/cli.log", "a") as log:
+    log.write(" ".join(sys.argv[1:]) + "\\n")
 os.environ.update(WMMM_TETHER="$WMMM_TETHER", no_proxy="127.0.0.1", GIT_CONFIG_GLOBAL="$GIT_CONFIG_GLOBAL",
                   OUTCOMES_REPOS_ROOT="$OUTCOMES_REPOS_ROOT", OUTCOMES_WORKTREES="$OUTCOMES_WORKTREES",
                   OUTCOMES_REGISTRY="$OUTCOMES_REGISTRY")
@@ -88,6 +97,17 @@ step=$(cli --json add 'Restore filters' --repo app:https://example.test/app.git 
 cli project push --publish > /dev/null
 export OUTCOMES_STORE=$(cli project where)
 
+# A tern that only records the tabs it is asked for, and an omp that is never run.
+real_tern=$(command -v tern)
+cat > "$sandbox/tern" <<SH
+#!/usr/bin/env bash
+if [[ \$1 == new ]]; then printf '%s\n' "\$*" >> "$sandbox/opened"; echo '{"block": 42}'; exit 0; fi
+exec "$real_tern" "\$@"
+SH
+printf '#!/bin/sh\n' > "$sandbox/omp"
+chmod +x "$sandbox/tern" "$sandbox/omp"
+export TERN_BIN="$sandbox/tern" OMP_BIN="$sandbox/omp"
+
 ctl() { tern ctl --control "$sandbox/control" "$@"; }
 tern serve --control "$sandbox/control" --out "$sandbox" > "$sandbox/serve.log" 2>&1 &
 server=$!
@@ -104,27 +124,54 @@ await() {
 }
 text() { ctl tree "$1" | jq -r '[.nodes[].text // empty] | join(" | ")'; }
 says() { text "$1" | grep -qF "$2"; }
+touch "$sandbox/silent"
 ctl plugins load "$plugin" > /dev/null
 ctl plugins run plugin.outcomes.open > /dev/null
 await ctl expect-node .oc-btn-primary
+shown() { ctl tree "$1" | jq -e '.count > 0' > /dev/null; }
 
-# Open agent: the menu waits for what the computers say, and starts nothing by itself.
+# Open agent: an agent starts here, with every Tether silent, and none is asked about.
 ctl click .oc-btn-primary > /dev/null
-await says .pop 'On server'
-says .pop 'On server · anthropic 67% left · 2 chats working'
-says .pop 'On attic — No model provider is signed in there.'
+await test -s "$sandbox/opened"
+! shown .pop
+! grep -qE '(^| )machines( |$)' "$sandbox/cli.log"
+! grep -qE '/accounts|/restart|/usage' "$sandbox/asked"
+rm "$sandbox/silent"
+
+# The menu beside it: this computer's rows first, then each other one as it answers.
+touch "$sandbox/hold"
+ctl click .oc-btn-icon > /dev/null
+await says .pop 'On server — asking…'
+await says .pop 'On attic — No model provider is signed in there.'
+says .pop 'On server — asking…'
+text .pop | grep -qE 'agent.*Start .*agent.*On attic.*On server'
 ! says .pop 'On laptop'
+rm "$sandbox/hold"
+await says .pop 'On server · anthropic 67% left · 2 chats working'
 [[ ! -e $sandbox/posted ]]
 if [[ -n ${OUTCOMES_SHOT_DIR:-} ]]; then
     cp "$(ctl shot machines | jq -er .png)" "$OUTCOMES_SHOT_DIR/"
 fi
 
-ctl click '.pop button.mi:last-child' > /dev/null
+# A menu put away stays away when the answers arrive.
+ctl key Escape > /dev/null
+! shown .pop
+touch "$sandbox/hold"
+ctl click .oc-btn-icon > /dev/null
+await says .pop 'On server — asking…'
+ctl key Escape > /dev/null
+rm "$sandbox/hold"
+for _ in {1..10}; do ctl wait 100 > /dev/null; sleep 0.1; done
+! shown .pop
+
+ctl click .oc-btn-icon > /dev/null
+await says .pop 'On server · anthropic 67% left'
+ctl click '.pop button.mi:nth-of-type(4)' > /dev/null
 await test -s "$sandbox/posted"
 await says .toast 'Started new agent on server'
 [[ $(wc -l < "$sandbox/posted") -eq 1 ]]
 grep -qF "server {\"kind\": \"blank\"" "$sandbox/posted"
-grep -qF "[outcome:$step https://example.test/app.git]" "$sandbox/posted"
+grep -qF "\"text\": \"Restore filters: take up this step\\n[outcome:$step https://example.test/app.git]\"" "$sandbox/posted"
 # The step now shows that chat, where it is and what it is doing.
 ctl click .oc-details-toggle > /dev/null
 await says .oc-ref 'Restoring filters'

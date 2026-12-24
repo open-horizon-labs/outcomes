@@ -23,7 +23,13 @@ local st = {
 	pendingMenuNode = nil :: any,
 	-- A step's agent button or menu waiting for the service to say which agent tabs
 	-- this window has (`model.agentChoice`, newer than `after`).
-	agentAsk = nil :: { kind: string, node: any, anchor: string, coords: { x: number, y: number }?, after: number }?,
+	agentAsk = nil :: { kind: string, node: any, anchor: string, coords: { x: number, y: number }?, after: number,
+		machinesAfter: number }?,
+	-- The step menu while it is up: drawn again as the other computers answer
+	-- (`model.machines`, newer than `after`). `shown` is what it says of them now,
+	-- `replaced` how many cancellations of earlier drawings are still to arrive.
+	openMenu = nil :: { node: any, anchor: string, coords: { x: number, y: number }?, tabs: { any }, after: number,
+		shown: string?, replaced: number }?,
 	pendingConfirm = nil :: { act: string, id: string, title: string }?,
 	hoverCanvasId = "" :: string,
 }
@@ -287,14 +293,12 @@ local function addMachineRows(rows: { any }, machines: { any })
 	end
 end
 
-local function agentRows(n: any, tabs: { any }, machines: { any }): { any }
+local function agentRows(n: any, tabs: { any }): { any }
 	if n.hasLivePane or #tabs == 0 then
-		local rows: { any } = {
+		return {
 			{ id = "launch", label = agentActionLabel(n) },
 			{ id = "launch_new", label = "Start new agent session" },
 		}
-		addMachineRows(rows, machines)
-		return rows
 	end
 	local titleCount: { [string]: number } = {}
 	for _, t in tabs do
@@ -325,14 +329,14 @@ local function agentRows(n: any, tabs: { any }, machines: { any }): { any }
 		table.insert(rows, { id = "launch_resume", label = "Resume this step's agent" })
 	end
 	table.insert(rows, { id = "launch_new", label = "Start a new agent" })
-	addMachineRows(rows, machines)
 	return rows
 end
 
 local function openNodeMenu(ui: PaneUI, anchorKey: string, n: any, coords: { x: number, y: number }?, tabs: { any },
 	machines: { any })
 	st.pendingMenuNode = n
-	local rows = agentRows(n, tabs, machines)
+	local rows = agentRows(n, tabs)
+	addMachineRows(rows, machines)
 	table.insert(rows, "-")
 	table.insert(rows, { id = "dissent", label = "Dissent in new session" })
 	table.insert(rows, { id = "review", label = "Review in new session" })
@@ -369,7 +373,9 @@ local function askAgent(ui: PaneUI, kind: "pick" | "menu", n: any, anchorKey: st
 		return
 	end
 	local last = model and model.agentChoice
-	st.agentAsk = { kind = kind, node = n, anchor = anchorKey, coords = coords, after = last and last.seq or 0 }
+	local listed = model and model.machines
+	st.agentAsk = { kind = kind, node = n, anchor = anchorKey, coords = coords, after = last and last.seq or 0,
+		machinesAfter = listed and listed.seq or 0 }
 	ui.send("svc", kind == "menu" and "agent_menu" or "launch", n.id)
 end
 
@@ -381,18 +387,47 @@ local function answerAgentAsk(ui: PaneUI)
 	end
 	st.agentAsk = nil
 	local tabs: { any } = choice.tabs or {}
-	local machines: { any } = choice.machines or {}
 	if ask.kind == "menu" then
-		openNodeMenu(ui, ask.anchor, ask.node, ask.coords, tabs, machines)
-	elseif #tabs > 0 or #machines > 0 then
+		st.openMenu = { node = ask.node, anchor = ask.anchor, coords = ask.coords, tabs = tabs, after = ask.machinesAfter,
+			replaced = 0 }
+	elseif #tabs > 0 then
+		st.openMenu = nil
 		st.pendingMenuNode = ask.node
-		ui.menu(ask.anchor, agentRows(ask.node, tabs, machines), ask.coords)
+		ui.menu(ask.anchor, agentRows(ask.node, tabs), ask.coords)
+	end
+end
+
+-- The step menu, drawn when its tabs are known and again as the other computers answer.
+local function drawOpenMenu(ui: PaneUI)
+	local open = st.openMenu
+	if not open then
+		return
+	end
+	local asked = model and model.machines
+	local machines: { any } = if asked and asked.id == open.node.id and asked.seq > open.after then asked.rows else {}
+	local shown = ""
+	for _, m in machines do
+		shown ..= m.name .. "\n" .. m.line .. "\n"
+	end
+	if shown ~= open.shown then
+		if open.shown then
+			open.replaced += 1
+		end
+		open.shown = shown
+		openNodeMenu(ui, open.anchor, open.node, open.coords, open.tabs, machines)
 	end
 end
 
 local function handleMenuChoice(ui: PaneUI, choice: string)
+	-- Drawing the open menu again cancels the drawing it replaces.
+	local open = st.openMenu
+	if choice == "" and open and open.replaced > 0 then
+		open.replaced -= 1
+		return
+	end
 	local n = st.pendingMenuNode
 	st.pendingMenuNode = nil
+	st.openMenu = nil -- chosen or dismissed: answers still coming do not bring it back
 	if string.sub(choice, 1, 8) == "session:" then
 		ui.send("svc", "session_check", string.sub(choice, 9))
 		return
@@ -401,9 +436,7 @@ local function handleMenuChoice(ui: PaneUI, choice: string)
 		return
 	end
 	if choice == "launch" then
-		if n.disposition ~= "rejected" and not isProposed(n) then
-			ui.send("svc", "launch_here", n.id)
-		end
+		askAgent(ui, "pick", n, "shell/menu-host", nil)
 	elseif choice == "launch_new" or choice == "launch_resume" then
 		ui.send("svc", choice, n.id)
 	elseif string.sub(choice, 1, 3) == "on:" then
@@ -1848,6 +1881,7 @@ return {
 		model = nextModel
 		renderTree(ui)
 		answerAgentAsk(ui)
+		drawOpenMenu(ui)
 	end,
 
 	event = function(ui: PaneUI, ev: PaneEvent)

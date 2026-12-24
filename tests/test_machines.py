@@ -294,8 +294,9 @@ class LaunchOn(unittest.TestCase):
         self.assertEqual((code, said), (0, {"ok": True, "chat": "0a1b2c3d4e5f", "machine": "server", "problems": []}))
         self.assertEqual(self.laptop.posted, [])
         [(headers, body)] = self.server.posted
+        # The title leads, for Tether names the chat by the start of this; the mark is the last line.
         self.assertEqual(body, {"kind": "blank", "runtime": "omp", "text":
-                                f"[outcome:{self.step} {APP}]\nThis chat was opened to continue the step “Filters restore”."})
+                                f"Filters restore: take up this step\n[outcome:{self.step} {APP}]"})
         # Tether refuses a POST that says it comes from a web page.
         self.assertFalse({h.lower() for h in headers} & {"origin", "sec-fetch-site"})
         self.assertEqual(self.refs(), ["chat:0a1b2c3d4e5f"])

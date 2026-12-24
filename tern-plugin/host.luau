@@ -125,7 +125,9 @@ type State = {
 	recheckTick: number?,
 	rechecking: boolean?,
 	-- The latest answer to a pane asking which agent a step can use (see `offerAgentTabs`).
-	agentChoice: { seq: number, id: string, kind: string, tabs: { any }, machines: { any } }?,
+	agentChoice: { seq: number, id: string, kind: string, tabs: { any } }?,
+	-- The step menu's rows for the owner's other computers, filled as each one answers.
+	machines: { seq: number, id: string, rows: { any } }?,
 	choiceSeq: number,
 	-- The Tern window that last sent an event, and the open agent tabs serving the zoomed
 	-- step or the steps under it (`step-tabs`), grouped by repo, for the step `id`.
@@ -940,6 +942,7 @@ local function buildModel(state: State): any
 		refused = state.refused,
 		preparing = preparingTitles(state),
 		agentChoice = state.agentChoice,
+		machines = state.machines,
 		stepTabs = if state.stepTabs and focused and state.stepTabs.id == focused.id then state.stepTabs.repos else tern.json.array(),
 		viewMode = state.viewMode,
 		showDone = state.showDone,
@@ -1364,22 +1367,50 @@ local function fitness(m: any): string
 	return table.concat(parts, " · ")
 end
 
--- The owner's other computers and what each says now. Read when a step's agent menu
--- opens, never polled; when the CLI cannot say, the menu offers none.
-local function fetchMachines(state: State, done: ({ any }) -> ())
-	local argv = { "python3", state.cliPath, "--json", "machines" }
-	tern.process.run(argv, { timeout_ms = 10000 }, function(res)
-		local others = tern.json.array()
-		local ok, decoded = pcall(tern.json.decode, res.stdout)
-		if res.status == 0 and ok and type(decoded) == "table" then
-			for _, m in decoded do
-				-- A menu holds 64 rows, the step's own among them.
-				if m.here ~= true and #others < 24 then
-					table.insert(others, { name = m.name, canTake = m.canTake == true, line = fitness(m) })
-				end
-			end
+-- The owner's other computers for a step's menu: named at once, then each with what it
+-- says now. Asked when the menu opens, never polled; none are shown when the CLI names none.
+local function askMachines(state: State, node: OutcomeNode, cx: BlockCx)
+	state.choiceSeq += 1
+	local seq = state.choiceSeq
+	local rows: { any } = tern.json.array()
+	-- A fresh table for each change: the pane is not told of one made inside the last.
+	local function publish()
+		local shown = tern.json.array()
+		for index, row in rows do
+			shown[index] = row
 		end
-		done(others)
+		state.machines = { seq = seq, id = node.id, rows = shown }
+		cx:render()
+	end
+	local function ask(what: string, answered: (any) -> ())
+		local argv = { "python3", state.cliPath, "--json", "machines", what }
+		tern.process.run(argv, { timeout_ms = 10000 }, function(res)
+			local ok, decoded = pcall(tern.json.decode, res.stdout)
+			-- A menu opened since has its own answers coming.
+			if state.machines and state.machines.seq == seq then
+				answered(if res.status == 0 and ok and type(decoded) == "table" then decoded else nil)
+				publish()
+			end
+		end)
+	end
+	publish()
+	ask("--names", function(names)
+		for index, name in names or {} do
+			-- A menu holds 64 rows, the step's own among them.
+			if index > 24 then
+				break
+			end
+			rows[index] = { name = name, canTake = false, line = "asking…" }
+			ask(name, function(records)
+				local m = records and records[1]
+				rows[index] = {
+					name = name,
+					asked = true,
+					canTake = m ~= nil and m.canTake == true,
+					line = if m then fitness(m) else "It could not be asked.",
+				}
+			end)
+		end
 	end)
 end
 
@@ -1428,15 +1459,14 @@ local function clip(text: string, max: number): string
 end
 
 -- Every ask from a pane's agent button or step menu is answered through the model
--- (`agentChoice`), where the pane that asked opens its menu from `tabs` and `machines`.
-local function answerAgentAsk(state: State, node: OutcomeNode, kind: "pick" | "menu", tabs: { any }, machines: { any })
+-- (`agentChoice`), where the pane that asked opens its menu from `tabs`.
+local function answerAgentAsk(state: State, node: OutcomeNode, kind: "pick" | "menu", tabs: { any })
 	state.choiceSeq += 1
-	state.agentChoice = { seq = state.choiceSeq, id = node.id, kind = kind, tabs = tabs, machines = machines }
+	state.agentChoice = { seq = state.choiceSeq, id = node.id, kind = kind, tabs = tabs }
 end
 
 -- A step with no agent of its own can take over an agent tab that is already open
--- in the window that asked, and any step's agent can start on another computer; both
--- are read fresh for each ask.
+-- in the window that asked; the tabs are read fresh for each ask.
 -- "pick" is the agent button: with nothing to choose from it starts an agent at once.
 -- "menu" is the step's menu, which only lists them.
 local function offerAgentTabs(state: State, node: OutcomeNode, kind: "pick" | "menu", cx: BlockCx, windowKey: string?)
@@ -1448,29 +1478,19 @@ local function offerAgentTabs(state: State, node: OutcomeNode, kind: "pick" | "m
 		cx:render()
 	end
 	local tabs = tern.json.array()
-	local machines = tern.json.array()
 	-- The menu of a step with an agent of its own has no use for another tab's.
 	local wantTabs = kind == "pick" or not (node.session and node.session.hasLivePane)
-	local waiting = 2 -- the tabs and the computers, asked side by side
 	local function answered()
-		waiting -= 1
-		if waiting > 0 then
-			return
-		end
-		answerAgentAsk(state, node, kind, tabs, machines)
+		answerAgentAsk(state, node, kind, tabs)
 		if kind == "pick" then
 			state.busyId = nil
-			if #tabs == 0 and #machines == 0 then
+			if #tabs == 0 then
 				launchSession(state, node, "auto", cx, windowKey)
 				return
 			end
 		end
 		cx:render()
 	end
-	fetchMachines(state, function(found)
-		machines = found
-		answered()
-	end)
 	if not wantTabs then
 		answered()
 		return
@@ -2228,17 +2248,11 @@ tern.block.define("tree", {
 			local n = state.byId[val]
 			if n then
 				if n.session and n.session.hasLivePane then
-					answerAgentAsk(state, n, "pick", tern.json.array(), tern.json.array())
+					answerAgentAsk(state, n, "pick", tern.json.array())
 					launchSession(state, n, "auto", cx, windowKey)
 				else
 					offerAgentTabs(state, n, "pick", cx, windowKey)
 				end
-			end
-		elseif action == "launch_here" then
-			-- Chosen from a menu that already offered the other places to start one.
-			local n = state.byId[val]
-			if n then
-				launchSession(state, n, "auto", cx, windowKey)
 			end
 		elseif action == "launch_on" then
 			local id, machine = string.match(val, "^([^:]+):(.+)$")
@@ -2250,6 +2264,7 @@ tern.block.define("tree", {
 			local n = state.byId[val]
 			if n then
 				offerAgentTabs(state, n, "menu", cx, windowKey)
+				askMachines(state, n, cx)
 			end
 		elseif action == "launch_resume" then
 			local n = state.byId[val]

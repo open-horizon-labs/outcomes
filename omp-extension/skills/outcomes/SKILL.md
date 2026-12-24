@@ -257,7 +257,8 @@ with each, or tell the user. `outcomes state STEP_ID` prints the current one.
 The tree reaches the other machine through the project's repository:
 `outcomes project push` here, under the rules in "Where the tree lives", and
 `outcomes project init` there. Then the user chooses the machine. Where Tether
-joins their machines, the step's Open agent menu lists the others, each with
+joins their machines, the step's menu in the Outcomes pane (··· beside Open
+agent) lists the others, each with
 what Tether says about it now or why it cannot take the work; `outcomes machines`
 and `outcomes launch STEP_ID --on MACHINE` do the same from a terminal, so run
 the launch when the user names the machine. It starts a new agent there, which

@@ -1,7 +1,7 @@
 /**
  * A chat that another computer started for a step (`outcomes launch STEP --on MACHINE`, written
- * by `outcomes_core/machines.py`): the mark its first message carries, and what the agent is told
- * about taking the step up here.
+ * by `outcomes_core/machines.py`): the mark its first message ends with, and what the agent is
+ * told about taking the step up here.
  */
 
 export interface StepMarker {
@@ -16,9 +16,9 @@ export interface Taken {
 	repos: Array<{ name: string; path: string | null }>;
 }
 
-/** Only the whole first line counts: a mark quoted further down starts nothing. */
+/** Only a last line that is nothing but the mark counts: one quoted, or followed by text, starts nothing. */
 export function parseStepMarker(prompt: string): StepMarker | null {
-	const match = /^\[outcome:([A-Za-z0-9][\w.-]*) (\S+)\]\r?(?:\n|$)/.exec(prompt);
+	const match = /(?:^|\n)\[outcome:([A-Za-z0-9][\w.-]*) (\S+)\]\s*$/.exec(prompt);
 	return match ? { step: match[1], origin: match[2] } : null;
 }
 

@@ -93,6 +93,36 @@ def _record(name: str, url: str, *, here: bool, facts: Optional[Facts] = None, w
             "canTake": not reasons, "reason": " ".join(reasons)}
 
 
+def _swarm_here(first: TetherClient) -> Dict[str, str]:
+    """The computers connected now as the Tether here lists them; none when it does not answer."""
+    try:
+        return swarm_members(first.listing())
+    except TetherError:
+        return {}
+
+
+def other_names() -> List[str]:
+    """The owner's other computers, as the Tether here alone knows them: none of them is asked."""
+    if not tether_enabled():
+        return []
+    first = TetherClient(timeout=LIST_TIMEOUT)
+    urls = _swarm_here(first)
+    try:
+        status = first.control()
+    except TetherError:
+        status = {}
+    here = next((name for name, url in urls.items() if url == first.base_url), None) or status.get("host")
+    return sorted({*urls, *(sync_peers(status) or ())} - {here})
+
+
+def machine(name: str) -> Dict[str, Any]:
+    """One of the other computers, and what it says now."""
+    url = _swarm_here(TetherClient(timeout=LIST_TIMEOUT)).get(name) if tether_enabled() else None
+    if not url:
+        return _record(name, "", here=False, why="Tether cannot reach it now.")
+    return _record(name, url, here=False, facts=_facts(url))
+
+
 def machines() -> List[Dict[str, Any]]:
     """Every enrolled computer with what it says now, this one first. Without a swarm, or
     without Tether here, this computer alone, its `reason` saying why it is alone."""
@@ -165,7 +195,9 @@ def launch_on(store: OutcomeStore, step_id: str, machine: str, *, registry: Work
         return result([f"{machine} cannot take the work. {chosen['reason']}"])
 
     title = " ".join(str(node.get("title") or step_id).split())
-    text = f"[outcome:{step_id} {origin}]\nThis chat was opened to continue the step “{title}”."
+    # Tether titles the chat with the start of its first message, so the step's title leads; the
+    # mark the receiving extension acts on is the last line.
+    text = f"{title}: take up this step\n[outcome:{step_id} {origin}]"
     member = TetherClient(member_url(chosen["address"], chosen["port"] or 80), timeout=START_TIMEOUT)
     try:
         reply = member.start_chat(text)

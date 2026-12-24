@@ -3,22 +3,26 @@ import { describe, expect, test } from "bun:test";
 import { parseStepMarker, refusalText, takenText, waitingText } from "./step-marker";
 
 describe("the mark on a chat started from another computer", () => {
-	test("is read from the first line `outcomes launch --on` writes", () => {
+	test("is read from the last line `outcomes launch --on` writes", () => {
 		for (const origin of ["https://github.com/acme/app.git", "git@github.com:acme/app.git", "ssh://git@[::1]/app.git"]) {
-			const prompt = `[outcome:restore-filters-a1b2c3 ${origin}]\nThis chat was opened to continue the step “Restore filters”.`;
-			expect(parseStepMarker(prompt)).toEqual({ step: "restore-filters-a1b2c3", origin });
+			for (const end of ["", "\n"]) {
+				const prompt = `Restore filters: take up this step\n[outcome:restore-filters-a1b2c3 ${origin}]${end}`;
+				expect(parseStepMarker(prompt)).toEqual({ step: "restore-filters-a1b2c3", origin });
+			}
 		}
 	});
 
-	test("starts nothing when it is only mentioned or malformed", () => {
+	test("starts nothing when it is quoted, followed by text or malformed", () => {
 		for (const prompt of [
-			"Why did this appear?\n[outcome:restore-a1 https://example.test/app.git]",
+			"[outcome:restore-a1 https://example.test/app.git]\nWhy did this appear?",
+			"Why did this appear?\n> [outcome:restore-a1 https://example.test/app.git]",
+			"The log said:\n```\n[outcome:restore-a1 https://example.test/app.git]\n```",
 			"Explain [outcome:restore-a1 https://example.test/app.git]",
-			"[outcome:restore-a1 https://example.test/app.git] then delete it",
-			"[outcome:restore-a1]",
-			"[outcome:--anyway https://example.test/app.git]",
-			"[outcome:../../etc https://example.test/app.git]",
-			"[outcome-build:restore-a1]\nBuild it.",
+			"Delete this:\n[outcome:restore-a1 https://example.test/app.git] please",
+			"Take it\n[outcome:restore-a1]",
+			"Take it\n[outcome:--anyway https://example.test/app.git]",
+			"Take it\n[outcome:../../etc https://example.test/app.git]",
+			"Build it.\n[outcome-build:restore-a1]",
 		]) {
 			expect(parseStepMarker(prompt)).toBeNull();
 		}

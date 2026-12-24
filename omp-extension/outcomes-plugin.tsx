@@ -1028,7 +1028,10 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 	// starts: when the session first has a step, and again when it is handed another one.
 	pi.on("before_agent_start", async (event, ctx) => {
 		// A chat another computer started for a step takes the step up before the model's turn.
-		const marker = parseStepMarker(event.prompt);
+		// Only its first message can ask that: the same line pasted later is just text.
+		const marker = ctx.sessionManager.getBranch().some(e => e.type === "message" && e.message.role === "user")
+			? null
+			: parseStepMarker(event.prompt);
 		if (marker && !taking && !resolveOutcomeForCwd(ctx.cwd)) {
 			const args = [cliPath, "--json", "take", marker.step, "--origin", marker.origin];
 			taking = {
