@@ -95,6 +95,27 @@
       "source": "pc-plugin",
       "stance": "note",
       "text": "Found after release: Tether refuses to move a chat that works in a project folder (\"Move needs a neutral omp chat; project workspaces and Codex threads are local\"). Checked on the running Tether with a throwaway folder chat. tether-swarm move starts exactly such a chat for a step with a folder, so a step that works in a repository cannot be moved to another machine at all right now. The v0.9.0 notes now say so."
+    },
+    {
+      "at": "2026-12-24T01:34:42Z",
+      "id": "be14638f3c",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Decided: chats do not move between machines. Remove the Move row in the step menu and outcomes tether-swarm."
+    },
+    {
+      "at": "2026-12-24T02:34:08Z",
+      "id": "5c733a749a",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Decided: release 0.9.1, update the other two machines and delete the abandoned work."
+    },
+    {
+      "at": "2026-12-24T02:34:11Z",
+      "id": "21107de4ae",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "v0.9.1 released (03a74b8): outcomes tether-swarm and the Move row in the step menu are gone; to keep going on another machine, open an agent on the step there. Checked: CI passed, the pane here shows 0.9.1, and both other machines run 0.9.1 with no tether-swarm command and no Move row, their trees still readable. The abandoned work on moving a checkout with a chat is deleted; none of it was published."
     }
   ],
   "ohStage": "ship",
@@ -107,7 +128,7 @@
   "strategy": "Outcomes answers what we intend and why; Tether answers where it is running. Someone who wants to keep going on a step on another machine uses Tether, and Outcomes stops keeping its own list of machines, its own way of setting them up, signing them in and carrying work to them. One place to look for machines, and a tree tool about 40% smaller.",
   "sufficiency": "",
   "sufficiencyGroup": "",
-  "tactic": "Remove the swarm commands (machines, add, continue, sign-in, pair), the SSH carrying code and the sign-in code from Outcomes. Keep what the tree itself needs (merging two copies of a tree). Moving a step's conversation goes through Tether's move and says so when Tether is not there.",
+  "tactic": "Remove the swarm commands (machines, add, continue, sign-in, pair), the SSH carrying code and the sign-in code from Outcomes. Keep what the tree itself needs (merging two copies of a tree). Chats do not move between machines: an agent opened on the step on the other machine starts from its context pack.",
   "title": "Outcomes leaves machines to Tether",
-  "updatedAt": "2026-12-23T21:42:17Z"
+  "updatedAt": "2026-12-24T02:53:42Z"
 }

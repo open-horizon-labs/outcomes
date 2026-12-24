@@ -15,6 +15,14 @@
       "stage": "aim",
       "summary": "After the fixes, a second reviewer could no longer make the move delete a checkout it does not own in any of the earlier ways. One narrow case is left: a folder swapped in at the target while a move is still building. That and a misleading message are being fixed.",
       "verdict": "safe to land, not yet for real use"
+    },
+    {
+      "at": "2026-12-24T01:04:16Z",
+      "id": "aa459688",
+      "kind": "dissent",
+      "stage": "execute",
+      "summary": "Carrying a checkout inside a chat move is the wrong tool: git already carries work, and an agent can be started on the other machine from the step. Work stopped; nothing published or installed.",
+      "verdict": "RECONSIDER"
     }
   ],
   "capabilityTags": [],
@@ -67,6 +75,48 @@
       "source": "pc-plugin",
       "stance": "note",
       "text": "Landed on wm3 main on this computer as seven commits ending 6e2bc41; not pushed, not installed. The second review's remaining items are fixed. Checked by me on the final code: compiles with warnings as errors, 371 of 373 tests; the two failures are a CarPlay prompt test that also fails on main and a clean-up race in a chat test the change does not touch, seen once in four full runs. Still not proven: any move between two real machines. Next: install the new Tether on two machines and move one chat with nothing unpushed at stake."
+    },
+    {
+      "at": "2026-12-24T00:11:54Z",
+      "id": "e10197740c",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Decided: publish the work on moving a checkout with a chat, install it on both machines and try one real move with a throwaway repository."
+    },
+    {
+      "at": "2026-12-24T00:11:54Z",
+      "id": "ae0f97bf18",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "The work could not be published: Tether had changed underneath it in the same code, and already reports per-computer state itself. Nothing was published or installed."
+    },
+    {
+      "at": "2026-12-24T00:31:59Z",
+      "id": "fb2ab3166c",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Decided: abandon the old commits and rebuild on current Tether, using what it already provides, with nothing published or installed until checked."
+    },
+    {
+      "at": "2026-12-24T01:04:16Z",
+      "id": "4d6e41abf2",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Decided: this is too complicated; stop."
+    },
+    {
+      "at": "2026-12-24T01:07:07Z",
+      "id": "8c71e3af6a",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Decided: chats do not move between machines. Context packs and the outcomes tree carry work from one machine to another."
+    },
+    {
+      "at": "2026-12-24T01:07:07Z",
+      "id": "c723c99d3f",
+      "source": "pc-plugin",
+      "stance": "pause",
+      "text": "Stopped on the user's word: chats do not move between machines. Work continues elsewhere by opening an agent on the step there, which starts from the context pack."
     }
   ],
   "ohStage": "execute",
@@ -82,11 +132,11 @@
     }
   ],
   "reviewTrigger": "",
-  "status": "active",
+  "status": "paused",
   "strategy": "When Outcomes stopped setting machines up, a few things lost their home: signing a machine in to GitHub, bringing work that is not committed yet along with a moved chat, and installing or updating Outcomes on a peer. Someone moving a step to another machine should get these from Tether, without going back to doing them by hand over SSH.",
   "sufficiency": "",
   "sufficiencyGroup": "",
   "tactic": "First, let Tether move a chat that works in a repository: today it refuses anything outside its neutral folder, so a step with a repository cannot move at all. That needs the checkout and the work that is not committed yet to arrive with the chat. Then GitHub sign-in beside the provider sign-in Tether already has, and setting Outcomes up on a peer when it joins. Outcomes keeps calling Tether; it does not grow these back.",
   "title": "Tether does for another machine what Outcomes used to",
-  "updatedAt": "2026-12-23T23:01:01Z"
+  "updatedAt": "2026-12-24T02:53:42Z"
 }

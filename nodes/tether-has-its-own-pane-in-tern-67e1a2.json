@@ -1,4 +1,14 @@
 {
+  "adversarialChecks": [
+    {
+      "at": "2026-12-24T01:04:16Z",
+      "id": "2b6d6e91",
+      "kind": "dissent",
+      "stage": "execute",
+      "summary": "Put the pane aside for now; the phone app already shows per-computer health.",
+      "verdict": "ADJUST"
+    }
+  ],
   "capabilityTags": [],
   "completedStages": [
     "aim",
@@ -42,6 +52,41 @@
       "source": "pc-plugin",
       "stance": "note",
       "text": "Landed on wm3 main on this computer with the move (commit 91dd6fc and a test fix); not pushed, not linked into Tern here. Its test passes on the final code. It needs the new Tether to show other machines and offer moves."
+    },
+    {
+      "at": "2026-12-24T00:11:55Z",
+      "id": "5e43158029",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Decided: publish the work on moving a checkout with a chat, install it on both machines and try one real move with a throwaway repository."
+    },
+    {
+      "at": "2026-12-24T00:11:55Z",
+      "id": "adfcd79970",
+      "source": "pc-plugin",
+      "stance": "note",
+      "text": "The work could not be published: Tether had changed underneath it in the same code, and already reports per-computer state itself. Nothing was published or installed."
+    },
+    {
+      "at": "2026-12-24T00:31:59Z",
+      "id": "6d8061b47b",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Decided: abandon the old commits and rebuild on current Tether, using what it already provides, with nothing published or installed until checked."
+    },
+    {
+      "at": "2026-12-24T01:07:07Z",
+      "id": "815155493d",
+      "source": "pc-plugin",
+      "stance": "steer",
+      "text": "Decided: chats do not move between machines. Context packs and the outcomes tree carry work from one machine to another."
+    },
+    {
+      "at": "2026-12-24T01:07:07Z",
+      "id": "f8ab8bdc67",
+      "source": "pc-plugin",
+      "stance": "pause",
+      "text": "Stopped on the user's word: chats do not move between machines. Work continues elsewhere by opening an agent on the step there, which starts from the context pack."
     }
   ],
   "ohStage": "execute",
@@ -57,11 +102,11 @@
     }
   ],
   "reviewTrigger": "",
-  "status": "active",
+  "status": "paused",
   "strategy": "Someone in Tern who wants to know which machines there are, where each chat runs, and whether a machine is signed in, should see it in one place and act on it there, the way the wm\u00b3 pane shows the map. Today the only Tether control in Tern is a row in the Outcomes step menu.",
   "sufficiency": "",
   "sufficiencyGroup": "",
   "tactic": "A Tether plugin for Tern, built like the wm\u00b3 pane: peers and their state, chats by machine, move and sign-in as actions. The Outcomes pane keeps only the link from a step to its chat's machine.",
   "title": "Tether has its own pane in Tern",
-  "updatedAt": "2026-12-23T23:01:02Z"
+  "updatedAt": "2026-12-24T02:53:42Z"
 }
