@@ -183,6 +183,26 @@ class OutcomeStore:
         self.git_commit = git_commit
         self._lock = threading.RLock()
         self._init_repo()
+        self.upgrade()
+
+    def upgrade(self) -> None:
+        """Rewrite steps written in an older shape: concept keys are now `refs` entries."""
+        from . import refs  # imports this module
+
+        def stale() -> List[Path]:
+            return [p for p in (self.root / "nodes").glob("*.json") if b'"conceptRefs"' in p.read_bytes()]
+
+        if not stale():
+            return
+        with self.exclusive():
+            written: List[Path] = []
+            for path in stale():
+                node = json.loads(path.read_text(encoding="utf-8"))
+                if refs.upgrade(node):
+                    _atomic_write(path, json.dumps(node, indent=2, sort_keys=True) + "\n")
+                    written.append(path)
+            if written:
+                self._bump_revision(self.revision(), "outcomes: concept keys are references now", written)
 
     def _init_repo(self) -> None:
         with self._lock:
@@ -559,7 +579,6 @@ class OutcomeStore:
         owner: str = "muness",
         repos: Optional[List[Dict[str, Any]]] = None,
         capability_tags: Optional[List[str]] = None,
-        concept_refs: Optional[List[str]] = None,
         outcome_id: Optional[str] = None,
         expected_revision: Optional[int] = None,
     ) -> Dict[str, Any]:
@@ -604,7 +623,7 @@ class OutcomeStore:
                 "owner": (owner or "muness").strip(),
                 "repos": _clean_repos(repos),
                 "capabilityTags": sorted({str(t).strip() for t in (capability_tags or []) if str(t).strip()}),
-                "conceptRefs": sorted({str(c).strip() for c in (concept_refs or []) if str(c).strip()}),
+                "refs": [],
                 "ohStage": "aim",
                 "notes": [],
                 "createdAt": now,
@@ -699,7 +718,6 @@ class OutcomeStore:
         oh_stage: Optional[str] = None,
         repos: Optional[List[Dict[str, Any]]] = None,
         capability_tags: Optional[List[str]] = None,
-        concept_refs: Optional[List[str]] = None,
         parent_id: Optional[str] = None,
         expected_revision: Optional[int] = None,
     ) -> Dict[str, Any]:
@@ -744,8 +762,6 @@ class OutcomeStore:
                 node["repos"] = _clean_repos(repos)
             if capability_tags is not None:
                 node["capabilityTags"] = sorted({str(t).strip() for t in capability_tags if str(t).strip()})
-            if concept_refs is not None:
-                node["conceptRefs"] = sorted({str(c).strip() for c in concept_refs if str(c).strip()})
 
             if status is not None:
                 if status not in VALID_STATUSES:
@@ -828,7 +844,6 @@ class OutcomeStore:
         disposition: Optional[str] = None,
         oh_stage: Optional[str] = None,
         repos: Optional[List[Dict[str, Any]]] = None,
-        concept_refs: Optional[List[str]] = None,
         parent_id: Optional[str] = None,
         expected_revision: Optional[int] = None,
     ) -> Dict[str, Any]:
@@ -848,7 +863,6 @@ class OutcomeStore:
             disposition=disposition,
             oh_stage=oh_stage,
             repos=repos,
-            concept_refs=concept_refs,
             parent_id=parent_id,
             expected_revision=expected_revision,
         )
@@ -1337,6 +1351,8 @@ class OutcomeStore:
     # -- Context Pack rendering (wm3 PROMPT-pack.md compatible header) ----------
 
     def _render_pack_markdown(self, outcome_id: str) -> str:
+        from . import refs  # imports this module
+
         node = self._read_node(outcome_id)
         chain = self.ancestor_chain(outcome_id)
         kids = self.children_of(outcome_id, include_archived=False)
@@ -1367,7 +1383,7 @@ class OutcomeStore:
             f"repo: {_scrub_secret_url(repo_url)}",
             f"reach: {reach_str}",
             f"capabilities: {', '.join(node.get('capabilityTags', []))}",
-            f"concepts: {', '.join(node.get('conceptRefs', []))}",
+            *(f"{kind}s: {', '.join(refs.of_kind(node, kind))}" for kind in ("concept", "chat", "issue")),
             "",
             "## Strategy & Tactics Lineage (Ancestor Spine)",
         ]

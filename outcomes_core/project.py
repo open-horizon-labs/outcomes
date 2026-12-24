@@ -244,6 +244,7 @@ def adopt_machine_store(path: Path, machine_store: Path, *, home: Optional[Path]
         raise ProjectError(f"There is no tree at {machine_store} to bring in.")
     try:
         _save_uncommitted(machine_store)
+        OutcomeStore(machine_store)  # upgraded before the copy, which is then compared with it
         how, dest = start(path, home=home, adopt=machine_store)
         if how == "restored":
             raise ProjectError(f"This repository's own outcomes were brought back from their saved copy, into {dest}; the tree "

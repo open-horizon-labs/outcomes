@@ -12,6 +12,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from .refs import upgraded
 from .store import OutcomeStore
 
 
@@ -128,6 +129,8 @@ def _merge_file(path: str, base: Optional[bytes], ours: Optional[bytes], theirs:
         try:
             b = json.loads(base.decode("utf-8")) if base is not None else _MISSING
             merged = _merge_json(b, json.loads(ours.decode("utf-8")), json.loads(theirs.decode("utf-8")))
+            if isinstance(merged, dict) and isinstance(merged.get("refs"), list):
+                merged["refs"] = sorted(merged["refs"])
             return (json.dumps(merged, indent=2, sort_keys=True) + "\n").encode("utf-8")
         except ValueError:
             return ours
@@ -167,8 +170,14 @@ def merge_store(store: OutcomeStore, theirs_ref: str, host: str,
         return "nothing new there"
     if view is None and _git_ok(root, "merge-base", "--is-ancestor", ours, theirs):
         _git(root, "merge", "-q", "--ff-only", theirs)
+        store.upgrade()
         store.keep_copy()
         return f"brought in {host}'s changes"
+
+    def read(rev: Optional[str], path: str) -> Optional[bytes]:
+        # A copy not yet upgraded must compare like with like, or what one side removed comes back.
+        return upgraded(path, _blob(root, rev, path))
+
     base = _git(root, "merge-base", ours, theirs, check=False) or None
     changed_ours = set(_changed(root, base, ours))
     changed_theirs = _changed(root, base, theirs)
@@ -178,15 +187,15 @@ def merge_store(store: OutcomeStore, theirs_ref: str, host: str,
             for path in changed_theirs:
                 if path == ".revision" or path.startswith("packs/"):
                     continue
-                tv = _blob(root, theirs, path)
+                tv = read(theirs, path)
                 if view is not None:
                     tv = view(path, tv)
                     if tv is None:
                         continue
-                    content = _merge_file(path, view(path, _blob(root, base, path)), _blob(root, ours, path), tv)
+                    content = _merge_file(path, view(path, read(base, path)), read(ours, path), tv)
                 else:
                     content = tv if path not in changed_ours else _merge_file(
-                        path, _blob(root, base, path), _blob(root, ours, path), tv
+                        path, read(base, path), read(ours, path), tv
                     )
                 target = root / path
                 if content is None:

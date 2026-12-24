@@ -87,6 +87,8 @@ outcomes project pull
 
 **Where trees live.** A project's tree is in its repository at `refs/outcomes/tree`, separate from code branches and tags. After every change it is also saved to `~/.outcomes/copies`: if you delete the checkout, run `outcomes project init` in a new one to bring its outcomes back, unpublished steps included.
 
+**What a step points at.** `outcomes ref STEP_ID REF` records the chats working a step (`chat:CHAT_ID`), the GitHub issues it answers (`owner/repo#12`, the issue's address, or `#12`) and its wm³ concepts (`concept:KEY`). Only the reference is kept in the tree, and it is published with the step. `outcomes refs STEP_ID` asks Tether, wm³ and GitHub (through `gh`) what each says now, `outcomes refs --for REF` lists the steps that name one, and `outcomes unaligned` lists chats and open issues that no step points at. Nothing is written to GitHub.
+
 **Another machine.** The tree travels with the repository: `outcomes project push` on one machine, `outcomes project init` on the other. Outcomes does not set machines up, and chats do not move between them. To keep going on a step there, open an agent on it on that machine: it starts from the step's context pack, so it knows what the work is for and what was decided.
 
 ## Custom integrations
@@ -101,7 +103,7 @@ The store is plain Git and every action is available through a headless JSON CLI
 
 Pairing Outcomes with our custom wm³ and Tether stack adds cross-machine memory, swarm orchestration, and a dedicated memory pane inside Tern:
 
-- **Prior decisions in context packs:** Tether and wm³ extract concepts, thoughts, and relationships across past sessions and machines. Linking a concept (`outcomes edit STEP_ID --concept KEY` via `wm-here`) pulls earlier decisions into the next agent’s context pack.
+- **Prior decisions in context packs:** Tether and wm³ extract concepts, thoughts, and relationships across past sessions and machines. Linking a concept (`outcomes ref STEP_ID concept:KEY`, found with `wm-here`) pulls earlier decisions into the next agent’s context pack.
 - **Tether HTTP API:** Build custom clients, follow chats, and dispatch `omp`, Codex, or Pi turns across machines.
 - **wm³ pane in Tern (requires Tether):** An example of the custom Tern integrations built on this stack, sitting beside Outcomes with **Map**, **Thoughts**, and **Named things** views.
 

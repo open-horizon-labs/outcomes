@@ -70,7 +70,7 @@ type OutcomeNode = {
 	repos: { any }?,
 	preferredHost: string?,
 	peer: string?,
-	conceptRefs: { string }?,
+	refs: { string }?,
 	requiredCapabilities: { string }?,
 	tetherPeer: string?,
 	tetherChatId: string?,
@@ -305,6 +305,18 @@ local function nodeCheckpoint(n: OutcomeNode): Checkpoint
 		return n.coherence.latestCheckpoint
 	end
 	return n.lastCheckpoint or {}
+end
+
+-- The wm³ concepts among a step's references.
+local function conceptKeys(refs: { string }?): { string }
+	local keys = {}
+	for _, ref in refs or {} do
+		local key = string.match(ref, "^concept:(.+)$")
+		if key then
+			table.insert(keys, key)
+		end
+	end
+	return keys
 end
 
 local function isDone(n: OutcomeNode): boolean
@@ -704,7 +716,7 @@ local function serializeNode(state: State, n: OutcomeNode, includeChildren: bool
 		stageIndex = stageIndex(stId),
 		repos = repos,
 		preferredHost = n.preferredHost or "",
-		subject = table.concat(n.conceptRefs or {}, ", "),
+		subject = table.concat(conceptKeys(n.refs), ", "),
 		tetherPeer = n.tetherPeer or n.peer or "",
 		runningOn = runningOn(state, n),
 		requestNote = requestNote(n),

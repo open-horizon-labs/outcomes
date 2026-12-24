@@ -13,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from outcomes_core import refs  # noqa: E402
 from outcomes_core.store import OutcomeStore  # noqa: E402
 
 CLI = ROOT / "cli" / "outcomes.py"
@@ -24,7 +25,8 @@ class EarlierDecisionsTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         self.store = OutcomeStore(self.root / "store")
-        self.parent = self.store.create_outcome("Laptop", concept_refs=["laptop"])["outcome"]["id"]
+        self.parent = self.store.create_outcome("Laptop")["outcome"]["id"]
+        refs.add(self.store, self.parent, ["concept:laptop"])
         self.step = self.store.create_outcome("Sleep", parent_id=self.parent)["outcome"]["id"]
 
     def wm_here(self, body: str) -> str:
@@ -43,7 +45,7 @@ class EarlierDecisionsTests(unittest.TestCase):
         return done.stdout
 
     def test_a_sub_step_gets_its_own_and_inherited_subjects_nearest_first(self) -> None:
-        self.store.edit_step(self.step, concept_refs=["sleep"])
+        refs.add(self.store, self.step, ["concept:sleep"])
         pack = self.pack(self.step, self.wm_here('echo "## asked: $*"; echo "dropped: deep sleep"'))
         self.assertIn("# Context pack: Sleep", pack)
         self.assertIn("asked: brief sleep laptop", pack)
@@ -61,7 +63,7 @@ class EarlierDecisionsTests(unittest.TestCase):
     def test_a_step_with_no_subject_says_how_to_link_one(self) -> None:
         lone = self.store.create_outcome("Unlinked")["outcome"]["id"]
         pack = self.pack(lone, self.wm_here("exit 1"))
-        self.assertIn(f"outcomes edit {lone} --concept KEY", pack)
+        self.assertIn(f"outcomes ref {lone} concept:KEY", pack)
 
 
 if __name__ == "__main__":

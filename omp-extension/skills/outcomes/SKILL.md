@@ -112,8 +112,16 @@ Where wm³ is installed, the pack also carries what was already decided about th
 step's subject (the concepts linked to it or to the steps above it). When it says
 none is linked and the step has a clear subject, find it with
 `wm-here search '{"query": "…"}'` and link it with
-`outcomes edit STEP_ID --concept KEY` without asking. Unlink a wrong one with
-`--concept ""`.
+`outcomes ref STEP_ID concept:KEY` without asking. Unlink a wrong one with
+`outcomes ref STEP_ID --remove concept:KEY`.
+
+A step also points at the chats working it and the GitHub issues it answers:
+`outcomes ref STEP_ID chat:CHAT_ID owner/repo#12` (an issue can also be given as
+its address, or `#12` for the step's primary repository). When you know the issue
+a step answers, add it. The tree keeps only the reference; `outcomes refs STEP_ID`
+asks wm³, Tether and GitHub what each says now, `outcomes refs --for REF` lists
+the steps that name one, and `outcomes unaligned` lists chats and open issues no
+step points at. Nothing is written to GitHub.
 
 The context pack holds the path from the root down to this step, its sub-steps,
 its stage, earlier challenges and the latest checkpoints. Work that does not

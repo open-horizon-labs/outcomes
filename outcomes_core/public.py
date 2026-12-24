@@ -11,8 +11,10 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, List, Optional
 
+from .refs import upgrade
+
 STEP_FIELDS = {
-    "adversarialChecks", "capabilityTags", "completedStages", "conceptRefs", "createdAt", "depth", "disposition", "id",
+    "adversarialChecks", "capabilityTags", "completedStages", "createdAt", "depth", "disposition", "id",
     "invalidationSignal", "necessity", "notes", "ohStage", "owner", "parallelAssumption", "parentId", "refs", "repos",
     "reviewTrigger", "stateOfPlay", "status", "strategy", "sufficiency", "sufficiencyGroup", "tactic", "title", "updatedAt",
 }
@@ -42,6 +44,7 @@ def public_file(path: str, content: Optional[bytes]) -> Optional[bytes]:
         step = json.loads(content.decode("utf-8"))
     except ValueError:
         return None
+    upgrade(step)  # what a copy not yet upgraded published is read as it is written now
     step = {k: v for k, v in step.items() if k in STEP_FIELDS}
     step["notes"] = [n for n in step.get("notes") or [] if n.get("source") not in _MACHINE_NOTES]
     step["repos"] = [_public_repo(r) for r in step.get("repos") or []]

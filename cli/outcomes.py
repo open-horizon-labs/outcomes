@@ -44,6 +44,7 @@ from outcomes_core.hydration import (  # noqa: E402
 )
 from outcomes_core import flow  # noqa: E402
 from outcomes_core import record as step_record  # noqa: E402
+from outcomes_core import refs as step_refs  # noqa: E402
 from outcomes_core.hydration import OUTCOMES_PANE_PROGRAM  # noqa: E402
 from outcomes_core.memory import earlier_decisions  # noqa: E402
 from outcomes_core.install import install, run_local  # noqa: E402
@@ -53,7 +54,7 @@ from outcomes_core.project import preview as preview_project  # noqa: E402
 from outcomes_core.project import share as share_project  # noqa: E402
 from outcomes_core.project import start as start_project  # noqa: E402
 from outcomes_core.tether_client import local_peer_name, tether_enabled  # noqa: E402
-from outcomes_core.store import OH_ADVERSARIAL_KINDS, OH_STAGE_ORDER  # noqa: E402
+from outcomes_core.store import OH_ADVERSARIAL_KINDS, OH_STAGE_ORDER, ValidationError  # noqa: E402
 
 
 def machine_store_dir() -> Path:
@@ -928,6 +929,28 @@ def _wake_workers_at(store: OutcomeStore, deadline: float) -> None:
     )
 
 
+# -- What a step points at ----------------------------------------------------
+
+
+def _add_ref_parsers(sub: Any) -> None:
+    p_ref = sub.add_parser("ref", help="Point a step at a wm³ concept, a Tether chat or a GitHub issue")
+    p_ref.add_argument("id")
+    p_ref.add_argument("refs", nargs="*", help="concept:KEY, chat:ID, owner/repo#12, an issue's address, or #12")
+    p_ref.add_argument("--remove", nargs="+", action="extend", default=[], metavar="REF", help="Stop pointing at these")
+
+
+def _run_ref(store: OutcomeStore, args: argparse.Namespace) -> int:
+    if bool(args.refs) == bool(args.remove):
+        raise ValidationError("Name the references to add, or give --remove and the ones to take away.")
+    change, named = (step_refs.remove, args.remove) if args.remove else (step_refs.add, args.refs)
+    now = change(store, args.id, named)
+    if args.json:
+        print(json.dumps({"id": args.id, "refs": now}, indent=2))
+    else:
+        print(f"{args.id} now points at {', '.join(now)}." if now else f"{args.id} now points at nothing.")
+    return 0
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="outcomes", description="Headless Outcome S&T tree CLI")
     parser.add_argument("--store", help="Path to Git-backed Outcome Store (default: the tree of the repository you are in)")
@@ -981,7 +1004,6 @@ def main(argv: Optional[List[str]] = None) -> int:
         help="Repo spec name[:origin[:role[:localPath]]]; role is primary or reach; repeatable",
     )
     p_add.add_argument("--cap", action="append", default=[], help="Hardware capability tag")
-    p_add.add_argument("--concept", action="append", default=[], help="Linked wm3 concept key")
     p_add.add_argument("--expected-revision", type=int, default=None)
 
     p_edit = sub.add_parser("edit", help="Edit S&T fields on any step at any depth")
@@ -996,10 +1018,6 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_edit.add_argument("--invalidation", default=None)
     p_edit.add_argument("--status", default=None)
     p_edit.add_argument("--disposition", default=None)
-    p_edit.add_argument(
-        "--concept", action="append", default=None,
-        help="wm3 concept key this step is about; repeat for more, replaces the list (\"\" clears it)",
-    )
     p_edit.add_argument(
         "--repo",
         action="append",
@@ -1184,6 +1202,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_match = sub.add_parser("match-cwd", help="Resolve bound outcome id for a cwd (orphan detection)")
     p_match.add_argument("cwd", nargs="?", default=os.getcwd())
 
+    _add_ref_parsers(sub)
+
     args = parser.parse_args(argv)
     if args.store is None:
         try:
@@ -1226,6 +1246,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                 print("\n".join(_format_tree_lines(snap)))
             return 0
 
+        if args.cmd == "ref":
+            return _run_ref(store, args)
+
         if args.cmd == "detail":
             view = store.step_view(args.id, include_archived=False)
             payload = {
@@ -1253,7 +1276,6 @@ def main(argv: Optional[List[str]] = None) -> int:
                 invalidation_signal=args.invalidation,
                 repos=repos,
                 capability_tags=args.cap,
-                concept_refs=args.concept,
                 expected_revision=args.expected_revision,
             )
             res["tree"] = str(store.root)
@@ -1274,7 +1296,6 @@ def main(argv: Optional[List[str]] = None) -> int:
                 status=args.status,
                 disposition=args.disposition,
                 repos=None if args.repo is None else _parse_repo_specs(args.repo),
-                concept_refs=args.concept,
                 parent_id=args.parent,
                 expected_revision=args.expected_revision,
             )

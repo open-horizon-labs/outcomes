@@ -1,6 +1,6 @@
 """What was already decided about a step's subject, from wm3.
 
-A step names its subject with wm3 concept keys (`conceptRefs`). wm3's `wm-here brief`
+A step names its subject with `concept:KEY` references to wm3. wm3's `wm-here brief`
 says what is known about them; it is read when a context pack is asked for, never when
 the tree is written, so the tree does not depend on wm3 being up.
 """
@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from outcomes_core.record import _nested
+from outcomes_core.refs import of_kind
 from outcomes_core.store import OutcomeStore
 
 TITLE = "## Earlier decisions (from wm³)"
@@ -32,7 +33,7 @@ def wm_here() -> Optional[str]:
 def concept_keys(store: OutcomeStore, step_id: str) -> List[str]:
     """The step's concepts, then those of the steps above it, nearest first."""
     chain = [store.get_node(step_id), *reversed(store.ancestors(step_id))]
-    return list(dict.fromkeys(key for node in chain for key in node.get("conceptRefs") or []))
+    return list(dict.fromkeys(key for node in chain for key in of_kind(node, "concept")))
 
 
 def earlier_decisions(store: OutcomeStore, step_id: str, *, hint: bool = True) -> str:
@@ -49,7 +50,7 @@ def earlier_decisions(store: OutcomeStore, step_id: str, *, hint: bool = True) -
         return (
             f"{TITLE}\n\nNo wm³ concept is linked to this step yet. Find its subject with "
             "`wm-here search '{\"query\": \"…\"}'`, then link it: "
-            f"`outcomes edit {step_id} --concept KEY`. This and later sessions then start from it."
+            f"`outcomes ref {step_id} concept:KEY`. This and later sessions then start from it."
         )
     named = ", ".join(keys)
     try:
