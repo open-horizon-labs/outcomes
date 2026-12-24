@@ -15,9 +15,12 @@ jobs:
       GIT_COMMITTER_EMAIL: ci@open-horizon-labs.local
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # a test runs the code of an earlier release, read from this history
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      - uses: oven-sh/setup-bun@v2
       - name: Validate Tern plugin manifest
         run: |
           python3 - <<'PY'
@@ -35,3 +38,5 @@ jobs:
           PY
       - name: Run unit tests
         run: python3 -m unittest discover -s tests -v
+      - name: Run the omp extension's tests
+        run: bun test ./omp-extension
