@@ -231,24 +231,35 @@ outcomes archive STEP_ID                    # "drop", "remove", "archive": hidde
 
 Chats do not move between machines, and Outcomes does not keep machines. The step
 carries the work: an agent opened on it on the other machine starts from its
-context pack, which holds the path down to the step, what was decided and the
-notes left on it. Checkpoints stay on the machine that wrote them, so what the
-next agent must know goes in a note.
+context pack, which holds the path down to the step, what was decided, the notes
+left on it and its state of play. Checkpoints stay on the machine that wrote them.
 
 When the user says to keep going, continue, or pick this work up on another
 machine, find the step first: the bound step (`$OUTCOMES_ACTIVE_ID`), else
-`outcomes match-cwd "$PWD"`. Then leave the step so the next agent can start from it:
+`outcomes match-cwd "$PWD"`. Commit the work and push its branch, then leave the
+step so the next agent can start from it:
 
 ```sh
 outcomes steer STEP_ID steer "A decision made here, in the user's words"
-outcomes steer STEP_ID note "Where the work stands, what comes next, and the branch and commit it is on"
+outcomes state STEP_ID --stands "Where the work stands" --next "The next action" [--blocker "What it waits on"]
 ```
 
-Commit the work and push its branch so the other machine can fetch it. The tree
-reaches that machine through the project's repository: `outcomes project push`
-here, under the rules in "Where the tree lives", and `outcomes project init`
-there. Then tell the user to open an agent on the step from the Outcomes pane on
-that machine.
+The state of play is published with the step: write it for a reader who was not
+there, and name no machine or folder in it. Each one replaces the last, and
+records the branch and commit of the step's checkouts. `state` then lists what
+another machine will not get, uncommitted changes and commits not on the remote:
+deal with each, or tell the user. `outcomes state STEP_ID` prints the current one.
+
+The tree reaches the other machine through the project's repository:
+`outcomes project push` here, under the rules in "Where the tree lives", and
+`outcomes project init` there. Then tell the user to open an agent on the step
+from the Outcomes pane on that machine. Opening it (or `outcomes launch`) first
+runs `outcomes take STEP_ID`: it brings in the tree, clones a repository that is
+missing and puts the step's checkout at the recorded commit. When something is in
+the way it says what and opens nothing; `outcomes launch STEP_ID --anyway`
+starts regardless, with the problems at the top of the context pack.
+`outcomes take STEP_ID --origin URL` does the same from any folder, for the
+project whose repository is at URL.
 
 Do not copy the tree, the work or the conversation over by hand, and do not ask
 Tether to move the chat. Setting a machine up and signing it in are the user's.

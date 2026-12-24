@@ -77,7 +77,7 @@ outcomes project push --publish   # the first time; afterwards: outcomes project
 outcomes project pull
 ```
 
-**What readers see.** Anyone who can read the repository can read what you push: steps with their strategy, tactic, notes and verdicts. How your agents ran stays on your own machines: checkpoints, context packs, session and pane ids, local folders, and which machine a step continued on. Your own wording is not filtered, so read the preview.
+**What readers see.** Anyone who can read the repository can read what you push: steps with their strategy, tactic, notes, verdicts and state of play (where the work stands, what comes next, and the branch and commit). How your agents ran stays on your own machines: checkpoints, context packs, session and pane ids, local folders, and which machine a step continued on. Your own wording is not filtered, so read the preview.
 
 **Updating.** Installed through Tern: `tern plugin install github.com/open-horizon-labs/outcomes --force`. Running from a checkout: `git pull`, then `tern plugin reload outcomes`.
 
@@ -91,7 +91,13 @@ outcomes project pull
 
 In the Outcomes pane, a step's **Details** show each reference with what its owner says now; one that could not be asked reads “not known”. **Serves no step**, at the foot of the tree, lists the chats on your Tether machines and the open issues of the steps' GitHub repositories that no step points at, each with a **Link** button for the step you are showing. It is work nothing on the tree asks for yet. Archived chats are left out, and chats appear only on a computer set up for Tether.
 
-**Another machine.** The tree travels with the repository: `outcomes project push` on one machine, `outcomes project init` on the other. Outcomes does not set machines up, and chats do not move between them. To keep going on a step there, open an agent on it on that machine: it starts from the step's context pack, so it knows what the work is for and what was decided.
+**Another machine.** The tree travels with the repository: `outcomes project push` on one machine, `outcomes project init` on the other. Outcomes does not set machines up, and chats do not move between them. Before you leave a step, commit and push its branch and say where it stands:
+
+```sh
+outcomes state STEP_ID --stands "Filters restore; price range still swaps wrongly" --next "Fix the swapped range"
+```
+
+It tells you what the other machine would not get. There, open an agent on the step: the machine first brings in the tree and the branch, clones the repository if it is missing, and checks out the recorded commit. If it cannot, it says why and opens nothing. `outcomes take STEP_ID` does the same without starting an agent, and `outcomes take STEP_ID --origin URL` works from any folder.
 
 ## Custom integrations
 
