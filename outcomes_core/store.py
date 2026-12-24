@@ -131,6 +131,16 @@ def _clean_repos(repos: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
     return out
 
 
+def state_of_play_lines(state: Dict[str, Any]) -> List[str]:
+    """A step's state of play as lines for a reader, in the context pack and on the command line."""
+    lines = [f"- **Where it stands:** {state.get('stands', '')}", f"- **Next:** {state.get('next', '')}"]
+    if state.get("blocker"):
+        lines.append(f"- **Waits on:** {state['blocker']}")
+    lines += [f"- **Code:** `{w.get('repo')}` on `{w.get('branch')}` at `{w.get('commit')}`" for w in state.get("work") or []]
+    lines.append(f"- Recorded {state.get('at', '')}")
+    return lines
+
+
 def can_receive_work(node: Dict[str, Any]) -> bool:
     return node.get("status") not in ("done", "archived") and node.get("disposition") not in ("candidate", "rejected")
 
@@ -1414,6 +1424,9 @@ class OutcomeStore:
             lines.append(f"{indent}  - **Sufficiency (children):** {own_suf}")
         if node.get("invalidationSignal"):
             lines.append(f"{indent}  - **Invalidation signal:** {node['invalidationSignal']}")
+
+        if node.get("stateOfPlay"):
+            lines += ["", "## State of play", *state_of_play_lines(node["stateOfPlay"])]
 
         if kids:
             lines.append("")

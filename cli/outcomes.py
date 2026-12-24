@@ -15,7 +15,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
@@ -44,6 +44,7 @@ from outcomes_core.hydration import (  # noqa: E402
 )
 from outcomes_core import flow  # noqa: E402
 from outcomes_core import readers  # noqa: E402
+from outcomes_core import stateofplay  # noqa: E402
 from outcomes_core import record as step_record  # noqa: E402
 from outcomes_core import refs as step_refs  # noqa: E402
 from outcomes_core.hydration import OUTCOMES_PANE_PROGRAM  # noqa: E402
@@ -55,7 +56,7 @@ from outcomes_core.project import preview as preview_project  # noqa: E402
 from outcomes_core.project import share as share_project  # noqa: E402
 from outcomes_core.project import start as start_project  # noqa: E402
 from outcomes_core.tether_client import local_peer_name, tether_enabled  # noqa: E402
-from outcomes_core.store import OH_ADVERSARIAL_KINDS, OH_STAGE_ORDER, ValidationError  # noqa: E402
+from outcomes_core.store import OH_ADVERSARIAL_KINDS, OH_STAGE_ORDER, ValidationError, state_of_play_lines  # noqa: E402
 
 
 def machine_store_dir() -> Path:
@@ -304,36 +305,93 @@ def _adversarial_prompt(node: Dict[str, Any], kind: str, pack_path: Path) -> str
     )
 
 
+def _step_checkouts() -> Dict[str, Any]:
+    """Where `take` and a launch find and keep a step's checkouts."""
+    return {"registry": WorktreeRegistry(default_registry_path()), "worktrees_root": default_worktrees_root()}
+
+
+def _step_pack(store: OutcomeStore, outcome_id: str) -> str:
+    """The context pack with what only this computer knows: whether its code is where the
+    state of play says, and, for an agent started regardless, what was not ready."""
+    pack = store.read_pack(outcome_id)
+    line = stateofplay.code_line(store.get_node(outcome_id), **_step_checkouts())
+    if line:
+        pack = pack.replace("## State of play\n", f"## State of play\n{line}\n", 1)
+    problems = os.environ.get("OUTCOMES_PROBLEMS", "")
+    if problems and os.environ.get("OUTCOMES_ACTIVE_ID") == outcome_id:
+        said = "\n".join(f"- {p}" for p in problems.splitlines())
+        pack = ("## This computer was not ready for the step\n"
+                f"The agent was started anyway. Sort these out before relying on the code:\n{said}\n\n{pack}")
+    return pack
+
+
+def _state_cmd(args: argparse.Namespace, store: OutcomeStore) -> int:
+    """`outcomes state STEP [--stands TEXT --next TEXT [--blocker TEXT]]`."""
+    notes: List[str] = []
+    if args.stands is None and args.next_step is None and args.blocker is None:
+        state = store.get_node(args.id).get("stateOfPlay")
+    else:
+        state, notes = stateofplay.record(store, args.id, stands=args.stands or "", next_step=args.next_step or "",
+                                          blocker=args.blocker or "", **_step_checkouts())
+        if (store.root / ".git").is_file():
+            notes.append("`outcomes project push` sends this to the project's remote.")
+    if args.json:
+        print(json.dumps({"outcomeId": args.id, "stateOfPlay": state, "notes": notes}, indent=2))
+    else:
+        print("\n".join(state_of_play_lines(state) if state else ["No state of play is recorded for this step."]))
+        for note in notes:
+            print(note)
+    return 0
+
+
+def _take_cmd(args: argparse.Namespace, store: Optional[OutcomeStore] = None) -> int:
+    """`outcomes take STEP [--origin URL]`; `store` is the folder's tree, unused with `--origin`."""
+    checkouts = {**_step_checkouts(), "repos_root": default_repos_root()}
+    if args.origin:
+        result, notes = stateofplay.take_from(args.origin, args.id, cwd=Path.cwd(),
+                                              store_dir=Path(args.store) if args.store else None, **checkouts)
+    else:
+        result, notes = stateofplay.take(store, args.id, **checkouts)
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        print("This computer is ready for the step." if result["ok"] else "This computer is not ready for the step:")
+        for problem in result["problems"]:
+            print(f"- {problem}")
+        for repo in result["repos"]:
+            if repo["path"] and repo["state"] in ("ready", "ahead"):
+                past = ", with more work after the recorded commit" if repo["state"] == "ahead" else ""
+                on = f" on {repo['branch']}" if repo["branch"] else ""
+                at = f" at {repo['commit'][:12]}" if repo["commit"] else ""
+                print(f"{repo['name']}: {repo['path']}{on}{at}{past}")
+        for note in notes:
+            print(note)
+        if result["tree"] == "local-only":
+            print("These outcomes are kept only on this computer.")
+    return 0 if result["ok"] else 3
+
+
+class _NotReady(Exception):
+    def __init__(self, result: Dict[str, Any]) -> None:
+        super().__init__("not ready")
+        self.result = result
+
+
 def _prepare_launch(
     store: OutcomeStore,
     outcome_id: str,
     *,
     mode: str = "auto",
     skip_tern_inspect: bool = False,
+    prepare: Optional[Callable[[], List[str]]] = None,
 ) -> Dict[str, Any]:
+    """`prepare` runs before the checkouts are made, and only when an agent is about to
+    start; what it returns joins the warnings."""
     node = store.get_node(outcome_id)
     pack_path = store.root / "packs" / outcome_id / "general.md"
     store.read_pack(outcome_id)
     wt_reg = WorktreeRegistry(default_registry_path())
     sess_reg = SessionRegistry(default_sessions_path())
-
-    warnings: List[str] = []
-    if node.get("repos"):
-        try:
-            res = hydrate_outcome(
-                node,
-                registry=wt_reg,
-                worktrees_root=default_worktrees_root(),
-                repos_root=default_repos_root(),
-                allow_empty_repos=True,
-            )
-            cwd = res.primary_path
-            warnings.extend(res.preflight_warnings)
-        except HydrationError as exc:
-            cwd = default_workspace_dir(default_repos_root())
-            warnings.append(f"{exc} Falling back to workspace directory {cwd}.")
-    else:
-        cwd = default_workspace_dir(default_repos_root())
 
     skip_tern = skip_tern_inspect or os.environ.get("OUTCOMES_SKIP_TERN", "").strip() in ("1", "true", "yes")
     live_panes = {} if skip_tern else inspect_tern_panes()
@@ -372,6 +430,27 @@ def _prepare_launch(
     else:
         raise OutcomeError(f"Unknown launch mode '{mode}'.")
 
+    warnings: List[str] = []
+    if prepare and effective_mode != "focus_pane":
+        warnings.extend(prepare())
+        node = store.get_node(outcome_id)  # the remote may have had a newer one
+    if node.get("repos"):
+        try:
+            res = hydrate_outcome(
+                node,
+                registry=wt_reg,
+                worktrees_root=default_worktrees_root(),
+                repos_root=default_repos_root(),
+                allow_empty_repos=True,
+            )
+            cwd = res.primary_path
+            warnings.extend(res.preflight_warnings)
+        except HydrationError as exc:
+            cwd = default_workspace_dir(default_repos_root())
+            warnings.append(f"{exc} Falling back to workspace directory {cwd}.")
+    else:
+        cwd = default_workspace_dir(default_repos_root())
+
     resume_sid: Optional[str] = None
     resume_target: Optional[str] = None
     launch_cwd = str(cwd)
@@ -399,6 +478,7 @@ def _prepare_launch(
         "OUTCOMES_HOST_ID": default_host_id(),
         "OUTCOMES_SESSIONS": str(default_sessions_path()),
         "OUTCOMES_REGISTRY": str(default_registry_path()),
+        "OUTCOMES_PROBLEMS": "",  # only a launch with `--anyway` has any
     }
     return {
         "outcomeId": outcome_id,
@@ -453,8 +533,29 @@ def _launch_omp(
     emit_json: bool = False,
     window_key: Optional[str] = None,
     session_name: Optional[str] = None,
+    anyway: bool = False,
 ) -> int:
-    info = _prepare_launch(store, outcome_id, mode=mode)
+    held_back: List[str] = []
+
+    def prepare() -> List[str]:
+        result, notes = stateofplay.take(store, outcome_id, repos_root=default_repos_root(), **_step_checkouts())
+        # Without a state of play there is nothing to be ready for: say what failed and start as before.
+        if not result["ok"] and store.get_node(outcome_id).get("stateOfPlay"):
+            if not anyway:
+                raise _NotReady(result)
+            held_back.extend(result["problems"])
+        return result["problems"] + notes
+
+    try:
+        info = _prepare_launch(store, outcome_id, mode=mode, prepare=prepare)
+    except _NotReady as exc:
+        if emit_json or in_tern:
+            print(json.dumps(exc.result))
+        said = "\n".join(f"- {p}" for p in exc.result["problems"])
+        print(f"Nothing was opened. This computer is not ready for the step:\n{said}\n"
+              f"`outcomes launch {outcome_id} --anyway` starts an agent regardless.", file=sys.stderr)
+        return 3
+    info["env"]["OUTCOMES_PROBLEMS"] = "\n".join(held_back)
     for w in info["warnings"]:
         print(f"[preflight] {w}", file=sys.stderr)
     if dry_run:
@@ -1139,6 +1240,17 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_pack = sub.add_parser("pack", help="Print compiled Context Pack markdown")
     p_pack.add_argument("id")
 
+    p_state = sub.add_parser("state", help="Record where a step's work stands and what comes next, or print it")
+    p_state.add_argument("id")
+    p_state.add_argument("--stands", default=None, help="Where the work stands, for a reader who was not there")
+    p_state.add_argument("--next", dest="next_step", default=None, help="The next action")
+    p_state.add_argument("--blocker", default=None, help="What it waits on")
+
+    p_take = sub.add_parser("take", help="Bring this computer to a step: its notes, its repositories and the recorded commit")
+    p_take.add_argument("id")
+    p_take.add_argument("--origin", default="",
+                        help="The project's repository URL, to take the step from a folder that is not its checkout")
+
     p_record = sub.add_parser("record", help="Print one document with a step's whole story: its reasoning, notes, challenges, checkpoints, sub-steps and the .oh notes of its agents")
     p_record.add_argument("id")
     p_record.add_argument("--write", action="store_true", help="Write it to ~/.cache/outcomes/records/ID.md (outside the tree) and print only that path")
@@ -1154,6 +1266,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_launch.add_argument("--open", dest="open_existing", action="store_true", help="Open existing live pane or saved session")
     p_launch.add_argument("--new", dest="force_new", action="store_true", help="Always start a fresh omp session")
     p_launch.add_argument("--dry-run", action="store_true")
+    p_launch.add_argument("--anyway", action="store_true",
+                          help="Start an agent although this computer is not ready for the step; its context pack says what is missing")
     p_launch.add_argument("--tern", action="store_true", help="Open or focus the session inside Tern")
     p_launch.add_argument(
         "--window",
@@ -1259,6 +1373,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     _add_ref_parsers(sub)
 
     args = parser.parse_args(argv)
+    if args.cmd == "take" and args.origin:
+        # The project's tree is found by the address, not by the folder this runs in.
+        try:
+            return _take_cmd(args)
+        except (OutcomeError, HydrationError) as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 1
     if args.store is None:
         try:
             args.store = str(store_for(Path.cwd()))
@@ -1315,7 +1436,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 "ancestors": view["ancestors"],
                 "children": view["children"],
                 "sufficiencyGroups": view["sufficiencyGroups"],
-                "pack": store.read_pack(args.id),
+                "pack": _step_pack(store, args.id),
             }
             print(json.dumps(payload, indent=2) if args.json else payload["pack"])
             return 0
@@ -1455,8 +1576,14 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps(entry, indent=2) if args.json else f"Recorded session for {args.id}")
             return 0
 
+        if args.cmd == "state":
+            return _state_cmd(args, store)
+
+        if args.cmd == "take":
+            return _take_cmd(args, store)
+
         if args.cmd == "pack":
-            pack = store.read_pack(args.id)
+            pack = _step_pack(store, args.id)
             earlier = earlier_decisions(store, args.id)
             print(f"{pack.rstrip()}\n\n{earlier}\n" if earlier else pack, end="")
             return 0
@@ -1528,6 +1655,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 emit_json=args.json,
                 window_key=args.window_key,
                 session_name=args.session_name,
+                anyway=args.anyway,
             )
 
         if args.cmd == "stage":

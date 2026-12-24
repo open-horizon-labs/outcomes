@@ -780,12 +780,32 @@ def _has_git_head(repo: Path) -> bool:
     return res.returncode == 0
 
 
+def recorded_work(outcome: Dict[str, Any], repo_name: str) -> Tuple[str, str]:
+    """The branch and commit the step's state of play names for a repository, "" for
+    what it does not name. The tree can come from someone else's push, so neither is
+    handed to git without looking like what it claims to be."""
+    for entry in (outcome.get("stateOfPlay") or {}).get("work") or []:
+        if entry.get("repo") != repo_name:
+            continue
+        branch, commit = str(entry.get("branch") or ""), str(entry.get("commit") or "")
+        if commit and not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", commit):
+            raise HydrationError(f"{repo_name}: what was recorded as its commit is not a commit id.")
+        if branch and (branch.startswith("-") or subprocess.run(
+                ["git", "check-ref-format", f"refs/heads/{branch}"], capture_output=True, check=False).returncode):
+            raise HydrationError(f"{repo_name}: what was recorded as its branch is not a branch name.")
+        return branch, commit
+    return "", ""
+
+
 def _ensure_worktree(
     base_repo: Path,
     target_dir: Path,
     branch_name: str,
     backend: str = "git-worktree",
+    commit: str = "",
 ) -> Tuple[Path, Optional[str]]:
+    """A worktree of `base_repo` on `branch_name`. A branch that has to be made starts
+    at `commit` when one is recorded, never somewhere else under the same name."""
     if target_dir.exists() and (target_dir / ".git").exists():
         return target_dir, None
     if not base_repo.is_dir():
@@ -797,7 +817,7 @@ def _ensure_worktree(
         )
 
     # Safely handle unborn repos (git init with zero commits yet)
-    if not _has_git_head(base_repo):
+    if not commit and not _has_git_head(base_repo):
         return (
             base_repo,
             f"Repo '{base_repo.name}' has no commits yet; using '{base_repo}' directly instead of a git worktree.",
@@ -820,20 +840,29 @@ def _ensure_worktree(
             raise HydrationError(f"ovnfs new failed: {res.stderr.strip() or res.stdout.strip()}")
         return Path(res.stdout.strip()), None
 
-    # Standard portable git worktree: reuse existing branch or create one from HEAD
+    # Standard portable git worktree: reuse the branch, else make it at the recorded
+    # commit, or from HEAD when none is recorded.
     has_branch = subprocess.run(
         ["git", "-C", str(base_repo), "show-ref", "--verify", "--quiet", f"refs/heads/{branch_name}"],
         check=False,
     ).returncode == 0
-    cmd = (
-        ["git", "-C", str(base_repo), "worktree", "add", str(target_dir), branch_name]
-        if has_branch
-        else ["git", "-C", str(base_repo), "worktree", "add", "-b", branch_name, str(target_dir)]
-    )
+    warning = None
+    add = ["git", "-C", str(base_repo), "worktree", "add"]
+    if has_branch:
+        cmd = [*add, str(target_dir), branch_name]
+    elif not commit:
+        cmd = [*add, "-b", branch_name, str(target_dir)]
+    elif subprocess.run(["git", "-C", str(base_repo), "cat-file", "-e", f"{commit}^{{commit}}"],
+                        capture_output=True, check=False).returncode == 0:
+        cmd = [*add, "-b", branch_name, str(target_dir), commit]
+    else:
+        cmd = [*add, "--detach", str(target_dir)]
+        warning = (f"{base_repo.name}: the recorded commit {commit[:12]} is not here, so {target_dir} "
+                   f"holds the current commit on no branch. {branch_name} was not made.")
     res = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if res.returncode != 0:
         raise HydrationError(f"git worktree add failed for {base_repo}: {res.stderr.strip()}")
-    return target_dir, None
+    return target_dir, warning
 
 
 def _link_skills(worktree: Path, skill_names: List[str], skills_root: Path) -> tuple[List[str], List[str]]:
@@ -918,14 +947,15 @@ def hydrate_outcome(
     for repo in repos:
         name = repo["name"]
         role = repo.get("role", "reach")
-        branch = repo.get("branch") or f"outcome/{oid}"
+        recorded_branch, commit = recorded_work(outcome, name)
+        branch = recorded_branch or repo.get("branch") or f"outcome/{oid}"
         existing = registry.resolve(oid, host, name)
         if existing and existing.is_dir():
             wt_path = existing
         else:
             base = Path(repo["localPath"]).expanduser().resolve() if repo.get("localPath") else (r_root / name)
             target = wt_root / oid / name
-            wt_path, wt_warning = _ensure_worktree(base, target, branch, backend=backend)
+            wt_path, wt_warning = _ensure_worktree(base, target, branch, backend=backend, commit=commit)
             if wt_warning:
                 warnings.append(wt_warning)
             # Only bind dedicated worktrees (or existing repo paths) so orphan matching works

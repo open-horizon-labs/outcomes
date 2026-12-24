@@ -31,7 +31,11 @@ def _ask(repo: Path, *args: str) -> str:
 
 def origin_address(path: Path) -> str:
     """Where a checkout's project lives, the same for its SSH and HTTPS addresses."""
-    url = _ask(path, "remote", "get-url", "origin")
+    return address(_ask(path, "remote", "get-url", "origin"))
+
+
+def address(url: str) -> str:
+    """A repository URL in the one form its SSH and HTTPS spellings share."""
     if not url or url.startswith("."):
         return ""  # a relative address means something else in every checkout
     if url.startswith("/"):

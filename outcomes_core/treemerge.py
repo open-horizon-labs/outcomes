@@ -90,6 +90,11 @@ def _merge_json(base: Any, ours: Any, theirs: Any, prefer_theirs: bool = False) 
                 if bv is _MISSING or bv != ov:
                     out[k] = ov
                 continue
+            if k == "stateOfPlay" and isinstance(ov, dict) and isinstance(tv, dict):
+                # One statement, never mixed: the one made later. `stateofplay.record`
+                # always dates a new one after the one it replaces.
+                out[k] = tv if str(tv.get("at") or "") > str(ov.get("at") or "") else ov
+                continue
             out[k] = _merge_json(bv, ov, tv, prefer_theirs)
         return out
     if isinstance(ours, list) and isinstance(theirs, list):

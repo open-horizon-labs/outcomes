@@ -1206,7 +1206,13 @@ local function launchSession(state: State, node: OutcomeNode, mode: "open" | "ne
 				verb = "Started new agent"
 			end
 		end
-		cx:toast("info", verb, node.title)
+		-- What the CLI found short of ready for a new agent is said, not swallowed.
+		local warnings = ok and type(decoded) == "table" and decoded.sessionMode ~= "focus_pane" and decoded.warnings
+		if type(warnings) == "table" and #warnings > 0 then
+			cx:toast("warn", verb, table.concat(warnings, "\n"))
+		else
+			cx:toast("info", verb, node.title)
+		end
 		fetchWorkers(state, cx)
 		refresh(state, cx, state.zoomId)
 	end)
