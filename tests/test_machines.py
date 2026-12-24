@@ -4,6 +4,9 @@ The computers are small HTTP servers that answer the way a Tether does; one of t
 accepts connections and never answers.
 """
 
+import contextlib
+import importlib.util
+import io
 import json
 import os
 import socket
@@ -21,7 +24,7 @@ from unittest import mock
 from tests.test_state import APP, CLI, Computer
 
 from outcomes_core import machines
-from outcomes_core.store import OutcomeStore
+from outcomes_core.store import OutcomeStore, _scrub_secret_url
 
 
 def signed_in(**states: str) -> Dict[str, Any]:
@@ -48,6 +51,10 @@ class Member:
             "/usage?provider=openai-codex": allowance(0.8),
             **given.get("answers", {}),
         }
+        # How a start goes: seconds before the answer (None: never), and whether the chat is made.
+        self.answers_after: Optional[float] = 0
+        self.makes_chat = False
+        released = threading.Event()
         member = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -69,7 +76,15 @@ class Member:
             def do_POST(self) -> None:
                 member.requests.append(("POST", self.path))
                 body = self.rfile.read(int(self.headers["Content-Length"]))
-                member.posted.append((dict(self.headers), json.loads(body)))
+                sent = json.loads(body)
+                member.posted.append((dict(self.headers), sent))
+                if member.makes_chat:  # titled the way Tether titles it
+                    member.answers["/chats"] = {"chats": [{"id": "0a1b2c3d4e5f", "peer": member.name,
+                                                           "title": " ".join(sent["text"].split())[:60]}]}
+                if member.answers_after is None:
+                    released.wait()
+                    return
+                time.sleep(member.answers_after)
                 self.reply(*member.starts)
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -77,6 +92,7 @@ class Member:
         threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
         case.addCleanup(server.server_close)
         case.addCleanup(server.shutdown)
+        case.addCleanup(released.set)
         self.port = server.server_address[1]
         self.url = f"http://127.0.0.1:{self.port}"
 
@@ -194,6 +210,34 @@ class Listing(unittest.TestCase):
                          [("laptop", True), ("attic", False), ("server", False)])
         self.assertEqual(listed["laptop"]["reason"], "")
 
+    def test_an_answer_that_trickles_in_does_not_stretch_the_list(self) -> None:
+        listener = socket.create_server(("127.0.0.1", 0), backlog=64)
+        stop = threading.Event()
+
+        def trickle(conn: socket.socket) -> None:
+            with conn, contextlib.suppress(OSError):
+                conn.recv(4096)
+                conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\n")
+                while not stop.wait(0.5):  # each read succeeds well inside a socket timeout
+                    conn.sendall(b" ")
+
+        def accept() -> None:
+            with contextlib.suppress(OSError):
+                while True:
+                    threading.Thread(target=trickle, args=(listener.accept()[0],), daemon=True).start()
+
+        threading.Thread(target=accept, daemon=True).start()
+        self.addCleanup(listener.close)
+        self.addCleanup(stop.set)
+        slow = Silent(self, "slow")
+        slow.port = listener.getsockname()[1]
+        laptop = Member(self, "laptop")
+        swarm(laptop, slow)
+        started = time.monotonic()
+        listed = self.ask(laptop)
+        self.assertLess(time.monotonic() - started, 4)
+        self.assertEqual((listed["slow"]["reachable"], listed["slow"]["signedIn"]), (False, None))
+
     def test_without_a_swarm_or_tether_there_is_this_computer_and_why(self) -> None:
         alone = Member(self, "laptop")
         alone.answers["/chats"] = {"chats": []}
@@ -225,6 +269,7 @@ class LaunchOn(unittest.TestCase):
         self.branch = f"outcome/{self.step}"
         self.laptop, self.server = Member(self, "laptop"), Member(self, "server")
         swarm(self.laptop, self.server)
+        self.server.answers["/chats"] = {"chats": []}
 
     def leave(self, *, push_branch: bool = True, push_tree: bool = True) -> str:
         code, taken = self.one.take(self.step, cwd=self.app)
@@ -291,7 +336,8 @@ class LaunchOn(unittest.TestCase):
     def test_a_good_start_posts_once_to_that_computer_and_points_the_step_at_the_chat(self) -> None:
         self.leave()
         code, said = self.launch()
-        self.assertEqual((code, said), (0, {"ok": True, "chat": "0a1b2c3d4e5f", "machine": "server", "problems": []}))
+        self.assertEqual((code, said), (0, {"ok": True, "chat": "0a1b2c3d4e5f", "machine": "server", "problems": [],
+                                        "started": True}))
         self.assertEqual(self.laptop.posted, [])
         [(headers, body)] = self.server.posted
         # The title leads, for Tether names the chat by the start of this; the mark is the last line.
@@ -348,13 +394,84 @@ class LaunchOn(unittest.TestCase):
         self.assertIn(f"{commit[:12]}:refs/heads/outcome/{self.step}", said["problems"][0])
         self.assert_nothing_sent()
 
-    def test_a_computer_that_fails_to_start_the_chat_leaves_no_reference(self) -> None:
+    def test_a_refusal_to_start_is_no_agent_and_no_reference(self) -> None:
         self.leave()
-        self.server.starts = (500, {"error": "no runtime"})
+        self.server.starts = (400, {"error": "no runtime"})
         code, said = self.launch()
-        self.assertEqual((code, said["ok"], said["chat"]), (3, False, None), said)
-        self.assertIn("server refused to start a chat (HTTP 500", said["problems"][0])
+        self.assertEqual((code, said["ok"], said["chat"], said["started"]), (3, False, None, False), said)
+        self.assertIn("server refused to start a chat (HTTP 400", said["problems"][0])
         self.assertEqual((len(self.server.posted), self.refs()), (1, []))
+
+    def test_a_computer_that_fails_while_starting_is_not_known_to_have_started_nothing(self) -> None:
+        self.leave()
+        self.server.starts = (500, {"error": "boom"})
+        res = self.one.run("launch", self.step, "--on", "server", cwd=self.app, WMMM_TETHER=self.laptop.url)
+        self.assertIn("It is not known whether an agent was started on server:", res.stderr)
+        self.assertNotIn("No agent was started", res.stderr)
+        self.assertIn("Look at the chats on server", res.stderr)
+        self.assertEqual((res.returncode, self.refs()), (3, []))
+
+    def test_an_answer_after_45_seconds_is_still_waited_for(self) -> None:
+        self.leave()
+        self.server.answers_after = 45
+        code, said = self.launch()
+        self.assertEqual((code, said["started"], said["chat"]), (0, True, "0a1b2c3d4e5f"), said)
+        self.assertEqual(self.refs(), ["chat:0a1b2c3d4e5f"])
+
+    def unanswered(self) -> Tuple[int, str]:
+        """`outcomes launch --on` in this process, giving up on the start after a second."""
+        spec = importlib.util.spec_from_file_location("outcomes_cli_under_test", CLI)
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        said, before = io.StringIO(), os.getcwd()
+        os.chdir(self.app)
+        try:
+            with mock.patch.dict(os.environ, {**self.one.env, "WMMM_TETHER": self.laptop.url}, clear=True), \
+                    mock.patch.object(machines, "START_TIMEOUT", 1.0), \
+                    contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+                code = cli.main(["launch", self.step, "--on", "server"])
+        finally:
+            os.chdir(before)
+        return code, said.getvalue()
+
+    def test_a_start_that_never_answers_is_found_in_the_list_of_chats(self) -> None:
+        self.leave()
+        self.server.answers_after, self.server.makes_chat = None, True
+        code, said = self.unanswered()
+        self.assertEqual(code, 0, said)
+        self.assertIn("its list of chats shows that the agent was started", said)
+        self.assertEqual(self.refs(), ["chat:0a1b2c3d4e5f"])
+
+    def test_a_start_that_never_answers_and_lists_nothing_is_not_known(self) -> None:
+        self.leave()
+        self.server.answers_after = None
+        code, said = self.unanswered()
+        self.assertEqual((code, self.refs()), (3, []), said)
+        self.assertIn("It is not known whether an agent was started on server:", said)
+        self.assertNotIn("No agent was started", said)
+
+    def test_a_change_above_the_step_that_was_not_pushed_sends_nothing_and_is_named(self) -> None:
+        above = json.loads(self.one.ok("--json", "add", "Search works", cwd=self.app))["outcome"]["id"]
+        self.one.ok("edit", self.step, "--parent", above, cwd=self.app)
+        self.leave()
+        self.one.ok("edit", above, "--tactic", "Index on write", cwd=self.app)
+        code, said = self.launch()
+        self.assertEqual((code, len(said["problems"])), (3, 1), said)
+        self.assertIn(f"“Search works” ({above})", said["problems"][0])
+        self.assert_nothing_sent()
+
+
+class Secrets(unittest.TestCase):
+    def test_no_address_keeps_a_password_or_a_web_token(self) -> None:
+        for written, safe in (
+                ("ssh://git:hunter2@host.test/a.git", "ssh://git@host.test/a.git"),
+                ("HTTPS://tok@github.com/a/b.git", "HTTPS://github.com/a/b.git"),
+                ("Http://me:hunter2@host.test/a.git", "Http://host.test/a.git"),
+                ("git+ssh://:hunter2@host.test/a.git", "git+ssh://host.test/a.git"),
+                ("ssh://git:p@ss@host.test/a.git", "ssh://git@host.test/a.git"),
+                ("ssh://git@host.test/a.git", "ssh://git@host.test/a.git"),
+                ("git@host.test:a/b.git", "git@host.test:a/b.git")):
+            self.assertEqual(_scrub_secret_url(written), safe)
 
 
 if __name__ == "__main__":

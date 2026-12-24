@@ -38,7 +38,8 @@ def member(name):
             state = "missing" if name == "attic" else "local"
             self.reply({
                 "/chats": {"chats": chats, "swarm": swarm},
-                "/control": {"host": name, "sync": []},
+                # `server` alone keeps copies with `cellar`, which is off.
+                "/control": {"host": name, "sync": [{"peer": "cellar"}] if name == "server" else []},
                 "/accounts": {"peer": name, "accounts": [{"provider": "anthropic", "state": state}]},
                 "/restart": {"pending": False, "chats": 2 if name == "server" else 0},
                 "/usage?provider=anthropic": {"accounts": [{"windows": [{"label": "7 days", "remaining": 0.67}]}]},
@@ -80,6 +81,8 @@ with open("$sandbox/cli.log", "a") as log:
 os.environ.update(WMMM_TETHER="$WMMM_TETHER", no_proxy="127.0.0.1", GIT_CONFIG_GLOBAL="$GIT_CONFIG_GLOBAL",
                   OUTCOMES_REPOS_ROOT="$OUTCOMES_REPOS_ROOT", OUTCOMES_WORKTREES="$OUTCOMES_WORKTREES",
                   OUTCOMES_REGISTRY="$OUTCOMES_REGISTRY")
+if "--on" in sys.argv and os.path.exists("$sandbox/break"):
+    sys.exit("error: the start fell over")
 os.execv(sys.executable, [sys.executable, "-B", "$REAL_CLI", *sys.argv[1:]])
 PY
 
@@ -145,6 +148,7 @@ await says .pop 'On server — asking…'
 await says .pop 'On attic — No model provider is signed in there.'
 says .pop 'On server — asking…'
 text .pop | grep -qE 'agent.*Start .*agent.*On attic.*On server'
+await says .pop 'On cellar — Tether cannot reach it now.'
 ! says .pop 'On laptop'
 rm "$sandbox/hold"
 await says .pop 'On server · anthropic 67% left · 2 chats working'
@@ -166,7 +170,7 @@ for _ in {1..10}; do ctl wait 100 > /dev/null; sleep 0.1; done
 
 ctl click .oc-btn-icon > /dev/null
 await says .pop 'On server · anthropic 67% left'
-ctl click '.pop button.mi:nth-of-type(4)' > /dev/null
+ctl click '.pop button.mi:nth-of-type(5)' > /dev/null
 await test -s "$sandbox/posted"
 await says .toast 'Started new agent on server'
 [[ $(wc -l < "$sandbox/posted") -eq 1 ]]
@@ -177,4 +181,25 @@ ctl click .oc-details-toggle > /dev/null
 await says .oc-ref 'Restoring filters'
 says .oc-ref 'server'
 says .oc-ref 'working'
+
+# A start that fails without saying how stays in the pane, where it can be read.
+touch "$sandbox/break"
+ctl click .oc-btn-icon > /dev/null
+await says .pop 'On server · anthropic 67% left'
+ctl click '.pop button.mi:nth-of-type(5)' > /dev/null
+await says .oc-notice 'the start fell over'
+says .oc-notice 'It is not known whether an agent was started on server for “Restore filters”:'
+rm "$sandbox/break"
+
+# Starting another step elsewhere leaves that notice alone. This one is not pushed yet.
+cli add 'Second step' --repo app:https://example.test/app.git > /dev/null
+await ctl click .oc-nav-back
+await says .oc-row 'Second step'
+ctl click '.oc-branch:last-child .oc-row' > /dev/null
+await says .oc-card-title 'Second step'
+ctl click .oc-btn-icon > /dev/null
+await says .pop 'On server · anthropic 67% left'
+ctl click '.pop button.mi:nth-of-type(5)' > /dev/null
+await says .oc-notice 'No agent was started on server for “Second step”:'
+says .oc-notice 'the start fell over'
 echo ok

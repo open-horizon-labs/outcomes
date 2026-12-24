@@ -26,15 +26,11 @@ import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { computed, signal } from "@oh-my-pi/pi-tui";
 import { invokedStage, stageNote, stageOfSkillPath, type Stage } from "./stage-notes";
 import { runLaunch, type LaunchResult } from "./launch";
+import { cliTimeout, HOOK_BUDGET_MS, TAKE_WAIT_MS, TakeUp } from "./take-up";
 import { observeHelperActivity } from "./helper-activity";
 import { renderOutcomeCall, renderOutcomeResult, type OutcomeToolDetails } from "./tool-render";
 import { parseStepMarker, refusalText, takenText, waitingText, type Taken } from "./step-marker";
 
-/**
- * omp drops what a `before_agent_start` handler answers after 30 seconds; taking a step up may
- * clone its repositories, so the handler gives up waiting well before that.
- */
-const TAKE_WAIT_MS = 20_000;
 
 interface SessionState {
 	hasExisting?: boolean;
@@ -207,7 +203,9 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 	// The step whose context pack this session has been given.
 	let packSentFor = "";
 	// The step another computer started this chat for, while it is being taken up here.
-	let taking: { step: string; run: Promise<LaunchResult> } | null = null;
+	const taking = new TakeUp<LaunchResult>();
+	// When the hook that is taking a step up has to have answered; CLI calls made for it end by then.
+	let hookDeadline = Infinity;
 	let sessionsStamp = -1;
 
 	function runCli(args: string[]): { ok: boolean; stdout: string; stderr: string } {
@@ -233,7 +231,7 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 	function runPython(args: string[]): { ok: boolean; stdout: string; stderr: string } {
 		const res = spawnSync("python3", [cliPath, ...args], {
 			encoding: "utf8",
-			timeout: 6000,
+			timeout: cliTimeout(hookDeadline, Date.now()),
 			stdio: ["ignore", "pipe", "pipe"],
 		});
 		return {
@@ -257,6 +255,7 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 	}
 
 	function bindStep(outcomeId: string) {
+		taking.drop(); // a step chosen now wins over one still being fetched
 		activeOutcomeId = outcomeId;
 		packPath = path.join(storeDir, "packs", outcomeId, "general.md");
 	}
@@ -990,14 +989,9 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 			`\nWhen handing an Outcomes step to a helper to build, start that item's task text with [outcome-build:STEP_ID] on its own line, replacing STEP_ID with the exact step being built. Name the helper. Do not tag routine research, reviews or shared context.`;
 	}
 
-	// Waits for `take`, and binds the session to the step when this computer is ready for it.
-	// Returns what the agent is to be told either way.
-	async function takenUp(ctx: ExtensionContext): Promise<string> {
-		const wanted = taking;
-		if (!wanted) return "No step is being brought to this computer in this session.";
-		const res = await wanted.run;
-		if (taking !== wanted) return "This conversation no longer waits for that step.";
-		taking = null;
+	// Binds the session to the step when this computer is ready for it. Returns what the
+	// agent is to be told either way.
+	function arrive(step: string, res: LaunchResult, ctx: ExtensionContext): string {
 		let taken: (Taken & { ok: boolean; store: string | null; problems: string[] }) | undefined;
 		try {
 			taken = JSON.parse(res.stdout);
@@ -1006,19 +1000,20 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		}
 		if (!taken?.ok || !taken.store) {
 			const why = res.stderr.replace(/^error:\s*/, "") || "`outcomes take` did not answer.";
-			return refusalText(wanted.step, taken?.problems.length ? taken.problems : [why]);
+			return refusalText(step, taken?.problems.length ? taken.problems : [why]);
 		}
 		useStore(taken.store);
-		bindSession(wanted.step, ctx);
-		updateWidget(ctx);
-		packSentFor = wanted.step;
-		return takenText(wanted.step, taken, packMessage(wanted.step));
+		bindSession(step, ctx);
+		packSentFor = step;
+		// The widget can wait; the answer cannot.
+		setTimeout(updateWidget, 0, ctx);
+		return takenText(step, taken, packMessage(step));
 	}
 
 	pi.on("session_switch", async (event, ctx) => {
 		finishAcknowledgement(ctx, false);
 		packSentFor = "";
-		taking = null;
+		taking.drop();
 		if (event.reason !== "fork") leaveStep(); // a fork carries on the same work
 		enterConversation(ctx);
 		updateWidget(ctx);
@@ -1032,21 +1027,31 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		const marker = ctx.sessionManager.getBranch().some(e => e.type === "message" && e.message.role === "user")
 			? null
 			: parseStepMarker(event.prompt);
-		if (marker && !taking && !resolveOutcomeForCwd(ctx.cwd)) {
-			const args = [cliPath, "--json", "take", marker.step, "--origin", marker.origin];
-			taking = {
-				step: marker.step,
-				run: runLaunch(`take:${marker.step}`, "python3", args) ??
-					Promise.resolve({ ok: false, stdout: "", stderr: "This computer is already being got ready for the step." }),
-			};
-		}
-		if (taking) {
-			const slow = Promise.withResolvers<false>();
-			const timer = setTimeout(slow.resolve, TAKE_WAIT_MS, false);
-			const ready = await Promise.race([taking.run.then(() => true), slow.promise]);
-			clearTimeout(timer);
-			const content = ready ? await takenUp(ctx) : waitingText(taking.step);
-			return { message: { customType: "outcome-context-pack", content, display: false } };
+		if (marker || taking.step) {
+			const deadline = Date.now() + HOOK_BUDGET_MS;
+			hookDeadline = deadline;
+			try {
+				if (marker && !taking.step && !resolveOutcomeForCwd(ctx.cwd)) {
+					const args = [cliPath, "--json", "take", marker.step, "--origin", marker.origin];
+					taking.start(
+						marker.step,
+						runLaunch(`take:${marker.step}`, "python3", args) ??
+							Promise.resolve({ ok: false, stdout: "", stderr: "This computer is already being got ready for the step." }),
+					);
+				}
+				const step = taking.step;
+				if (step) {
+					hookDeadline = Infinity; // nothing else is held to it while we wait
+					const claim = await taking.claim(undefined, TAKE_WAIT_MS);
+					hookDeadline = deadline;
+					if (typeof claim !== "string" || claim === "waiting") {
+						const content = typeof claim === "string" ? waitingText(step) : arrive(claim.step, claim.result, ctx);
+						return { message: { customType: "outcome-context-pack", content, display: false } };
+					}
+				}
+			} finally {
+				hookDeadline = Infinity;
+			}
 		}
 		const before = activeOutcomeId;
 		const oid = resolveOutcomeForCwd(ctx.cwd);
@@ -1211,10 +1216,18 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		renderResult(result, options) {
 			return renderOutcomeResult(result as { content?: Array<{ type: string; text?: string }>; details?: OutcomeToolDetails }, options);
 		},
-		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
 			if (params.action === "wait_for_step") {
-				// No time limit here: the clone takes as long as it takes.
-				return { content: [{ type: "text", text: await takenUp(ctx) }], details: { ok: true, action: params.action } };
+				// No time limit here: the clone takes as long as it takes. An interrupt leaves the
+				// take for the next turn.
+				const claim = await taking.claim(signal);
+				const text =
+					typeof claim !== "string"
+						? arrive(claim.step, claim.result, ctx)
+						: claim === "aborted"
+							? "Interrupted while waiting; the step is still being fetched."
+							: "Nothing is being fetched for this session now: its step was already given, or another was chosen.";
+				return { content: [{ type: "text", text }], details: { ok: claim !== "aborted", action: params.action } };
 			}
 			const boundId = resolveOutcomeForCwd(ctx.cwd);
 			if (!storeDir) {

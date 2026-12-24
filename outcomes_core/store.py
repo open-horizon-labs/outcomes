@@ -100,7 +100,16 @@ def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProc
 
 
 def _scrub_secret_url(url: str) -> str:
-    return re.sub(r"(https?://)[^/@\s]+@", r"\1", url or "")
+    """The URLs in `url` without their secrets: a password, or the lone token a web address
+    carries as its user. A plain `git@` user stays."""
+    def scrub(found: "re.Match[str]") -> str:
+        scheme, who = found[1], found[2]
+        user, password, _ = who.partition(":")
+        if scheme.lower() in ("http://", "https://") or not user:
+            return scheme
+        return f"{scheme}{user}@"
+
+    return re.sub(r"(?i)\b([a-z][a-z0-9+.-]*://)([^/\s?#]*)@", scrub, url or "")
 
 
 def plain_name(name: Any) -> bool:

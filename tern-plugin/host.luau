@@ -119,9 +119,11 @@ type State = {
 	-- Steps an agent is being started for on another computer, by id.
 	sending: { [string]: boolean },
 	-- The last step nothing was opened for, and why; kept until dismissed, until opening it
-	-- succeeds, or until looking again finds nothing in the way. `heading` is set for a
-	-- start on another computer: what to say of it, and it is not looked at again here.
-	refused: { id: string, title: string, check: string?, heading: string?, problems: { string } }?,
+	-- succeeds, or until looking again finds nothing in the way.
+	refused: { id: string, title: string, check: string?, problems: { string } }?,
+	-- What became of starts on other computers that did not simply work, by step id; each
+	-- kept until dismissed or another start of that step.
+	notices: { [string]: { id: string, heading: string, problems: { string } } },
 	recheckTick: number?,
 	rechecking: boolean?,
 	-- The latest answer to a pane asking which agent a step can use (see `offerAgentTabs`).
@@ -664,6 +666,14 @@ local function runningOn(state: State, n: OutcomeNode): string
 	return if peer ~= "" and peer ~= state.here then peer else ""
 end
 
+local function noticeList(state: State): any
+	local list = tern.json.array()
+	for _, notice in state.notices do
+		table.insert(list, notice)
+	end
+	return list
+end
+
 local function preparingTitles(state: State): any
 	local titles = tern.json.array()
 	for _, title in state.preparing do
@@ -940,6 +950,7 @@ local function buildModel(state: State): any
 		copyProblem = state.copyProblem or "",
 		busyId = state.busyId or "",
 		refused = state.refused,
+		notices = noticeList(state),
 		preparing = preparingTitles(state),
 		agentChoice = state.agentChoice,
 		machines = state.machines,
@@ -1320,7 +1331,10 @@ local function launchOn(state: State, node: OutcomeNode, machine: string, cx: Bl
 	end
 	state.busyId = node.id
 	state.sending[node.id] = true
-	state.refused = nil
+	state.notices[node.id] = nil
+	if state.refused and state.refused.id == node.id then
+		state.refused = nil
+	end
 	cx:render()
 	local argv = { "python3", state.cliPath, "--store", state.storePath, "--json", "launch", node.id, "--on", machine }
 	tern.process.run(argv, { timeout_ms = 600000 }, function(res)
@@ -1328,14 +1342,23 @@ local function launchOn(state: State, node: OutcomeNode, machine: string, cx: Bl
 		state.sending[node.id] = nil
 		local ok, result = pcall(tern.json.decode, res.stdout)
 		if res.status == 0 and ok and type(result) == "table" then
-			cx:toast("info", "Started new agent on " .. tostring(result.machine), node.title)
-		elseif ok and type(result) == "table" and type(result.problems) == "table" then
-			local heading = if type(result.chat) == "string"
-				then "A chat was started for “" .. node.title .. "”, but:"
-				else "No agent was started on " .. machine .. " for “" .. node.title .. "”:"
-			state.refused = { id = node.id, title = node.title, heading = heading, problems = result.problems }
+			local said = if type(result.note) == "string" then result.note else node.title
+			cx:toast("info", "Started new agent on " .. tostring(result.machine), said)
 		else
-			cx:toast("error", "Could not open agent on " .. machine, friendlyError(res.stderr, node.title))
+			-- Kept where it can be read: it may hold the only sight of a started chat.
+			local heading = "It is not known whether an agent was started on " .. machine .. " for “" .. node.title .. "”:"
+			local problems = { friendlyError(res.stderr, "outcomes did not say what happened.") }
+			if ok and type(result) == "table" and type(result.problems) == "table" then
+				problems = result.problems
+				if result.started == true then
+					heading = "A chat was started for “" .. node.title .. "”, but:"
+				elseif result.started == false then
+					heading = "No agent was started on " .. machine .. " for “" .. node.title .. "”:"
+				end
+			else
+				table.insert(problems, "Look at the chats on " .. machine .. " before trying again.")
+			end
+			state.notices[node.id] = { id = node.id, heading = heading, problems = problems }
 		end
 		refresh(state, cx, state.zoomId)
 		cx:render()
@@ -2005,8 +2028,7 @@ end
 local function recheckRefused(state: State, cx: BlockCx)
 	local refused = state.refused
 	state.recheckTick = ((state.recheckTick or 0) + 1) % 4
-	-- One about another computer cannot be looked at again from here.
-	if not refused or refused.heading or state.recheckTick ~= 0 or state.rechecking or state.preparing[refused.id] then
+	if not refused or state.recheckTick ~= 0 or state.rechecking or state.preparing[refused.id] then
 		return
 	end
 	state.rechecking = true
@@ -2121,6 +2143,7 @@ tern.block.define("tree", {
 			busyId = nil,
 			preparing = {},
 			sending = {},
+			notices = {},
 			workers = {},
 			said = {},
 			saying = {},
@@ -2240,6 +2263,9 @@ tern.block.define("tree", {
 			end
 		elseif action == "set_show_done" then
 			state.showDone = val == "1"
+			cx:render()
+		elseif action == "dismiss_notice" then
+			state.notices[val] = nil
 			cx:render()
 		elseif action == "dismiss_refused" then
 			state.refused = nil

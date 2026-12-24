@@ -445,11 +445,14 @@ def _launch_on(args: argparse.Namespace, store: OutcomeStore) -> int:
         print(json.dumps(result, indent=2))
     if result["ok"]:
         if not args.json:
+            if result.get("note"):
+                print(result["note"])
             print(f"Started a new agent on {result['machine']}, chat {result['chat']}. The step now points at it; "
                   "`outcomes project push` publishes that.")
         return 0
     said = "\n".join(f"- {p}" for p in result["problems"])
-    opening = f"A chat was started ({result['chat']}), but:" if result["chat"] else "No agent was started:"
+    opening = {True: f"A chat was started ({result['chat']}), but:", False: "No agent was started:",
+               None: f"It is not known whether an agent was started on {result['machine']}:"}[result["started"]]
     print(f"{opening}\n{said}", file=sys.stderr)
     return 3
 

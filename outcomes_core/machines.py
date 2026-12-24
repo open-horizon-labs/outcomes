@@ -9,42 +9,67 @@ which takes the step up from the published tree.
 
 from __future__ import annotations
 
+import threading
+import time
+from functools import partial
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, Hashable, List, Optional, Tuple, TypeVar
 from urllib.parse import urlsplit
 
 from . import refs
 from .hydration import WorktreeRegistry
 from .project import step_is_published, written_origin
-from .readers import ask_each, member_url, not_connected, swarm_members, sync_peers
+from .readers import member_url, not_connected, swarm_members, sync_peers
 from .stateofplay import bring_tree, not_on_remote
 from .store import OutcomeError, OutcomeStore, _scrub_secret_url
 from .tether_client import TetherClient, TetherError, local_peer_name, tether_enabled
 
-# Together they bound `machines()` at about three seconds, however many computers hang.
+# However many computers hang or trickle, the list is done by these; a later answer is not known.
 LIST_TIMEOUT = 1.0
-FACT_TIMEOUT = 2.0
-START_TIMEOUT = 30.0
+LIST_DEADLINE = 3.0
+# Tether gives omp 60 seconds to be ready before it answers a start, and then has more to do.
+START_TIMEOUT = 120.0
+CHATS_TIMEOUT = 10.0
 # The sentence after the step's title in the message that starts the chat. Longer than the
 # 60 characters Tether titles a chat with, so no title shows the mark that follows it.
 TAKE_UP = "take up this step from its context pack and its state of play, on this computer."
 _METERED = ("anthropic", "openai-codex")  # the providers Tether reports an allowance for
 _PATHS = ("/control", "/accounts", "/restart", *(f"/usage?provider={name}" for name in _METERED))
+_T = TypeVar("_T")
 
 Facts = Dict[str, Optional[Dict[str, Any]]]  # path -> what the computer answered, None when it did not
 
 
-def _facts(url: str) -> Facts:
-    client = TetherClient(url, timeout=FACT_TIMEOUT)
+def _by(deadline: float, asks: Dict[Hashable, Callable[[], _T]]) -> Dict[Hashable, Optional[_T]]:
+    """Every ask side by side, and no longer than until `deadline`: what has not answered by
+    then is None. A socket timeout bounds one read, not an answer that trickles in."""
+    answers: Dict[Hashable, _T] = {}
 
-    def ask(path: str) -> Optional[Dict[str, Any]]:
-        try:
-            data = client.get_json(path)
-        except TetherError:
-            return None
-        return data if isinstance(data, dict) and data else None
+    def run(key: Hashable, ask: Callable[[], _T]) -> None:
+        answers[key] = ask()
 
-    return ask_each({path: path for path in _PATHS}, ask)
+    threads = [threading.Thread(target=run, args=item, daemon=True) for item in asks.items()]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(max(0.0, deadline - time.monotonic()))
+    return {key: answers.get(key) for key in asks}
+
+
+def _get(url: str, path: str, timeout: float) -> Optional[Dict[str, Any]]:
+    try:
+        data = TetherClient(url, timeout=timeout).get_json(path)
+    except TetherError:
+        return None
+    return data if isinstance(data, dict) and data else None
+
+
+def _ask(urls: Dict[str, str], paths: tuple, deadline: float) -> Dict[str, Facts]:
+    """What each computer answers to each path."""
+    limit = max(0.1, deadline - time.monotonic())
+    said = _by(deadline, {(name, path): partial(_get, url, path, limit)
+                          for name, url in urls.items() for path in paths})
+    return {name: {path: said[name, path] for path in paths} for name in urls}
 
 
 def _left(usage: Optional[Dict[str, Any]]) -> Optional[float]:
@@ -96,34 +121,60 @@ def _record(name: str, url: str, *, here: bool, facts: Optional[Facts] = None, w
             "canTake": not reasons, "reason": " ".join(reasons)}
 
 
-def _swarm_here(first: TetherClient) -> Dict[str, str]:
-    """The computers connected now as the Tether here lists them; none when it does not answer."""
-    try:
-        return swarm_members(first.listing())
-    except TetherError:
-        return {}
+def _swarm_listed(url: str, deadline: float) -> Optional[Dict[str, str]]:
+    """The computers connected now as the Tether at `url` lists them; None when it does not answer."""
+    client = TetherClient(url, timeout=LIST_TIMEOUT)
+
+    def listing() -> Optional[Dict[str, Any]]:
+        try:
+            return client.listing()
+        except TetherError:
+            return None
+
+    listed = _by(min(deadline, time.monotonic() + LIST_TIMEOUT), {url: listing})[url]
+    return None if listed is None else swarm_members(listed)
+
+
+def _survey(paths: tuple, deadline: float) -> Optional[Tuple[str, str, Dict[str, str], Dict[str, Facts], List[str]]]:
+    """The one reading of who is enrolled: this computer's name and Tether address, the
+    computers connected now, what each answers to `paths`, and those enrolled that are not
+    connected. None when the Tether here does not answer."""
+    first = TetherClient().base_url
+    urls = _swarm_listed(first, deadline)
+    if urls is None:
+        return None
+    alone = not urls
+    asked = {"": first} if alone else urls
+    answers = _ask(asked, paths, deadline)
+    here = next((name for name, url in asked.items() if url == first and name), None)
+    if here is None:  # no swarm, or this Tether is reached by another address than it knows it by
+        own = answers[""] if alone else _ask({"": first}, ("/control",), deadline)[""]
+        here = str((own.get("/accounts") or {}).get("peer") or (own.get("/control") or {}).get("host")
+                   or local_peer_name())
+        if alone:
+            urls, answers = {here: first}, {here: own}
+    off = not_connected((sync_peers(facts["/control"]) for facts in answers.values()), urls)
+    return here, first, urls, answers, [name for name in off if name != here]
 
 
 def other_names() -> List[str]:
-    """The owner's other computers, as the Tether here alone knows them: none of them is asked."""
+    """The owner's other computers, asked nothing but who they keep copies with."""
     if not tether_enabled():
         return []
-    first = TetherClient(timeout=LIST_TIMEOUT)
-    urls = _swarm_here(first)
-    try:
-        status = first.control()
-    except TetherError:
-        status = {}
-    here = next((name for name, url in urls.items() if url == first.base_url), None) or status.get("host")
-    return sorted({*urls, *(sync_peers(status) or ())} - {here})
+    found = _survey(("/control",), time.monotonic() + LIST_DEADLINE)
+    if not found:
+        return []
+    here, _, urls, _, off = found
+    return sorted({*urls, *off} - {here})
 
 
 def machine(name: str) -> Dict[str, Any]:
     """One of the other computers, and what it says now."""
-    url = _swarm_here(TetherClient(timeout=LIST_TIMEOUT)).get(name) if tether_enabled() else None
+    deadline = time.monotonic() + LIST_DEADLINE
+    url = (_swarm_listed(TetherClient().base_url, deadline) or {}).get(name) if tether_enabled() else None
     if not url:
         return _record(name, "", here=False, why="Tether cannot reach it now.")
-    return _record(name, url, here=False, facts=_facts(url))
+    return _record(name, url, here=False, facts=_ask({name: url}, _PATHS, deadline)[name])
 
 
 def machines() -> List[Dict[str, Any]]:
@@ -131,34 +182,25 @@ def machines() -> List[Dict[str, Any]]:
     without Tether here, this computer alone, its `reason` saying why it is alone."""
     if not tether_enabled():
         return [_record(local_peer_name(), "", here=True, why="Tether is not set up on this computer.")]
-    first = TetherClient(timeout=LIST_TIMEOUT)
-    try:
-        listed = first.listing()
-    except TetherError:
-        return [_record(local_peer_name(), first.base_url, here=True,
-                        why=f"Tether on this computer did not answer at {first.base_url}.")]
-    urls = swarm_members(listed)
-    if urls:
-        answers = ask_each(urls, _facts)
-        here = next((name for name, url in urls.items() if url == first.base_url), None)
-        if here is None:  # this Tether is reached by another address than the swarm knows it by
-            try:
-                here = first.control().get("host")
-            except TetherError:
-                pass
-    else:
-        facts = _facts(first.base_url)
-        here = str((facts["/accounts"] or {}).get("peer") or (facts["/control"] or {}).get("host")
-                   or local_peer_name())
-        urls, answers = {here: first.base_url}, {here: facts}
+    found = _survey(_PATHS, time.monotonic() + LIST_DEADLINE)
+    if not found:
+        url = TetherClient().base_url
+        return [_record(local_peer_name(), url, here=True, why=f"Tether on this computer did not answer at {url}.")]
+    here, first, urls, answers, off = found
     records = [_record(name, url, here=name == here, facts=answers[name]) for name, url in urls.items()]
-    records += [_record(name, "", here=False, why="Tether cannot reach it now.")
-                for name in not_connected((sync_peers(facts["/control"]) for facts in answers.values()), urls)
-                if name != here]
-    if len(records) == 1 and not swarm_members(listed):
+    records += [_record(name, "", here=False, why="Tether cannot reach it now.") for name in off]
+    if len(records) == 1 and urls == {here: first}:
         alone = "Tether here knows of no other computer: no swarm is set up."
         records[0]["reason"] = f"{records[0]['reason']} {alone}".strip()
     return sorted(records, key=lambda record: (not record["here"], record["name"]))
+
+
+def _chats(url: str, machine: str) -> Optional[Dict[str, str]]:
+    """The titles of the chats `machine` holds, by id; None when it does not say."""
+    listed = _by(time.monotonic() + CHATS_TIMEOUT, {url: partial(_get, url, "/chats", CHATS_TIMEOUT)})[url]
+    if not listed or not isinstance(listed.get("chats"), list):
+        return None
+    return {str(c.get("id")): str(c.get("title") or "") for c in listed["chats"] if (c.get("peer") or machine) == machine}
 
 
 def launch_on(store: OutcomeStore, step_id: str, machine: str, *, registry: WorktreeRegistry,
@@ -167,8 +209,10 @@ def launch_on(store: OutcomeStore, step_id: str, machine: str, *, registry: Work
 
     Nothing is sent unless that computer would find what is here: the step as the remote
     publishes it and the commits its state of play names. The tree is never pushed here."""
-    def result(problems: List[str], chat: Optional[str] = None, where: str = machine) -> Dict[str, Any]:
-        return {"ok": not problems, "chat": chat, "machine": where, "problems": problems}
+    def result(problems: List[str], chat: Optional[str] = None, where: str = machine,
+               started: Optional[bool] = False, note: str = "") -> Dict[str, Any]:
+        return {"ok": not problems, "chat": chat, "machine": where, "problems": problems, "started": started,
+                **({"note": note} if note else {})}
 
     tree, why = bring_tree(store)
     if tree == "unreachable":
@@ -178,9 +222,12 @@ def launch_on(store: OutcomeStore, step_id: str, machine: str, *, registry: Work
                        "A project's outcomes are published with `outcomes project push`."])
     node = store.get_node(step_id)
     problems: List[str] = []
-    if not step_is_published(store.root, step_id):
-        problems.append("This step has changes here that the remote does not have, so the other computer would not "
-                        "see them. Run `outcomes project push`, then try again.")
+    # The other computer builds its context pack from the step and every step above it.
+    for step in [*store.ancestors(step_id), node]:
+        if not step_is_published(store.root, step["id"]):
+            what = "This step" if step["id"] == step_id else f"The step above it, “{step.get('title')}” ({step['id']}),"
+            problems.append(f"{what} has changes here that the remote does not have, so the other computer would "
+                            "not see them. Run `outcomes project push`, then try again.")
     problems += not_on_remote(node, registry=registry, worktrees_root=worktrees_root, repos_root=repos_root)
     origin = _scrub_secret_url(written_origin(store.root))
     if origin.startswith(("/", "~", ".", "file:")) or any(c.isspace() for c in origin):
@@ -202,18 +249,31 @@ def launch_on(store: OutcomeStore, step_id: str, machine: str, *, registry: Work
     # step's title leads and the sentence after it is longer than that cut; the mark the
     # receiving extension acts on is the last line.
     text = f"{title}: {TAKE_UP}\n[outcome:{step_id} {origin}]"
-    member = TetherClient(member_url(chosen["address"], chosen["port"] or 80), timeout=START_TIMEOUT)
+    url = member_url(chosen["address"], chosen["port"] or 80)
+    before = _chats(url, machine)
+    where, note, failed = machine, "", ""
     try:
-        reply = member.start_chat(text)
+        reply = TetherClient(url, timeout=START_TIMEOUT).start_chat(text)
     except TetherError as exc:
-        return result([f"{machine} {exc}"])
-    chat = str(reply.get("id") or "")
-    if not chat:
-        return result([f"{machine} did not name the chat it started, so look there before trying again."])
-    where = str(reply.get("peer") or machine)
+        if exc.started is False:
+            return result([f"{machine} {exc}"])
+        chat, failed = "", f"{machine} {exc}"
+    else:
+        chat = str(reply.get("id") or "")
+        where = str(reply.get("peer") or machine)
+        failed = "" if chat else f"{machine} did not name the chat it started."
+    if failed:
+        # It may have been started all the same: a new chat there, titled as this one would be.
+        begins = " ".join(f"{title}: {TAKE_UP}".split())[:60].rstrip()
+        after = None if before is None else _chats(url, machine)
+        new = [cid for cid, said in (after or {}).items() if cid not in before and said.startswith(begins)]
+        if len(new) != 1:
+            return result([failed, f"Look at the chats on {machine} before trying again."], started=None)
+        chat = new[0]
+        note = f"{machine} answered late or not properly; its list of chats shows that the agent was started."
     problems = [] if where == machine else [f"The chat was started on {where}, not on {machine}."]
     try:
         refs.add(store, step_id, [f"chat:{chat}"])
     except OutcomeError as exc:
         problems.append(f"The step could not be pointed at chat {chat}: {exc}")
-    return result(problems, chat, where)
+    return result(problems, chat, where, started=True, note=note)
