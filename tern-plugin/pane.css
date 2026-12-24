@@ -442,7 +442,9 @@
 }
 
 .oc-pipeline .oc-btn-icon:hover .oc-action-hint,
-.oc-pipeline .oc-btn-icon:focus-visible .oc-action-hint {
+.oc-pipeline .oc-btn-icon:focus-visible .oc-action-hint,
+.oc-update-tree:hover .oc-action-hint,
+.oc-update-tree:focus-visible .oc-action-hint {
   display: block;
 }
 
@@ -1249,7 +1251,8 @@
   margin-left: auto;
 }
 
-.oc-session-check {
+.oc-session-check,
+.oc-update-tree {
   padding: 4px 7px;
   border: none;
   border-radius: 5px;
@@ -1262,8 +1265,41 @@
 }
 
 .oc-session-check:hover,
-.oc-session-check:focus-visible {
+.oc-session-check:focus-visible,
+.oc-update-tree:hover,
+.oc-update-tree:focus-visible {
   background: var(--fill-2);
+  color: var(--accent);
+}
+
+/* Asks the step's own agent, where the checks after it open a new session: set apart by space. */
+.oc-update-tree {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  margin-right: 6px;
+}
+
+/* It sits at the row's right end: the hint grows leftwards, inside the pane. */
+.oc-update-tree .oc-action-hint {
+  left: auto;
+  right: 0;
+}
+
+.oc-update-tree:disabled,
+.oc-update-tree:disabled:hover {
+  background: transparent;
+  color: var(--t3);
+  cursor: default;
+}
+
+/* Asked and not yet picked up: the agent's mark takes the accent until it is told. */
+.oc-update-asked:disabled,
+.oc-update-asked:disabled:hover {
   color: var(--accent);
 }
 

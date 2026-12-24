@@ -64,6 +64,8 @@ local SVG_DOTS = '<svg viewBox="0 0 16 16" fill="currentColor"><circle cx="3.5" 
 local SVG_TERM = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M5 6.5l2 1.75-2 1.75M8.5 10h2.5"/></svg>'
 local SVG_OUTLINE = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"><path d="M3 4h10M5.5 8h7.5M5.5 12h7.5"/><circle cx="3" cy="8" r="0.9" fill="currentColor" stroke="none"/><circle cx="3" cy="12" r="0.9" fill="currentColor" stroke="none"/></svg>'
 local SVG_MAP = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="5.5" y="2" width="5" height="3.2" rx="1"/><rect x="1.8" y="10.8" width="4.8" height="3.2" rx="1"/><rect x="9.4" y="10.8" width="4.8" height="3.2" rx="1"/><path d="M8 5.2v2.4M8 7.6H4.2v3.2M8 7.6h3.8v3.2"/></svg>'
+-- The step's agent, where it is the one being asked: drawn in the pane's own stroke, not an emoji.
+local SVG_ROBOT = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4.5V3.1"/><circle cx="8" cy="2" r="1" fill="currentColor" stroke="none"/><rect x="2.5" y="4.5" width="11" height="8.75" rx="2.5"/><circle cx="5.9" cy="8.9" r="1" fill="currentColor" stroke="none"/><circle cx="10.1" cy="8.9" r="1" fill="currentColor" stroke="none"/></svg>'
 local SVG_STEM = '<svg viewBox="0 0 12 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M6 1v12"/></svg>'
 local SVG_ALERT = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M8 5.2v3.2"/><circle cx="8" cy="11.1" r="0.7" fill="currentColor" stroke="none"/></svg>'
 
@@ -160,12 +162,37 @@ local function workerName(worker: any): string
 	return if worker.title ~= "" then worker.title else "Tab " .. tostring(worker.tab or worker.paneId)
 end
 
-local function renderSessionChecks(parent: any, own: { any }, below: { any }?)
+-- `step` is given where the step has an agent of its own: that agent can be asked to write
+-- down what its session did. It leads the group, since the three after it open a new session.
+local function renderSessionChecks(parent: any, own: { any }, below: { any }?, step: any?, blocked: boolean?)
 	local count = #own + (if below then #below else 0)
 	if count == 0 then
 		return
 	end
 	local group = kit.el(parent, "checks", "div", { class = "oc-session-checks" })
+	if step then
+		-- The same size asked or not: it does not move under the pointer that pressed it.
+		local asked = step.updateAsked == true
+		local off = asked or blocked == true
+		local hint = if asked then "Asked to update tree" else "Update tree"
+		local update = kit.el(group, "update", "button", {
+			class = "oc-update-tree" .. (if asked then " oc-update-asked" else ""),
+			disabled = off,
+			["aria-label"] = hint .. ": " .. step.title,
+			on = {
+				click = function(u)
+					if not off then
+						u.send("svc", "update_tree", step.id)
+					end
+				end,
+			},
+		})
+		kit.el(update, "ic", "span", { class = "oc-btn-ic", svg = SVG_ROBOT })
+		-- Asked, the note under the row says so in full; a hint over it would only cover it.
+		if not asked then
+			kit.el(update, "hint", "span", { class = "oc-action-hint", text = hint })
+		end
+	end
 	for _, label in { "Dissent", "Review", "Salvage" } do
 		local kind = string.lower(label)
 		local prefix = kind .. ":"
@@ -355,7 +382,7 @@ local function openNodeMenu(ui: PaneUI, anchorKey: string, n: any, coords: { x: 
 		label = (n.status == "paused") and "Resume step" or "Pause step",
 	})
 	if not n.isDone then
-		table.insert(rows, { id = "update_tree", label = "Bring tree up to date" })
+		table.insert(rows, { id = "update_tree", label = "Update tree" })
 		table.insert(rows, { id = "wrap_up", label = "Wrap up" })
 		table.insert(rows, { id = "done", label = "Mark done" })
 	end
@@ -904,7 +931,8 @@ local function renderWorkflow(parent: any, n: any, inline: boolean)
 		kit.el(parent, "request", "div", { class = "oc-request", text = n.requestNote })
 	end
 	if canRun then
-		renderSessionChecks(pipeRow, n.workers, if inline then n.workersBelow else nil)
+		renderSessionChecks(pipeRow, n.workers, if inline then n.workersBelow else nil,
+			if #n.workers > 0 then n else nil, busy or waiting)
 	end
 end
 

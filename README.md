@@ -50,7 +50,7 @@ To sketch ideas without starting them, ask the agent to propose a step:
 
 - **Launch or attach:** Click **Open agent** to start an `omp` tab in its own worktree with the step’s context pack, or pick an existing tab from **Use …** in the agent menu. Click any agent’s name in the tree to jump to its tab.
 - **Run the workflow:** Click **Solution**, **Build**, or **Next** to advance stages, or **Play** for autopilot (pauses whenever the agent needs you, and always stops before **Ship**). Run **Dissent**, **Review**, or **Salvage** at any stage.
-- **Catch the tree up:** Agents forget to record stages, decisions and finished work. **Bring tree up to date** in the step's **···** menu has the step's agent write down what its session did, in its own chat after its current turn, without you typing there. From a terminal that is `outcomes update STEP_ID`.
+- **Catch the tree up:** Agents forget to record stages, decisions and finished work. **Update tree**, beside a step's agent and in the step's **···** menu, has that agent write down what its session did, in its own chat after its current turn, without you typing there. From a terminal that is `outcomes update STEP_ID`.
 - **Close it out:** Click **Wrap up** to have the agent record what it learned, commit and push its changes, update the shared tree if you have published it, and mark the step done.
 
 Questions from nested steps surface at the top of the tree:

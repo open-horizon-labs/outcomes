@@ -778,6 +778,8 @@ local function serializeNode(state: State, n: OutcomeNode, includeChildren: bool
 		tetherPeer = n.tetherPeer or n.peer or "",
 		runningOn = runningOn(state, n),
 		requestNote = requestNote(n),
+		updateAsked = type(n.request) == "table" and n.request.kind == "update"
+			and (n.request.takenAt == nil or n.request.takenAt == ""),
 		countdown = n.request and n.request.countdown,
 		assignment = n.assignment,
 		autopilot = n.autopilot == true,
