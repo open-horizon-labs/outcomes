@@ -123,6 +123,13 @@ asks wm³, Tether and GitHub what each says now, `outcomes refs --for REF` lists
 the steps that name one, and `outcomes unaligned` lists chats and open issues no
 step points at. Nothing is written to GitHub.
 
+**Serves no step** is that list, also at the foot of the tree in the Outcomes
+pane: chats on any machine of the Tether swarm, and open issues of the GitHub
+repositories the steps name, that no step points at. It is work nothing on the
+tree asks for yet, so point the step it belongs to at it, or ask the user which
+outcome it serves. Archived chats are left out. Where it says something did not
+answer, the list is not complete.
+
 The context pack holds the path from the root down to this step, its sub-steps,
 its stage, earlier challenges and the latest checkpoints. Work that does not
 serve the step's Strategy does not belong in this session: nest a new step or

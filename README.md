@@ -89,6 +89,8 @@ outcomes project pull
 
 **What a step points at.** `outcomes ref STEP_ID REF` records the chats working a step (`chat:CHAT_ID`), the GitHub issues it answers (`owner/repo#12`, the issue's address, or `#12`) and its wm³ concepts (`concept:KEY`). Only the reference is kept in the tree, and it is published with the step. `outcomes refs STEP_ID` asks Tether, wm³ and GitHub (through `gh`) what each says now, `outcomes refs --for REF` lists the steps that name one, and `outcomes unaligned` lists chats and open issues that no step points at. Nothing is written to GitHub.
 
+In the Outcomes pane, a step's **Details** show each reference with what its owner says now; one that could not be asked reads “not known”. **Serves no step**, at the foot of the tree, lists the chats on your Tether machines and the open issues of the steps' GitHub repositories that no step points at, each with a **Link** button for the step you are showing. It is work nothing on the tree asks for yet. Archived chats are left out, and chats appear only on a computer set up for Tether.
+
 **Another machine.** The tree travels with the repository: `outcomes project push` on one machine, `outcomes project init` on the other. Outcomes does not set machines up, and chats do not move between them. To keep going on a step there, open an agent on it on that machine: it starts from the step's context pack, so it knows what the work is for and what was decided.
 
 ## Custom integrations

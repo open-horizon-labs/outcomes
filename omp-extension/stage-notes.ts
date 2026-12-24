@@ -57,13 +57,19 @@ const OWES: Record<Stage, (step: string) => string> = {
 		`Leave it open only while something still has to happen, and record what as a note.`,
 };
 
+/** Said with every stage: what the step answers and who works it belong on the step too. */
+const POINTS_AT =
+	`If the step does not yet name the GitHub issue it answers, the Tether chat working it or its wm³ concept and you know one, ` +
+	`add it: \`outcomes ref STEP_ID owner/repo#12\`, \`outcomes ref STEP_ID chat:CHAT_ID\`, \`outcomes ref STEP_ID concept:KEY\`. ` +
+	`Only the reference is kept and nothing is written to GitHub. Chats and open issues that no step points at are listed under “Serves no step”.`;
+
 /**
  * The note for a stage: what to write to the tree this turn. `step` is the id of the step
  * the session is on ("" when it has none) and `title` its title.
  */
 export function stageNote(stage: Stage, step: string, title: string): string {
 	const head = `[Outcomes tree: this turn runs the ${stage} stage.`;
-	const tail = `Commands and rules: skill://outcomes.]`;
+	const tail = `${POINTS_AT.replaceAll("STEP_ID", step || "STEP_ID")} Commands and rules: skill://outcomes.]`;
 	if (step) {
 		const on = title ? `This session is on step ${step} (“${title}”).` : `This session is on step ${step}.`;
 		return `${head} ${on} ${OWES[stage](step)} ${tail}`;
