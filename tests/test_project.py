@@ -13,6 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from outcomes_core.copies import saved_copy  # noqa: E402
+from outcomes_core import public  # noqa: E402
 from outcomes_core.project import TREE_REF, ProjectError, adopt_machine_store, preview, project_store, share, start  # noqa: E402
 from outcomes_core.hydration import default_host_id  # noqa: E402
 from outcomes_core.store import OutcomeStore  # noqa: E402
@@ -26,6 +27,19 @@ GIT_ENV = {
 
 def git(repo: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True, env=GIT_ENV).stdout.strip()
+
+
+class PreviewShowsEveryPublishedField(unittest.TestCase):
+    """A field readers get must be printed before it is pushed, whatever its shape."""
+
+    def test_a_change_to_any_published_field_is_shown(self) -> None:
+        old = json.dumps({"id": "s", "title": "Step"}).encode()
+        for field in sorted(public.STEP_FIELDS - public.BOOKKEEPING):
+            for value in (f"new-{field}", [f"new-{field}"], [{"text": f"new-{field}", "summary": f"new-{field}", "name": f"new-{field}"}],
+                          {"next": f"new-{field}"}):
+                with self.subTest(field=field, shape=type(value).__name__):
+                    step = json.dumps({"id": "s", "title": "Step", field: value}).encode()
+                    self.assertIn(f"new-{field}", "\n".join(public.new_text(old, step)))
 
 
 class ProjectStoreTests(unittest.TestCase):
