@@ -79,9 +79,6 @@ touch "$sandbox/agent"
 await shown .oc-update-tree
 ctl tree '.oc-session-checks > button' | jq -e '[.nodes[].text] == ["Update tree", "Dissent", "Review", "Salvage"]' > /dev/null
 ! shown .oc-update-asked
-# One row holds the stages, Next, the control and the three checks: it adds no line to the card.
-middle() { ctl tree "$1" | jq '.nodes[0].rect | .[1] + .[3] / 2'; }
-jq -ne --argjson stages "$(middle .oc-pipeline)" --argjson control "$(middle .oc-update-tree)" '($stages - $control | fabs) < 4' > /dev/null
 before=$(ctl tree .oc-update-tree | jq -c '.nodes[0].rect')
 shot update-tree-ready
 

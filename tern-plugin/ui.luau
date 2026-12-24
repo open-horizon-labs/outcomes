@@ -171,14 +171,14 @@ local function renderSessionChecks(parent: any, own: { any }, below: { any }?, s
 	end
 	local group = kit.el(parent, "checks", "div", { class = "oc-session-checks" })
 	if step then
-		-- The same size asked or not: it does not move under the pointer that pressed it.
+		-- Named, not an icon alone: unnamed it went unseen. The same words asked or not, so it
+		-- does not move under the pointer that pressed it.
 		local asked = step.updateAsked == true
 		local off = asked or blocked == true
-		local hint = if asked then "Asked to update tree" else "Update tree"
 		local update = kit.el(group, "update", "button", {
 			class = "oc-update-tree" .. (if asked then " oc-update-asked" else ""),
 			disabled = off,
-			["aria-label"] = hint .. ": " .. step.title,
+			["aria-label"] = (if asked then "Asked to update tree: " else "Update tree: ") .. step.title,
 			on = {
 				click = function(u)
 					if not off then
@@ -188,10 +188,7 @@ local function renderSessionChecks(parent: any, own: { any }, below: { any }?, s
 			},
 		})
 		kit.el(update, "ic", "span", { class = "oc-btn-ic", svg = SVG_ROBOT })
-		-- Asked, the note under the row says so in full; a hint over it would only cover it.
-		if not asked then
-			kit.el(update, "hint", "span", { class = "oc-action-hint", text = hint })
-		end
+		kit.el(update, "lb", "span", { text = "Update tree" })
 	end
 	for _, label in { "Dissent", "Review", "Salvage" } do
 		local kind = string.lower(label)

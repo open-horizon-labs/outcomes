@@ -442,9 +442,7 @@
 }
 
 .oc-pipeline .oc-btn-icon:hover .oc-action-hint,
-.oc-pipeline .oc-btn-icon:focus-visible .oc-action-hint,
-.oc-update-tree:hover .oc-action-hint,
-.oc-update-tree:focus-visible .oc-action-hint {
+.oc-pipeline .oc-btn-icon:focus-visible .oc-action-hint {
   display: block;
 }
 
@@ -1274,20 +1272,10 @@
 
 /* Asks the step's own agent, where the checks after it open a new session: set apart by space. */
 .oc-update-tree {
-  position: relative;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 24px;
-  padding: 0;
+  gap: 5px;
   margin-right: 6px;
-}
-
-/* It sits at the row's right end: the hint grows leftwards, inside the pane. */
-.oc-update-tree .oc-action-hint {
-  left: auto;
-  right: 0;
 }
 
 .oc-update-tree:disabled,
