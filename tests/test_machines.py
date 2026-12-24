@@ -296,7 +296,9 @@ class LaunchOn(unittest.TestCase):
         [(headers, body)] = self.server.posted
         # The title leads, for Tether names the chat by the start of this; the mark is the last line.
         self.assertEqual(body, {"kind": "blank", "runtime": "omp", "text":
-                                f"Filters restore: take up this step\n[outcome:{self.step} {APP}]"})
+                                f"Filters restore: {machines.TAKE_UP}\n[outcome:{self.step} {APP}]"})
+        # Tether joins the lines and keeps 60 characters as the chat's title: never the mark.
+        self.assertNotIn("[outcome", " ".join(f"x: {machines.TAKE_UP}\n[outcome:s {APP}]".split())[:60])
         # Tether refuses a POST that says it comes from a web page.
         self.assertFalse({h.lower() for h in headers} & {"origin", "sec-fetch-site"})
         self.assertEqual(self.refs(), ["chat:0a1b2c3d4e5f"])

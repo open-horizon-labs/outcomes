@@ -25,6 +25,9 @@ from .tether_client import TetherClient, TetherError, local_peer_name, tether_en
 LIST_TIMEOUT = 1.0
 FACT_TIMEOUT = 2.0
 START_TIMEOUT = 30.0
+# The sentence after the step's title in the message that starts the chat. Longer than the
+# 60 characters Tether titles a chat with, so no title shows the mark that follows it.
+TAKE_UP = "take up this step from its context pack and its state of play, on this computer."
 _METERED = ("anthropic", "openai-codex")  # the providers Tether reports an allowance for
 _PATHS = ("/control", "/accounts", "/restart", *(f"/usage?provider={name}" for name in _METERED))
 
@@ -195,9 +198,10 @@ def launch_on(store: OutcomeStore, step_id: str, machine: str, *, registry: Work
         return result([f"{machine} cannot take the work. {chosen['reason']}"])
 
     title = " ".join(str(node.get("title") or step_id).split())
-    # Tether titles the chat with the start of its first message, so the step's title leads; the
-    # mark the receiving extension acts on is the last line.
-    text = f"{title}: take up this step\n[outcome:{step_id} {origin}]"
+    # Tether titles the chat with the first 60 characters of its message, lines joined, so the
+    # step's title leads and the sentence after it is longer than that cut; the mark the
+    # receiving extension acts on is the last line.
+    text = f"{title}: {TAKE_UP}\n[outcome:{step_id} {origin}]"
     member = TetherClient(member_url(chosen["address"], chosen["port"] or 80), timeout=START_TIMEOUT)
     try:
         reply = member.start_chat(text)

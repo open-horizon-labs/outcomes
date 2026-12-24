@@ -171,7 +171,7 @@ await test -s "$sandbox/posted"
 await says .toast 'Started new agent on server'
 [[ $(wc -l < "$sandbox/posted") -eq 1 ]]
 grep -qF "server {\"kind\": \"blank\"" "$sandbox/posted"
-grep -qF "\"text\": \"Restore filters: take up this step\\n[outcome:$step https://example.test/app.git]\"" "$sandbox/posted"
+grep -qF "\"text\": \"Restore filters: take up this step from its context pack and its state of play, on this computer.\\n[outcome:$step https://example.test/app.git]\"" "$sandbox/posted"
 # The step now shows that chat, where it is and what it is doing.
 ctl click .oc-details-toggle > /dev/null
 await says .oc-ref 'Restoring filters'
