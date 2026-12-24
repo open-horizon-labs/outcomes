@@ -71,6 +71,7 @@ type OutcomeNode = {
 	preferredHost: string?,
 	peer: string?,
 	refs: { string }?,
+	stateOfPlay: any?,
 	requiredCapabilities: { string }?,
 	tetherPeer: string?,
 	tetherChatId: string?,
@@ -113,6 +114,8 @@ type State = {
 	showDone: boolean,
 	expanded: { [string]: boolean },
 	busyId: string?,
+	-- The last step Open agent refused to start, and why; kept until dismissed or retried.
+	refused: { id: string, title: string, problems: { string } }?,
 	-- The latest answer to a pane asking which agent a step can use (see `offerAgentTabs`).
 	agentChoice: { seq: number, id: string, kind: string, tabs: { any } }?,
 	choiceSeq: number,
@@ -651,6 +654,30 @@ local function runningOn(state: State, n: OutcomeNode): string
 	return if peer ~= "" and peer ~= state.here then peer else ""
 end
 
+-- The step's state of play as rows for its details; empty when none is recorded.
+local function stateOfPlayRows(n: OutcomeNode): any
+	local rows = tern.json.array()
+	local s = n.stateOfPlay
+	if type(s) ~= "table" then
+		return rows
+	end
+	local function add(k: string, v: any)
+		if type(v) == "string" and v ~= "" then
+			table.insert(rows, { k = k, v = v })
+		end
+	end
+	add("Stands", s.stands)
+	add("Next", s.next)
+	add("Waits on", s.blocker)
+	local code = {}
+	for _, w in (if type(s.work) == "table" then s.work else {}) :: { any } do
+		table.insert(code, string.format("%s on %s at %s", tostring(w.repo), tostring(w.branch), string.sub(tostring(w.commit), 1, 12)))
+	end
+	add("Code", table.concat(code, "; "))
+	add("Recorded", if type(s.age) == "string" and s.age ~= "" then s.age else s.at)
+	return rows
+end
+
 local function serializeNode(state: State, n: OutcomeNode, includeChildren: boolean, depth: number): any
 	local kids = getChildren(state, n.id)
 	local totalDesc, doneDesc = countDescendants(state, n.id)
@@ -706,6 +733,7 @@ local function serializeNode(state: State, n: OutcomeNode, includeChildren: bool
 		strategy = n.strategy or "",
 		tactic = n.tactic or "",
 		necessity = n.necessity or "",
+		stateOfPlay = stateOfPlayRows(n),
 		parallelAssumption = n.parallelAssumption or "",
 		sufficiency = n.sufficiency or "",
 		decisionPrompt = nodeDecisionPrompt(n),
@@ -885,6 +913,7 @@ local function buildModel(state: State): any
 		peerLimits = state.peerLimits,
 		copyProblem = state.copyProblem or "",
 		busyId = state.busyId or "",
+		refused = state.refused,
 		agentChoice = state.agentChoice,
 		stepTabs = if state.stepTabs and focused and state.stepTabs.id == focused.id then state.stepTabs.repos else tern.json.array(),
 		viewMode = state.viewMode,
@@ -1168,6 +1197,7 @@ local function launchSession(state: State, node: OutcomeNode, mode: "open" | "ne
 		return
 	end
 	state.busyId = node.id
+	state.refused = nil
 	cx:render()
 	local argv = {
 		"python3",
@@ -1188,8 +1218,19 @@ local function launchSession(state: State, node: OutcomeNode, mode: "open" | "ne
 		table.insert(argv, "--window")
 		table.insert(argv, windowKey)
 	end
-	tern.process.run(argv, nil, function(res)
+	-- Before opening, the CLI fetches and may clone the step's repositories.
+	tern.process.run(argv, { timeout_ms = 600000 }, function(res)
 		state.busyId = nil
+		if res.status == 3 then
+			-- Nothing was opened: the pane keeps the reasons where they can be read.
+			local read, result = pcall(tern.json.decode, res.stdout)
+			if read and type(result) == "table" and type(result.problems) == "table" then
+				state.refused = { id = node.id, title = node.title, problems = result.problems }
+				refresh(state, cx, state.zoomId)
+				cx:render()
+				return
+			end
+		end
 		if res.status ~= 0 then
 			cx:toast("error", "Could not open agent", friendlyError(res.stderr, node.title))
 			refresh(state, cx, state.zoomId)
@@ -2004,6 +2045,9 @@ tern.block.define("tree", {
 			end
 		elseif action == "set_show_done" then
 			state.showDone = val == "1"
+			cx:render()
+		elseif action == "dismiss_refused" then
+			state.refused = nil
 			cx:render()
 		elseif action == "launch" then
 			local n = state.byId[val]

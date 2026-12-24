@@ -1328,6 +1328,9 @@ local function renderFocusCard(parent: any, n: any, ui: PaneUI)
 	if st.detailsOpen then
 		local det = kit.el(card, "details", "div", { class = "oc-details" })
 		local rows: { { k: string, v: string } } = {}
+		for _, row in n.stateOfPlay or {} do
+			table.insert(rows, row)
+		end
 		if n.tactic and n.tactic ~= "" and n.tactic ~= goal then
 			table.insert(rows, { k = "Approach", v = n.tactic })
 		end
@@ -1595,6 +1598,27 @@ local function renderTree(ui: PaneUI)
 				class = "oc-coverage",
 				text = "The second copy of these outcomes is not up to date. Run `outcomes project` here to see why.",
 				title = model.copyProblem,
+			})
+		end
+
+		-- Why Open agent opened nothing
+		local refused = model.refused
+		if refused then
+			local box = kit.el(shell, "refused", "div", { class = "oc-refused" })
+			kit.el(box, "t", "strong", { text = "“" .. refused.title .. "” was not opened. This computer is not ready for the step:" })
+			for i, problem in refused.problems do
+				kit.el(box, "p-" .. tostring(i), "p", { class = "oc-refused-why", text = problem })
+			end
+			local foot = kit.el(box, "foot", "div", { class = "oc-refused-foot" })
+			kit.el(foot, "hint", "span", { text = "`outcomes launch " .. refused.id .. " --anyway` starts an agent regardless." })
+			kit.el(foot, "x", "button", {
+				class = "oc-btn oc-btn-ghost oc-btn-sm",
+				text = "Dismiss",
+				on = {
+					click = function(u)
+						u.send("svc", "dismiss_refused", "")
+					end,
+				},
 			})
 		end
 
