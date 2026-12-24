@@ -14,7 +14,7 @@ import shutil
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from .hydration import SessionRegistry
 from .memory import wm_here
@@ -26,6 +26,7 @@ TETHER_TIMEOUT = 3.0
 GITHUB_TIMEOUT = 10.0
 WM_TIMEOUT = 10.0
 ISSUE_LIMIT = 1000
+ONLY_REACHABLE = "Only the machines Tether can reach now were asked."
 # Standing and machine-run chats: none of them is work that could serve a step.
 _TETHER_OWN_KINDS = {"crawl", "librarian", "watch"}
 
@@ -91,9 +92,21 @@ def _listing(client: TetherClient) -> Tuple[Optional[Dict[str, Any]], str]:
         return None, f"Tether at {client.base_url} did not answer."
 
 
+def _replicates_with(client: TetherClient) -> Optional[Set[str]]:
+    """The machines a Tether keeps copies with, connected or not; None when it will not say."""
+    try:
+        status = client.control()
+    except TetherError:
+        return None
+    return {str(row["peer"]) for row in status.get("sync") or [] if row.get("peer")}
+
+
 def _swarm() -> Tuple[Chats, Dict[str, bool], str]:
-    """The chats of every swarm member, which members answered, and why one did not.
-    Without a swarm the one Tether is the only member; a computer not set up for Tether has none."""
+    """The chats of every swarm member, which members answered, and why the account is not whole.
+    Without a swarm the one Tether is the only member; a computer not set up for Tether has none.
+
+    `swarm` lists only the members connected now, so those a member keeps copies with and
+    cannot reach are added as not answering."""
     if not tether_enabled():
         return {}, {}, "Tether is not set up on this computer."
     first = TetherClient(timeout=TETHER_TIMEOUT)
@@ -104,32 +117,51 @@ def _swarm() -> Tuple[Chats, Dict[str, bool], str]:
         if address and port:
             host = f"[{address}]" if ":" in address else address
             urls[str(member.get("name") or address)] = f"http://{host}:{port}"
-    if urls:
-        def ask(url: str) -> Tuple[Optional[Dict[str, Any]], str]:
-            return (data, reason) if url == first.base_url else _listing(TetherClient(url, timeout=TETHER_TIMEOUT))
+    urls = urls or {first.base_url: first.base_url}
 
-        with ThreadPoolExecutor(max_workers=len(urls)) as pool:
-            answers = dict(zip(urls, pool.map(ask, urls.values())))
-    else:
-        answers = {first.base_url: (data, reason)}
+    def ask(url: str) -> Tuple[Optional[Dict[str, Any]], str, Optional[Set[str]]]:
+        client = first if url == first.base_url else TetherClient(url, timeout=TETHER_TIMEOUT)
+        listed, why = (data, reason) if client is first else _listing(client)
+        return listed, why, None if listed is None else _replicates_with(client)
+
+    with ThreadPoolExecutor(max_workers=len(urls)) as pool:
+        answers = dict(zip(urls, pool.map(ask, urls.values())))
+
+    def rank(chat: Dict[str, Any], member: str) -> Tuple[bool, bool]:
+        # A member also lists its peers' chats: the holder's own account beats another's, and
+        # any account beats the read-only copy of a chat whose machine is away.
+        return not chat.get("copied"), chat.get("peer") == member
+
     chats: Chats = {}
-    for member, (listed, _) in answers.items():
+    for member, (listed, _, _) in answers.items():
         for chat in (listed or {}).get("chats") or []:
             cid = str(chat.get("id") or "")
-            # A member also lists its peers' chats; the one holding a chat is believed about it.
-            if cid and (cid not in chats or chat.get("peer") == member):
+            if cid and (cid not in chats or rank(chat, member) > rank(*chats[cid])):
                 chats[cid] = (chat, member)
-    answered = {member: listed is not None for member, (listed, _) in answers.items()}
-    return chats, answered, " ".join(why for _, why in answers.values() if why)
+    answered = {member: listed is not None for member, (listed, _, _) in answers.items()}
+    reasons = [why for _, why, _ in answers.values() if why]
+    told = [peers for _, _, peers in answers.values() if peers is not None]
+    for peer in sorted(set().union(*told) - set(answered)):
+        answered[peer] = False
+        reasons.append(f"{peer} could not be reached.")
+    if not told and any(answered.values()):
+        reasons.append(ONLY_REACHABLE)
+    return chats, answered, " ".join(reasons)
 
 
 def _chat(cid: str, chats: Chats, answered: Dict[str, bool], reason: str) -> Dict[str, Any]:
     ref = f"chat:{cid}"
     if cid not in chats:
-        return _entry(ref, error=reason or "No Tether holds this chat.")
+        # Never that it is gone: a machine that was not asked may hold it.
+        unheld = "No reachable Tether holds this chat."
+        return _entry(ref, error=unheld if any(answered.values()) else reason or unheld)
     chat, member = chats[cid]
-    where = str(chat.get("peer") or member)
     title = chat.get("title") or None
+    if chat.get("copied"):
+        # `peer` names whoever holds the copy, and `state` is as old as the copy.
+        return _entry(ref, title=title, error=str(
+            chat.get("line") or "The machine this chat is on is away, so what it is doing is not known."))
+    where = str(chat.get("peer") or member)
     if answered.get(where) is False:
         return _entry(ref, title=title, where=where, error=f"{where} did not answer, so what this chat is doing is not known.")
     if not chat.get("state"):
@@ -168,8 +200,11 @@ def _issue(ref: str) -> Dict[str, Any]:
     data, error = _gh("api", f"repos/{repo}/issues/{number}")
     if error:
         return _entry(ref, error=error)
-    return _entry(ref, title=data.get("title"), state=data.get("state"), url=data.get("html_url"),
-                  error=None if data.get("state") else "GitHub did not say whether this issue is open.")
+    entry = _entry(ref, title=data.get("title"), state=data.get("state"), url=data.get("html_url"),
+                   error=None if data.get("state") else "GitHub did not say whether this issue is open.")
+    if "pull_request" in data:
+        entry["pull"] = True
+    return entry
 
 
 def _open_issues(repo: str) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
@@ -182,6 +217,21 @@ def _open_issues(repo: str) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
         error = f"Only the first {ISSUE_LIMIT} open issues were read."
         return issues, {"repo": repo, "answered": True, "reason": error}
     return issues, {"repo": repo, "answered": not error, "reason": error or None}
+
+
+def _repositories(steps: List[Dict[str, Any]]) -> Tuple[List[str], List[Dict[str, Any]]]:
+    """The GitHub repositories the steps name, and coverage for those that cannot be asked."""
+    named = [repo for step in steps for repo in step.get("repos") or []]
+    mapped = {repo.get("name"): github_repo(repo.get("origin")) for repo in named if github_repo(repo.get("origin"))}
+    unread: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    for repo in named:
+        name, origin = str(repo.get("name") or ""), str(repo.get("origin") or "")
+        if github_repo(origin) or (not origin and name in mapped):
+            continue
+        why = (f"Its origin {origin} is not a GitHub address that can be read" if origin
+               else "The tree has no origin address for it")
+        unread[name, origin] = {"repo": name, "answered": False, "reason": f"{why}, so its issues were not asked for."}
+    return sorted({github_repo(repo.get("origin")) for repo in named} - {None}), list(unread.values())
 
 
 # -- What the CLI and the pane ask for ----------------------------------------
@@ -214,19 +264,21 @@ def unaligned(store: OutcomeStore, sessions_path: Path, only: Optional[str] = No
     pointed.update(f"chat:{entry['tetherChatId']}"
                    for step, entries in SessionRegistry(sessions_path).all().items() if step not in archived
                    for entry in entries if entry.get("tetherChatId"))
-    repos = [] if only == "chat" else sorted(
-        {repo for step in steps for r in step.get("repos") or [] if (repo := github_repo(r.get("origin")))})
+    repos, unread = ([], []) if only == "chat" else _repositories(steps)
     with ThreadPoolExecutor(max_workers=8) as pool:
         swarm = pool.submit(_swarm) if only != "issue" else None
         listed = list(pool.map(_open_issues, repos))
     chats, answered, reason = swarm.result() if swarm else ({}, {}, "")
     loose = [_chat(cid, chats, answered, reason) for cid, (chat, _) in chats.items()
              if not chat.get("archived") and chat.get("kind") not in _TETHER_OWN_KINDS and f"chat:{cid}" not in pointed]
-    return {
+    found = {
         "chats": loose,
         "issues": [issue for issues, _ in listed for issue in issues if issue["ref"] not in pointed],
         "coverage": {
             "chats": [{"member": member, "answered": ok} for member, ok in answered.items()],
-            "issues": [coverage for _, coverage in listed],
+            "issues": [coverage for _, coverage in listed] + unread,
         },
     }
+    if ONLY_REACHABLE in reason:
+        found["coverage"]["note"] = ONLY_REACHABLE
+    return found

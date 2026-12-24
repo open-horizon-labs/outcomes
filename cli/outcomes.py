@@ -1061,6 +1061,8 @@ def _run_ref(store: OutcomeStore, args: argparse.Namespace) -> int:
 
 def _ref_line(entry: Dict[str, Any]) -> str:
     said = f"not read: {entry['error']}" if entry["error"] else entry["state"]
+    if entry.get("pull"):
+        said = f"pull request, {said}"
     where = f" on {entry['where']}" if entry["where"] else ""
     title = f"  {entry['title']}" if entry["title"] else ""
     return f"- {entry['ref']}  ({said}{where}){title}"
@@ -1098,6 +1100,8 @@ def _run_unaligned(store: OutcomeStore, args: argparse.Namespace) -> int:
             lines += [title, *map(_ref_line, entries)]
     missing = [f"- {c['member']} did not answer, so its chats may be missing." for c in coverage["chats"] if not c["answered"]]
     missing += [f"- {r['repo']}: {r['reason']}" for r in coverage["issues"] if r["reason"]]
+    if "note" in coverage:
+        missing.append(f"- {coverage['note']}")
     if args.only != "issue" and not coverage["chats"]:
         missing.append("- Tether is not set up on this computer, so no chats were listed.")
     if missing:

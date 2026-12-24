@@ -23,7 +23,7 @@ class Handler(BaseHTTPRequestHandler):
         if (home / "down").exists():
             time.sleep(60)  # accepts, never answers
             return
-        body = json.dumps({"chats": [chat("linked", "Fixing the wake crash"), chat("loose", "Loose chat")]}).encode()
+        body = json.dumps({"chats": [chat("111111111111", "Fixing the wake crash"), chat("333333333333", "Loose chat")]}).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -64,7 +64,7 @@ PY
 export WMMM_TETHER="http://127.0.0.1:$(<"$sandbox/port")" no_proxy=127.0.0.1
 cli() { python3 -B "$OUTCOMES_CLI" --json "$@"; }
 step=$(cli add 'Fix the wake crash' --repo app:https://github.com/acme/app.git | jq -er .outcome.id)
-cli ref "$step" '#1' chat:linked concept:sleep >/dev/null
+cli ref "$step" '#1' chat:111111111111 concept:sleep >/dev/null
 
 ctl() { tern ctl --control "$sandbox/control" "$@"; }
 tern serve --control "$sandbox/control" --out "$sandbox" >"$sandbox/serve.log" 2>&1 &
@@ -114,6 +114,15 @@ fi
 ctl click '.oc-loose-chat .oc-link-btn' >/dev/null
 until_text .oc-loose-head '0 chats' '1 issue'
 ctl tree .oc-loose-chat | jq -e '.nodes|length==0' >/dev/null
-cli detail "$step" | jq -e '.outcome.refs | index("chat:loose")' >/dev/null
+cli detail "$step" | jq -e '.outcome.refs | index("chat:333333333333")' >/dev/null
 until_text .oc-ref 'Loose chat'
+# A list read long ago is not shown as how things are now.
+touch "$sandbox/down"
+ctl click .oc-seg-map >/dev/null
+ctl wait 25000 >/dev/null
+ctl click .oc-seg-outline >/dev/null
+until_text .oc-loose-head 'chats: reading'
+rm "$sandbox/down"
+ctl wait 11000 >/dev/null
+until_text .oc-loose-head '0 chats'
 echo "references: ok"

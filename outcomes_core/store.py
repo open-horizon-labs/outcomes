@@ -213,23 +213,59 @@ class OutcomeStore:
         self.upgrade()
 
     def upgrade(self) -> None:
-        """Rewrite steps written in an older shape: concept keys are now `refs` entries."""
+        """Bring steps written by an older release to the current shape (see `refs.complete`)."""
         from . import refs  # imports this module
 
         def stale() -> List[Path]:
-            return [p for p in (self.root / "nodes").glob("*.json") if b'"conceptRefs"' in p.read_bytes()]
+            return [p for p in (self.root / "nodes").glob("*.json")
+                    if b'"refs"' not in (text := p.read_bytes()) or b'"conceptRefs"' in text]
 
         if not stale():
             return
         with self.exclusive():
+            steps = {path: json.loads(path.read_text(encoding="utf-8")) for path in stale()}
+            earlier = self._earlier_versions([path for path, node in steps.items() if "refs" not in node])
             written: List[Path] = []
-            for path in stale():
-                node = json.loads(path.read_text(encoding="utf-8"))
-                if refs.upgrade(node):
-                    _atomic_write(path, json.dumps(node, indent=2, sort_keys=True) + "\n")
-                    written.append(path)
+            restored: List[str] = []
+            for path, node in steps.items():
+                if "refs" in node and "conceptRefs" not in node:
+                    continue
+                back = refs.complete(node, earlier.get(path, []))
+                if back:
+                    restored.append(f"- {node['id']}: {', '.join(back)}")
+                _atomic_write(path, json.dumps(node, indent=2, sort_keys=True) + "\n")
+                written.append(path)
             if written:
-                self._bump_revision(self.revision(), "outcomes: concept keys are references now", written)
+                message = "outcomes: bring steps to the current shape"
+                if restored:
+                    message += "\n\nRestored what an older release had dropped:\n" + "\n".join(sorted(restored))
+                self._bump_revision(self.revision(), message, written)
+
+    def _earlier_versions(self, paths: List[Path]) -> Dict[Path, List[Dict[str, Any]]]:
+        """Every version of these files in the tree's history, newest first."""
+        if not paths or not self.git_commit:
+            return {}
+        names = {path.relative_to(self.root).as_posix(): path for path in paths}
+        log = _git(self.root, "log", "--date-order", "--full-history", "-m", "--raw", "--no-abbrev",
+                   "--no-renames", "--format=", "HEAD", "--", *names, check=False).stdout
+        blobs: Dict[Tuple[Path, str], None] = {}
+        for line in log.splitlines():
+            meta, _, name = line.partition("\t")
+            if name in names and meta.split()[3].strip("0"):
+                blobs[names[name], meta.split()[3]] = None
+        if not blobs:
+            return {}
+        out = subprocess.run(["git", "-C", str(self.root), "cat-file", "--batch"], capture_output=True,
+                             check=True, input="".join(f"{blob}\n" for _, blob in blobs).encode()).stdout
+        found: Dict[Path, List[Dict[str, Any]]] = {}
+        at = 0
+        for path, _ in blobs:
+            start = out.index(b"\n", at) + 1
+            end = start + int(out[at:start].split()[2])
+            with contextlib.suppress(ValueError):
+                found.setdefault(path, []).append(json.loads(out[start:end]))
+            at = end + 1
+        return found
 
     def _init_repo(self) -> None:
         with self._lock:

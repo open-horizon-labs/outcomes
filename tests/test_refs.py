@@ -62,9 +62,15 @@ class Recording(Case):
         for spelling in ("Acme/App#12", "https://github.com/acme/app/issues/12#issuecomment-4", "#12"):
             self.assertEqual(refs.add(self.store, step, [spelling]), ["issue:acme/app#12"], spelling)
 
+    def test_a_git_suffix_and_a_bare_owner_origin(self) -> None:
+        step = self.step("Sleep", repos=[{"name": "app", "origin": "https://github.com/acme/", "role": "primary"}])
+        self.assertEqual(refs.add(self.store, step, ["acme/app.git#1"]), ["issue:acme/app#1"])
+        with self.assertRaises(ValidationError):
+            refs.add(self.store, step, ["#2"])
+
     def test_a_malformed_reference_is_refused_and_nothing_is_recorded(self) -> None:
         step = self.step("Sleep")
-        for bad in ("acme/app", "acme/app#0", "#12", "https://github.com/acme/app/pull/3", "outcomes", "chat:a b",
+        for bad in ("acme/app", "acme/app#0", "#12", "https://github.com/acme/app/pull/3", "outcomes", "chat:a b", "chat:/home/me/proj", "acme/..#1", "acme/.#2", "chat:0123456789AB",
                     "concept:"):
             with self.subTest(bad=bad), self.assertRaises(ValidationError):
                 refs.add(self.store, step, ["concept:good", bad])
@@ -81,10 +87,10 @@ class Recording(Case):
 
     def test_removing_what_is_not_there_says_so(self) -> None:
         step = self.step("Sleep")
-        refs.add(self.store, step, ["chat:abc"])
+        refs.add(self.store, step, ["chat:0123456789ab"])
         with self.assertRaises(ValidationError):
-            refs.remove(self.store, step, ["chat:abc", "chat:abd"])
-        self.assertEqual(self.store.get_node(step)["refs"], ["chat:abc"])
+            refs.remove(self.store, step, ["chat:0123456789ab", "chat:0123456789ad"])
+        self.assertEqual(self.store.get_node(step)["refs"], ["chat:0123456789ab"])
 
 
 class OldTrees(Case):
@@ -127,7 +133,7 @@ class OldTrees(Case):
 
     def test_a_copy_written_by_a_release_without_references_removes_none(self) -> None:
         step = self.step("Sleep")
-        refs.add(self.store, step, ["concept:sleep", "chat:abc", "acme/app#1"])
+        refs.add(self.store, step, ["concept:sleep", "chat:0123456789ab", "acme/app#1"])
         identify(self.store.root)
         other = self.root / "other"
         subprocess.run(["git", "clone", "-q", str(self.store.root), str(other)], check=True)
@@ -138,7 +144,7 @@ class OldTrees(Case):
         node["title"] = "Sleep well"
         path.write_text(json.dumps(node), encoding="utf-8")
         git(other, "commit", "-qam", "renamed")
-        refs.remove(self.store, step, ["chat:abc"])
+        refs.remove(self.store, step, ["chat:0123456789ab"])
         git(self.store.root, "fetch", "-q", str(other), "HEAD")
         merge_store(self.store, "FETCH_HEAD", "the other machine", public.public_file)
         self.assertEqual(self.store.get_node(step)["refs"], ["concept:sleep", "issue:acme/app#1"])
@@ -157,9 +163,9 @@ class OldTrees(Case):
 class ContextPack(Case):
     def test_the_pack_lists_references_by_kind_and_says_how_to_read_them(self) -> None:
         step = self.step("Sleep")
-        refs.add(self.store, step, ["acme/app#7", "chat:abc", "concept:sleep"])
+        refs.add(self.store, step, ["acme/app#7", "chat:0123456789ab", "concept:sleep"])
         pack = self.store.read_pack(step)
-        for line in ("concepts: sleep", "chats: abc", "issues: acme/app#7", f"`outcomes refs {step}`"):
+        for line in ("concepts: sleep", "chats: 0123456789ab", "issues: acme/app#7", f"`outcomes refs {step}`"):
             self.assertIn(line, pack)
 
 
@@ -194,6 +200,7 @@ if [ -n "$GH_SIGNED_OUT" ]; then
   echo "To get started with GitHub CLI, please run:  gh auth login" >&2; exit 4
 fi
 case "$*" in
+  "api repos/acme/app/issues/9") echo '{"title":"Fix wake","state":"open","pull_request":{},"html_url":"u9"}';;
   "api repos/acme/app/issues/1") echo '{"title":"Crashes on wake","state":"closed","html_url":"https://github.com/acme/app/issues/1"}';;
   "issue list --repo acme/app "*) echo '[{"number":2,"title":"Pointed at","url":"u2"},{"number":3,"title":"Nobody","url":"u3"}]';;
   *) echo "gh: Not Found (HTTP 404)" >&2; exit 1;;
@@ -205,10 +212,11 @@ def serve(test: unittest.TestCase) -> tuple:
     """A Tether that answers `GET /chats` with `listing`, set by the test."""
     class Handler(BaseHTTPRequestHandler):
         listing: dict = {}
+        control: dict = {}
 
         def do_GET(self) -> None:
-            body = json.dumps(self.listing).encode()
-            self.send_response(200 if self.path == "/chats" else 404)
+            body = json.dumps({"/chats": self.listing, "/control": self.control}.get(self.path)).encode()
+            self.send_response(200 if self.path in ("/chats", "/control") else 404)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -254,44 +262,44 @@ class Reading(Case):
     def test_a_chat_is_read_from_the_member_that_holds_it(self) -> None:
         other, port = serve(self)
         self.tether.listing = {
-            "chats": [chat("a", "there", state="ended")],  # a stale account of a peer's chat
+            "chats": [chat("aaaaaaaaaaaa", "there", state="ended")],  # a stale account of a peer's chat
             "swarm": [{"name": "here", "address": "127.0.0.1", "port": self.port},
                       {"name": "there", "address": "127.0.0.1", "port": port}],
         }
-        other.listing = {"chats": [chat("a", "there", state="question")]}
+        other.listing = {"chats": [chat("aaaaaaaaaaaa", "there", state="question")]}
         step = self.step("Sleep")
-        self.cli("ref", step, "chat:a")
-        entry = self.read(step)["chat:a"]
-        self.assertEqual((entry["state"], entry["where"], entry["title"]), ("question", "there", "Chat a"))
-        self.assertEqual([s["id"] for s in self.cli("refs", "--for", "chat:a")["steps"]], [step])
+        self.cli("ref", step, "chat:aaaaaaaaaaaa")
+        entry = self.read(step)["chat:aaaaaaaaaaaa"]
+        self.assertEqual((entry["state"], entry["where"], entry["title"]), ("question", "there", "Chat aaaaaaaaaaaa"))
+        self.assertEqual([s["id"] for s in self.cli("refs", "--for", "chat:aaaaaaaaaaaa")["steps"]], [step])
 
     def test_a_tether_that_does_not_answer_gives_no_state(self) -> None:
         step = self.step("Sleep")
-        self.cli("ref", step, "chat:a")
-        entry = self.read(step, WMMM_TETHER="http://127.0.0.1:1")["chat:a"]
+        self.cli("ref", step, "chat:aaaaaaaaaaaa")
+        entry = self.read(step, WMMM_TETHER="http://127.0.0.1:1")["chat:aaaaaaaaaaaa"]
         self.assertNotIn("state", entry)
         self.assertIn("did not answer", entry["error"])
 
     def test_a_member_that_is_away_is_not_reported_from_another_members_copy(self) -> None:
         self.tether.listing = {
-            "chats": [chat("a", "there", state="ended")],
+            "chats": [chat("aaaaaaaaaaaa", "there", state="ended")],
             "swarm": [{"name": "here", "address": "127.0.0.1", "port": self.port},
                       {"name": "there", "address": "127.0.0.1", "port": 1}],
         }
         step = self.step("Sleep")
-        self.cli("ref", step, "chat:a")
-        entry = self.read(step)["chat:a"]
+        self.cli("ref", step, "chat:aaaaaaaaaaaa")
+        entry = self.read(step)["chat:aaaaaaaaaaaa"]
         self.assertNotIn("state", entry)
         self.assertEqual(entry["where"], "there")
 
     def test_github_signed_out_fails_only_the_issues(self) -> None:
-        self.tether.listing = {"chats": [chat("a", "here")]}
+        self.tether.listing = {"chats": [chat("aaaaaaaaaaaa", "here")]}
         step = self.step("Sleep")
-        self.cli("ref", step, "chat:a", "acme/app#1")
+        self.cli("ref", step, "chat:aaaaaaaaaaaa", "acme/app#1")
         found = self.read(step, GH_SIGNED_OUT="1")
         self.assertIn("gh auth login", found["issue:acme/app#1"]["error"])
         self.assertNotIn("state", found["issue:acme/app#1"])
-        self.assertEqual((found["chat:a"]["state"], found["chat:a"]["error"]), ("working", None))
+        self.assertEqual((found["chat:aaaaaaaaaaaa"]["state"], found["chat:aaaaaaaaaaaa"]["error"]), ("working", None))
 
     def test_a_closed_issue_reads_closed(self) -> None:
         step = self.step("Sleep")
@@ -300,23 +308,63 @@ class Reading(Case):
         self.assertEqual(found["issue:acme/app#1"]["state"], "closed")
         self.assertNotIn("state", found["issue:acme/app#404"])
 
+    def test_the_copy_of_a_chat_whose_machine_is_away_has_no_state(self) -> None:
+        away = "there is offline. Read-only copy from 14:00."
+        self.tether.listing = {"chats": [chat("aaaaaaaaaaaa", "here", state="ended", copied=1798000000, line=away)]}
+        step = self.step("Sleep")
+        refs.add(self.store, step, ["chat:aaaaaaaaaaaa"])
+        entry = self.read(step)["chat:aaaaaaaaaaaa"]
+        self.assertNotIn("state", entry)
+        self.assertEqual((entry["error"], entry["where"]), (away, None))
+
+    def test_a_machine_that_is_not_connected_keeps_the_account_from_being_whole(self) -> None:
+        # Tether's `swarm` leaves it out; only what the others replicate with names it.
+        self.tether.listing = {"chats": [], "swarm": [{"name": "here", "address": "127.0.0.1", "port": self.port}]}
+        self.tether.control = {"sync": [{"domain": "chats", "peer": "asleep"}, {"domain": "feed", "peer": "asleep"}]}
+        step = self.step("Sleep")
+        self.assertEqual(self.cli("unaligned")["coverage"]["chats"],
+                         [{"member": "here", "answered": True}, {"member": "asleep", "answered": False}])
+        said = subprocess.run([sys.executable, str(CLI), "--store", str(self.store.root), "unaligned"],
+                              capture_output=True, text=True, env=self.env, timeout=60).stdout
+        self.assertIn("asleep did not answer", said)
+        self.assertNotIn("pointed at by a step", said)
+        refs.add(self.store, step, ["chat:aaaaaaaaaaaa"])
+        self.assertTrue(self.read(step)["chat:aaaaaaaaaaaa"]["error"].startswith("No reachable Tether holds this chat."))
+
+    def test_without_an_account_of_the_others_only_the_reachable_are_claimed(self) -> None:
+        self.tether.listing, self.tether.control = {"chats": []}, None
+        self.assertIn("can reach now", self.cli("unaligned")["coverage"]["note"])
+
+    def test_a_repository_that_cannot_be_asked_is_reported_not_dropped(self) -> None:
+        self.step("Sleep", repos=[{"name": "ssh", "origin": "ssh://git@ssh.github.com:443/acme/app.git"},
+                                  {"name": "alias", "origin": "git@github-work:acme/other.git"},
+                                  {"name": "bare"}])
+        found = self.cli("unaligned", "--only", "issue")["coverage"]["issues"]
+        self.assertEqual({r["repo"]: r["answered"] for r in found}, {"acme/app": True, "alias": False, "bare": False})
+
+    def test_a_reference_to_a_pull_request_says_so(self) -> None:
+        step = self.step("Sleep")
+        refs.add(self.store, step, ["acme/app#9"])
+        entry = self.read(step)["issue:acme/app#9"]
+        self.assertEqual((entry["state"], entry.get("pull")), ("open", True))
+
     def test_each_owner_can_be_asked_alone(self) -> None:
-        self.tether.listing = {"chats": [chat("a", "here")]}
+        self.tether.listing = {"chats": [chat("aaaaaaaaaaaa", "here")]}
         step = self.step("Sleep", repos=REPO)
-        refs.add(self.store, step, ["chat:b", "#1"])
-        self.assertEqual([e["ref"] for e in self.cli("refs", step, "--only", "chat")["refs"]], ["chat:b"])
+        refs.add(self.store, step, ["chat:bbbbbbbbbbbb", "#1"])
+        self.assertEqual([e["ref"] for e in self.cli("refs", step, "--only", "chat")["refs"]], ["chat:bbbbbbbbbbbb"])
         chats = self.cli("unaligned", "--only", "chat")
         self.assertEqual(([c["ref"] for c in chats["chats"]], chats["issues"], chats["coverage"]["issues"]),
-                         (["chat:a"], [], []))
+                         (["chat:aaaaaaaaaaaa"], [], []))
         issues = self.cli("unaligned", "--only", "issue")
         self.assertEqual((issues["chats"], issues["coverage"]["chats"]), ([], []))
         self.assertEqual([i["ref"] for i in issues["issues"]], ["issue:acme/app#2", "issue:acme/app#3"])
 
     def test_a_computer_without_tether_says_so_instead_of_listing_no_chats(self) -> None:
         step = self.step("Sleep")
-        refs.add(self.store, step, ["chat:a"])
+        refs.add(self.store, step, ["chat:aaaaaaaaaaaa"])
         unset = {"WMMM_TETHER": "", "HOME": str(self.root)}
-        self.assertIn("not set up", self.read(step, **unset)["chat:a"]["error"])
+        self.assertIn("not set up", self.read(step, **unset)["chat:aaaaaaaaaaaa"]["error"])
         found = self.cli("unaligned", **unset)
         self.assertEqual((found["chats"], found["coverage"]["chats"]), ([], []))
 
@@ -333,16 +381,16 @@ class Reading(Case):
 
     def test_unaligned_lists_what_no_step_points_at_and_says_who_did_not_answer(self) -> None:
         self.tether.listing = {
-            "chats": [chat("named", "here"), chat("bound", "here"), chat("loose", "here"),
+            "chats": [chat("111111111111", "here"), chat("222222222222", "here"), chat("333333333333", "here"),
                       chat("put-away", "here", archived=True), chat("lib", "here", kind="librarian")],
             "swarm": [{"name": "here", "address": "127.0.0.1", "port": self.port},
                       {"name": "asleep", "address": "127.0.0.1", "port": 1}],
         }
         step = self.step("Sleep", repos=REPO)
-        refs.add(self.store, step, ["chat:named", "#2"])
-        SessionRegistry(self.sessions).record(step, tether_chat_id="bound")
+        refs.add(self.store, step, ["chat:111111111111", "#2"])
+        SessionRegistry(self.sessions).record(step, tether_chat_id="222222222222")
         found = self.cli("unaligned")
-        self.assertEqual([c["ref"] for c in found["chats"]], ["chat:loose"])
+        self.assertEqual([c["ref"] for c in found["chats"]], ["chat:333333333333"])
         self.assertEqual([i["ref"] for i in found["issues"]], ["issue:acme/app#3"])
         self.assertEqual(found["coverage"]["chats"],
                          [{"member": "here", "answered": True}, {"member": "asleep", "answered": False}])
@@ -354,6 +402,54 @@ class Reading(Case):
         self.assertEqual(found["issues"], [])
         self.assertFalse(found["coverage"]["issues"][0]["answered"])
         self.assertEqual([c["answered"] for c in found["coverage"]["chats"]], [False])
+
+
+class OlderReleaseRoundTrip(Case):
+    """Real code of the last release that knew neither `refs` nor `stateOfPlay`."""
+
+    def test_links_and_state_survive_an_older_machine_that_is_then_updated(self) -> None:
+        old_code = self.root / "v0.9.1"
+        old_code.mkdir()
+        archive = subprocess.run(["git", "-C", str(ROOT), "archive", "03a74b8", "cli", "outcomes_core"],
+                                 check=True, capture_output=True).stdout
+        subprocess.run(["tar", "-x", "-C", str(old_code)], input=archive, check=True)
+        remote = self.root / "remote.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+        for name in ("older", "newer"):
+            app = self.root / name
+            subprocess.run(["git", "init", "-q", "-b", "main", str(app)], check=True)
+            identify(app)
+            git(app, "commit", "-q", "--allow-empty", "-m", "code")
+            git(app, "remote", "add", "origin", str(remote))
+
+        def run(machine: str, code: Path, *args: str) -> str:
+            env = {**os.environ, "HOME": str(self.root / f"home-{machine}"), "OUTCOMES_WM_HERE": "", "WMMM_TETHER": ""}
+            env.pop("OUTCOMES_STORE", None)
+            done = subprocess.run([sys.executable, str(code / "cli" / "outcomes.py"), "--json", *args],
+                                  cwd=self.root / machine, env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(done.returncode, 0, f"{args}: {done.stdout}{done.stderr}")
+            return done.stdout
+
+        run("older", old_code, "project", "init")
+        step = json.loads(run("older", old_code, "add", "Sleep", "--concept", "sleep"))["outcome"]["id"]
+        run("older", old_code, "project", "push", "--publish")
+        run("newer", ROOT, "project", "init")
+        run("newer", ROOT, "ref", step, "chat:0123456789ab")
+        run("newer", ROOT, "state", step, "--stands", "Half done", "--next", "Finish it")
+        run("newer", ROOT, "project", "push")
+        run("older", old_code, "project", "pull")  # drops what it does not know, on that machine
+        run("older", ROOT, "ref", step, "acme/app#1")  # the same machine, updated
+        run("older", ROOT, "project", "push")
+        run("newer", ROOT, "project", "pull")
+
+        wanted = ["chat:0123456789ab", "concept:sleep", "issue:acme/app#1"]
+        published = json.loads(git(remote, "show", f"refs/outcomes/tree:nodes/{step}.json"))
+        for where, node in (("updated machine", json.loads(run("older", ROOT, "detail", step))["outcome"]),
+                            ("other machine", json.loads(run("newer", ROOT, "detail", step))["outcome"]),
+                            ("remote", published)):
+            with self.subTest(where=where):
+                self.assertEqual(node.get("refs"), wanted)
+                self.assertEqual((node.get("stateOfPlay") or {}).get("stands"), "Half done")
 
 
 if __name__ == "__main__":

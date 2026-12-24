@@ -1069,7 +1069,8 @@ local MAX_LOOSE_ROWS = 50
 local function refTitle(r: any): string
 	local id = string.match(r.ref, "^%a+:(.*)$") or r.ref
 	if r.kind == "issue" then
-		return if (r.title or "") ~= "" then id .. " · " .. r.title else id
+		local name = if (r.title or "") ~= "" then id .. " · " .. r.title else id
+		return if r.pull then "Pull request " .. name else name
 	end
 	return if (r.title or "") ~= "" then r.title else id
 end
@@ -1102,7 +1103,7 @@ end
 local function renderRefs(parent: any, refs: { any })
 	for i, r in ipairs(refs) do
 		local row = kit.el(parent, "ref-" .. tostring(i), "div", { class = "oc-kv oc-ref" })
-		kit.el(row, "k", "span", { class = "oc-kv-k", text = REF_KINDS[r.kind] or r.kind })
+		kit.el(row, "k", "span", { class = "oc-kv-k", text = if r.pull then "Pull request" else REF_KINDS[r.kind] or r.kind })
 		renderRefLines(kit.el(row, "v", "div", { class = "oc-kv-v oc-ref-v" }), r)
 	end
 end
@@ -1123,7 +1124,8 @@ local function renderLoose(parent: any, loose: any, step: any)
 			local n = #part.items
 			local noun = if n == 1 then spec.one else spec.many
 			-- A list an owner did not answer for is never counted as if it were whole.
-			table.insert(counts, if #part.missing == 0 then tostring(n) .. " " .. noun
+			table.insert(counts, if part.stale then spec.many .. ": reading…"
+				elseif #part.missing == 0 then tostring(n) .. " " .. noun
 				elseif n > 0 then "at least " .. tostring(n) .. " " .. noun
 				else spec.many .. " not known")
 		end
@@ -1539,7 +1541,7 @@ local function renderTree(ui: PaneUI)
 		local seg = kit.el(topbar, "seg", "div", { class = "oc-seg" })
 		local isMap = model.viewMode == "map"
 		local outBtn = kit.el(seg, "outline", "button", {
-			class = (not isMap) and "oc-seg-btn oc-seg-on" or "oc-seg-btn",
+			class = "oc-seg-btn oc-seg-outline" .. (if isMap then "" else " oc-seg-on"),
 			on = {
 				click = function(u)
 					u.send("svc", "set_view", "outline")
@@ -1550,7 +1552,7 @@ local function renderTree(ui: PaneUI)
 		kit.el(outBtn, "tx", "span", { text = "Tree" })
 
 		local mapBtn = kit.el(seg, "map", "button", {
-			class = isMap and "oc-seg-btn oc-seg-on" or "oc-seg-btn",
+			class = "oc-seg-btn oc-seg-map" .. (if isMap then " oc-seg-on" else ""),
 			on = {
 				click = function(u)
 					u.send("svc", "set_view", "map")

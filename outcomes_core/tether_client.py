@@ -102,6 +102,13 @@ class TetherClient:
             raise TetherError(f"{self.base_url} did not answer with a list of chats.")
         return data
 
+    def control(self) -> Dict[str, Any]:
+        """This Tether's own account of its machine; `sync` names the machines it replicates with."""
+        data = self._get_json("/control")
+        if not isinstance(data, dict):
+            raise TetherError(f"{self.base_url} did not describe itself.")
+        return data
+
     def status(self, *, timeout: Optional[float] = None) -> Dict[str, Any]:
         """Non-throwing snapshot of Tether reachability and the chats it holds."""
         try:

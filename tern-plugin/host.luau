@@ -90,7 +90,7 @@ type OutcomeNode = {
 -- What an owner last said about one reference.
 type Said = { entry: any, at: number, raw: string }
 -- One half of "Serves no step": the chats, or the issues, no step points at.
-type Loose = { entries: { any }, coverage: { any }, at: number, read: boolean, busy: boolean, raw: string, failed: string? }
+type Loose = { entries: { any }, coverage: { any }, at: number, read: boolean, busy: boolean, raw: string, failed: string?, note: string? }
 
 type State = {
 	cliPath: string,
@@ -792,6 +792,7 @@ local function plainEntry(e: any): any
 		state = text(e.state),
 		where = text(e.where),
 		error = text(e.error),
+		pull = e.pull == true,
 	}
 end
 
@@ -835,9 +836,15 @@ local function looseModel(state: State): any
 				table.insert(missing, tostring(c.repo) .. ": " .. c.reason)
 			end
 		end
+		if part.note then
+			table.insert(missing, part.note)
+		end
+		-- As with a step's references, a list read long ago is not shown as how things are now.
+		local stale = part.read and tern.now() - part.at >= 2 * (if kind == "chat" then CHAT_TTL_MS else ISSUE_TTL_MS)
 		out[kind] = {
-			items = items,
-			missing = missing,
+			items = if stale then tern.json.array() else items,
+			missing = if stale then tern.json.array() else missing,
+			stale = stale,
 			-- Nothing to say until an owner was asked: none is where Tether is not set up
 			-- or no step names a GitHub repository.
 			asked = part.read and (#part.coverage > 0 or part.failed ~= nil),
@@ -1055,7 +1062,8 @@ local function fetchSaid(state: State, cx: BlockCx)
 					})
 					local raw = tern.json.encode(entry)
 					local before = state.said[ref]
-					changed = changed or before == nil or before.raw ~= raw
+					-- One long aged was shown as being read, so the same answer is news to the pane.
+					changed = changed or before == nil or before.raw ~= raw or tern.now() - before.at >= 2 * group.ttl
 					state.said[ref] = { entry = entry, at = tern.now(), raw = raw }
 				end
 				if changed then
@@ -1083,6 +1091,7 @@ local function fetchLoose(state: State, cx: BlockCx)
 			if state.unmounted then
 				return
 			end
+			local aged = tern.now() - part.at >= 2 * ttl
 			part.at = tern.now()
 			part.read = true
 			local field = kind .. "s"
@@ -1090,18 +1099,22 @@ local function fetchLoose(state: State, cx: BlockCx)
 			local good = res.status == 0 and ok and type(decoded) == "table" and type(decoded.coverage) == "table"
 			local failed = if good then nil else friendlyError(res.stderr, "no answer")
 			local raw = if good then res.stdout else "failed: " .. tostring(failed)
-			if raw == part.raw then
+			if raw == part.raw and not aged then
 				return
 			end
 			part.raw = raw
 			part.failed = failed
 			part.entries = {}
 			part.coverage = {}
+			part.note = nil
 			if good then
 				for _, e in decoded[field] do
 					table.insert(part.entries, plainEntry(e))
 				end
 				part.coverage = decoded.coverage[field]
+				if kind == "chat" and type(decoded.coverage.note) == "string" then
+					part.note = decoded.coverage.note
+				end
 			end
 			cx:render()
 		end)
