@@ -47,6 +47,8 @@ To sketch ideas without starting them, ask the agent to propose a step:
 **Proposed** steps stay out of your progress count until you pick **Accept**, **For later**, or **No**. If a step ends up in the wrong place, ask the agent to move it; its sub-steps and notes go with it.
 
 ## Work with agents
+![The shared-link tree with an agent working on Restore filters from the URL: the step and its goal turn green, the agent’s name sits beside the step, and the row beneath holds Play, the stages, Update tree, Dissent, Review and Salvage.](docs/tern-agent.png)
+
 
 - **Launch or attach:** Click **Open agent** to start an `omp` tab in its own worktree with the step’s context pack, or pick an existing tab from **Use …** in the agent menu. Click any agent’s name in the tree to jump to its tab.
 - **Run the workflow:** Click **Solution**, **Build**, or **Next** to advance stages, or **Play** for autopilot (pauses whenever the agent needs you, and always stops before **Ship**). Run **Dissent**, **Review**, or **Salvage** at any stage: beside a step’s agent to ask that agent, or from **Check in new session…** in the step’s **···** menu to get a fresh one.
