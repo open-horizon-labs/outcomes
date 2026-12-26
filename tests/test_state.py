@@ -215,6 +215,73 @@ class TwoComputers(unittest.TestCase):
         self.assertEqual(two.git(checkout, "rev-parse", "HEAD"), commit)
         self.assertEqual(two.git(impostor, "branch", "--list", self.branch), "")
 
+    def test_a_repointed_checkout_cannot_replace_the_recorded_source(self) -> None:
+        commit = self.leave("accepted")
+        self.one.git(self.work, "remote", "set-url", "origin", APP)
+        self.one.commit(self.work, "not-lib")
+        result = self.one.run("state", self.step, "--stands", "Wrong project", "--next", "Go", cwd=self.app)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not match", result.stderr)
+        saved = json.loads(self.one.ok("--json", "state", self.step, cwd=self.app))["stateOfPlay"]
+        self.assertEqual((saved["work"][0]["commit"], saved["stands"]), (commit, "accepted done"))
+
+    def test_an_observer_can_leave_a_note_but_cannot_erase_a_revision(self) -> None:
+        commit = self.leave("accepted")
+        two, app = self.second()
+        result = two.run("state", self.step, "--stands", "No checkout", "--next", "Go", cwd=app)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("lose its recorded commit", result.stderr)
+        two.ok("steer", self.step, "note", "Observation only", cwd=app)
+        pack = two.ok("pack", self.step, cwd=app)
+        self.assertIn("Observation only", pack)
+        self.assertIn(commit[:12], pack)
+        self.assertNotIn("No checkout", pack)
+        self.assertEqual(two.take(self.step, cwd=app)[0], 0)
+        two.ok("state", self.step, "--stands", "Reviewed", "--next", "Check device", cwd=app)
+        state = json.loads(two.ok("--json", "state", self.step, cwd=app))["stateOfPlay"]
+        self.assertEqual((state["stands"], state["work"][0]["commit"]), ("Reviewed", commit))
+
+    def test_observer_corrects_only_the_hold_without_a_checkout(self) -> None:
+        missing = self.one.run("state", self.step, "--blocker", "No device", cwd=self.app)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("--stands", missing.stderr)
+        self.leave("accepted")
+        two, app = self.second()
+        two.ok("steer", self.step, "pause", "Awaiting review", cwd=app)
+        detail = json.loads(two.ok("--json", "detail", self.step, cwd=app))
+        before = detail["outcome"]["stateOfPlay"]
+        rev = str(detail["revision"])
+        two.ok("state", self.step, "--blocker", "Device in use", "--expected-revision", rev, cwd=app)
+        stale = two.run("state", self.step, "--blocker", "", "--expected-revision", rev, cwd=app)
+        self.assertNotEqual(stale.returncode, 0)
+        self.assertNotEqual(two.run("state", self.step, "--blocker", "  ", cwd=app).returncode, 0)
+        self.assertIn("Device in use", two.ok("pack", self.step, cwd=app))
+        two.ok("state", self.step, "--blocker", "", cwd=app)
+        after = json.loads(two.ok("--json", "detail", self.step, cwd=app))["outcome"]
+        self.assertEqual(after["status"], "paused")
+        self.assertEqual(after["stateOfPlay"], {**before, "seq": before["seq"] + 2,
+                                                "at": after["stateOfPlay"]["at"]})
+        self.assertNotIn("Device in use", two.ok("pack", self.step, cwd=app))
+
+    def test_decision_during_source_check_wins_over_an_earlier_writer(self) -> None:
+        self.leave("accepted")
+        tree = Path(self.one.ok("project", "where", cwd=self.app).strip())
+        store = OutcomeStore(tree)
+        check = stateofplay._not_elsewhere
+
+        def while_checking(*args):
+            self.one.ok("state", self.step, "--stands", "In use", "--next", "Wait",
+                        "--blocker", "Device reserved", cwd=self.app)
+            return check(*args)
+
+        with mock.patch.dict(os.environ, self.one.env, clear=True), \
+                mock.patch.object(stateofplay, "_not_elsewhere", while_checking), \
+                self.assertRaisesRegex(stateofplay.ValidationError, "changed while checking"):
+            stateofplay.record(store, self.step, stands="Earlier view", next_step="Continue",
+                               registry=WorktreeRegistry(self.root / "registry.json"),
+                               worktrees_root=self.work.parent.parent)
+        self.assertEqual(store.get_node(self.step)["stateOfPlay"]["blocker"], "Device reserved")
+
     def test_each_repository_is_recorded_as_it_is_and_taken_up_as_recorded(self) -> None:
         step = self.add_step("Two repositories", f"lib:{LIB}", f"app:{APP}:reach")
         branch = f"outcome/{step}"
@@ -232,11 +299,16 @@ class TwoComputers(unittest.TestCase):
         self.assertIn("app: this step has no checkout of it here, so no code was recorded for it.", said)
         state = json.loads(self.one.ok("--json", "state", step, cwd=self.app))["stateOfPlay"]
         self.assertEqual(state["work"], [{"repo": "lib", "commit": commit}])
+        pack = self.one.ok("pack", step, cwd=self.app)
+        self.assertIn(f"`lib` at `{commit[:12]}`", pack)
+        self.assertIn("**No recorded commit:** `app`.", pack)
+        self.assertNotIn("**No recorded commit:** `lib`", pack)
         newest = self.advance_main("app")
         self.one.ok("project", "push", cwd=self.app)
 
         code, taken = two.take(step, cwd=app)
         self.assertEqual((code, taken["repos"][0]["state"]), (3, "missing-commit"), taken)
+        self.assertEqual(taken["unrecorded"], ["app"])
         self.assertIn(f"git push origin {commit[:12]}:refs/heads/{branch}", taken["problems"][0])
         self.one.git(worktrees / "lib", "push", "-q", "origin", f"HEAD:refs/heads/{branch}")
         said = two.run("take", step, cwd=app)
@@ -245,6 +317,12 @@ class TwoComputers(unittest.TestCase):
         lib = two.home / ".outcomes" / "worktrees" / step / "lib"
         self.assertEqual((two.git(lib, "symbolic-ref", "--short", "HEAD"), two.git(lib, "rev-parse", "HEAD")), (branch, commit))
         self.assertEqual(two.git(old, "rev-parse", "HEAD"), newest)
+        code, checked = two.take(step, "--check", cwd=app)
+        self.assertEqual((code, checked["ok"], checked["unrecorded"]), (0, True, ["app"]))
+        self.assertIn("No recorded commit: app.", two.ok("take", step, "--check", cwd=app))
+        code, received = two.take(step, cwd=app)
+        self.assertEqual((code, received["unrecorded"]), (0, ["app"]))
+        self.assertEqual({r["name"]: r["commit"] for r in received["repos"]}, {"lib": commit, "app": newest})
 
     def test_a_folder_started_anyway_does_not_stand_in_the_way_later(self) -> None:
         commit = self.leave("work", push_branch=False)
@@ -504,7 +582,9 @@ class TwoComputers(unittest.TestCase):
         commit = self.leave("work")
         two, app = self.second()
         checkout = Path(two.take(self.step, cwd=app)[1]["folder"])
-        self.assertNotIn("not at the recorded commit", two.ok("pack", self.step, cwd=app))
+        pack = two.ok("pack", self.step, cwd=app)
+        self.assertNotIn("not at the recorded commit", pack)
+        self.assertNotIn("No recorded commit", pack)
         mine = two.commit(checkout, "mine")
         (checkout / "draft").write_text("unsaved", encoding="utf-8")
         code, taken = two.take(self.step, cwd=app)
@@ -582,6 +662,40 @@ class TwoComputers(unittest.TestCase):
 
     # -- from any folder ----------------------------------------------------------------
 
+    def test_coordinator_sees_current_assignments_and_waits_after_take(self) -> None:
+        def under(parent: str, title: str) -> str:
+            added = self.one.ok("--json", "add", title, "--parent", parent, cwd=self.app)
+            return json.loads(added)["outcome"]["id"]
+
+        coordinator = self.add_step("Coordinate release")
+        build = under(coordinator, "Build")
+        review = under(coordinator, "Review")
+        check = under(build, "Check on hardware")
+        self.one.ok("edit", build, "--repo", f"lib:{LIB}", cwd=self.app)
+        self.one.ok("state", build, "--stands", "Built", "--next", "Test on device", cwd=self.app)
+        self.one.ok("state", review, "--stands", "Draft", "--next", "Review changes",
+                    "--blocker", "Await consent", cwd=self.app)
+        self.one.ok("edit", review, "--status", "paused", cwd=self.app)
+        self.one.ok("project", "push", "--publish", cwd=self.app)
+        two, app = self.second()
+        self.assertEqual(two.take(coordinator, cwd=app)[0], 0)
+        pack = two.ok("pack", coordinator, cwd=app)
+        self.assertIn(f"[{build}]", pack)
+        self.assertIn("Test on device", pack)
+        self.assertIn("**No recorded commit:** `lib`.", pack)
+        self.assertIn(f"[{review}] (paused", pack)
+        self.assertIn("Waits on:** Await consent", pack)
+        child_pack = two.ok("pack", build, cwd=app)
+        self.assertIn(f"[{check}]", child_pack)
+        self.assertIn("**No recorded commit:** `lib`.", child_pack)
+        self.assertNotIn("No recorded commit", two.ok("pack", check, cwd=app))
+
+        # No write to the coordinator, and no state of play of its own.
+        two.ok("state", review, "--stands", "Approved", "--next", "Send decision", cwd=app)
+        updated = two.ok("pack", coordinator, cwd=app)
+        self.assertNotIn("Await consent", updated)
+        self.assertIn("Send decision", updated)
+
     def test_a_computer_with_no_checkout_of_the_project_takes_the_step_by_its_address(self) -> None:
         commit = self.leave("work")
         three = Computer(self.root, "three")
@@ -608,6 +722,45 @@ class TwoComputers(unittest.TestCase):
                 self.assertEqual(list(three.src.iterdir()), [])
                 self.assertFalse((three.home / ".outcomes" / "projects").exists())
         self.assertEqual(three.take(self.step, "--origin", APP, cwd=three.home)[0], 0)
+
+    def test_published_pause_and_open_question_survive_incoming_pickup(self) -> None:
+        child = json.loads(self.one.ok("--json", "add", "Build", "--parent", self.step,
+                                       "--repo", f"lib:{LIB}", cwd=self.app))["outcome"]["id"]
+        self.one.ok("edit", self.step, "--status", "paused", cwd=self.app)
+        self.one.ok("project", "push", "--publish", cwd=self.app)
+        two, app = self.second()
+        code, taken = two.take(child, "--origin", APP, cwd=two.home)
+        self.assertEqual((code, taken["folder"], taken["repos"]), (3, None, []), taken)
+        self.assertIn("paused", " ".join(taken["problems"]))
+        self.one.ok("edit", self.step, "--status", "active", cwd=self.app)
+        self.one.ok("state", child, "--stands", "Built", "--next", "Test", "--blocker", "Wait for device",
+                    cwd=self.app)
+        self.one.ok("project", "push", cwd=self.app)
+        code, taken = two.take(child, "--origin", APP, cwd=two.home)
+        self.assertEqual((code, taken["folder"], taken["repos"]), (3, None, []), taken)
+        self.assertIn("open blocker", " ".join(taken["problems"]))
+        self.assertFalse((two.src / "lib").exists())
+        code, coordinator = two.take(self.step, "--origin", APP, cwd=two.home)
+        self.assertEqual(code, 0, coordinator)
+        self.assertIn("Wait for device", two.ok("pack", self.step, cwd=app))
+
+    def test_incoming_work_does_not_override_a_local_hold_or_change_its_checkout(self) -> None:
+        build = json.loads(self.one.ok("--json", "add", "Build", "--parent", self.step,
+                                       cwd=self.app))["outcome"]["id"]
+        verify = json.loads(self.one.ok("--json", "add", "Verify", "--parent", build,
+                                        cwd=self.app))["outcome"]["id"]
+        self.leave("work")
+        two, app = self.second()
+        two.ok("state", verify, "--stands", "Built", "--next", "Await owner",
+               "--blocker", "Device in use", cwd=app)
+        for step in (self.step, verify):
+            code, taken = two.take(step, "--origin", APP, cwd=two.home)
+            self.assertEqual((code, taken["ok"], taken["folder"], taken["repos"]), (3, False, None, []), taken)
+            self.assertIn(verify, " ".join(taken["problems"]))
+        self.assertFalse((two.src / "lib").exists())
+        self.assertIn("Device in use", two.ok("pack", verify, cwd=app))
+        # It is still possible to work locally or reconcile explicitly.
+        self.assertEqual(two.take(self.step, cwd=app)[0], 0)
 
     def test_a_step_only_this_computer_holds_is_not_taken_up_by_address(self) -> None:
         self.leave("work")

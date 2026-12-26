@@ -18,14 +18,15 @@ from urllib.parse import urlsplit
 
 from . import refs
 from .hydration import WorktreeRegistry
-from .project import step_is_published, written_origin
+from .project import unpublished_steps, written_origin
 from .readers import member_url, not_connected, swarm_members, sync_peers
-from .stateofplay import bring_tree, not_on_remote
+from .stateofplay import bring_tree, handoff_hold, not_on_remote
 from .store import OutcomeError, OutcomeStore, _scrub_secret_url
 from .tether_client import GET_TETHER, NOT_SET_UP, TetherClient, TetherError, local_peer_name, tether_enabled
 
 # However many computers hang or trickle, the list is done by these; a later answer is not known.
 LIST_TIMEOUT = 1.0
+_NOT_CONNECTED = "Not connected to this Tether swarm."
 LIST_DEADLINE = 3.0
 # Tether gives omp 60 seconds to be ready before it answers a start, and then has more to do.
 START_TIMEOUT = 120.0
@@ -97,8 +98,13 @@ def _record(name: str, url: str, *, here: bool, facts: Optional[Facts] = None, w
     facts = facts or {}
     address = urlsplit(url)
     reachable = any(answer is not None for answer in facts.values())
-    accounts = (facts.get("/accounts") or {}).get("accounts")
-    signed = None if accounts is None else [a["provider"] for a in accounts if a.get("state") in ("local", "broker")]
+    report = facts.get("/accounts") or {}
+    accounts = report.get("accounts")
+    gateways = report.get("gatewayProviders") or []
+    signed = None if accounts is None else [
+        a["provider"] for a in accounts
+        if a.get("state") in ("local", "broker") and a["provider"] not in gateways
+    ]
     remaining = {provider: left for provider in signed or []
                  if (left := _left(facts.get(f"/usage?provider={provider}"))) is not None}
     restart = facts.get("/restart") or {}
@@ -109,7 +115,10 @@ def _record(name: str, url: str, *, here: bool, facts: Optional[Facts] = None, w
     if not why and not reachable:
         reasons.append("It did not answer.")
     if signed == []:
-        reasons.append("No model provider is signed in there.")
+        if gateways:
+            reasons.append("A model gateway is configured, but placement cannot verify its access and quota.")
+        else:
+            reasons.append("No model provider is signed in there.")
     elif signed and all(remaining.get(provider) == 0 for provider in signed):
         reasons.append(f"No quota is left there on {' or '.join(signed)}.")
     if pending is True:
@@ -178,9 +187,12 @@ def machine(name: str) -> Dict[str, Any]:
     if not tether_enabled():
         return _without_tether(name, here=False)
     deadline = time.monotonic() + LIST_DEADLINE
-    url = (_swarm_listed(TetherClient().base_url, deadline) or {}).get(name)
+    urls = _swarm_listed(TetherClient().base_url, deadline)
+    if urls is None:
+        return _record(name, "", here=False, why="Tether on this computer did not answer.")
+    url = urls.get(name)
     if not url:
-        return _record(name, "", here=False, why="Tether cannot reach it now.")
+        return _record(name, "", here=False, why=_NOT_CONNECTED)
     return _record(name, url, here=False, facts=_ask({name: url}, _PATHS, deadline)[name])
 
 
@@ -195,7 +207,7 @@ def machines() -> List[Dict[str, Any]]:
         return [_record(local_peer_name(), url, here=True, why=f"Tether on this computer did not answer at {url}.")]
     here, first, urls, answers, off = found
     records = [_record(name, url, here=name == here, facts=answers[name]) for name, url in urls.items()]
-    records += [_record(name, "", here=False, why="Tether cannot reach it now.") for name in off]
+    records += [_record(name, "", here=False, why=_NOT_CONNECTED) for name in off]
     if len(records) == 1 and urls == {here: first}:
         alone = "Tether here knows of no other computer: no swarm is set up."
         records[0]["reason"] = f"{records[0]['reason']} {alone}".strip()
@@ -210,8 +222,58 @@ def _chats(url: str, machine: str) -> Optional[Dict[str, str]]:
     return {str(c.get("id")): str(c.get("title") or "") for c in listed["chats"] if (c.get("peer") or machine) == machine}
 
 
+def for_model(computer: Dict[str, Any], model: str) -> Dict[str, Any]:
+    """Refine general machine readiness without creating a chat or reserving capacity."""
+    reason = computer["reason"]
+    provider, _, model_id = model.partition("/")
+    if not provider or not model_id or any(c.isspace() for c in model):
+        reason = "Use --model PROVIDER/ID with the exact Tether provider and model id."
+    elif computer["canTake"]:
+        try:
+            _require_route(computer["name"], provider, model_id)
+        except TetherError as exc:
+            reason = f"Tether {exc}"
+        else:
+            return {**computer, "model": model}
+    return {**computer, "model": model, "canTake": False, "reason": reason}
+
+
+def _require_route(machine: str, provider: str, model: str) -> None:
+    """Only the local Tether makes placement decisions; this is not a reservation."""
+    demand = {"target": "agent", "provider": provider, "model": model}
+    answer = TetherClient(timeout=30).post_json("/fleet/choose", {**demand, "constraints": {"hosts": [machine]}})
+    route = answer.get("route")
+    if not isinstance(route, dict) or any(route.get(k) != v for k, v in {**demand, "host": machine}.items()):
+        refusals = answer.get("refusals")
+        reason = refusals.get(machine) if isinstance(refusals, dict) else None
+        raise TetherError(f"did not select {provider}/{model} on {machine}: {reason or 'no matching route'}.")
+
+
+def _prepare_chat(client: TetherClient, machine: str, before: Dict[str, str], provider: str, model: str) -> str:
+    """A model field on POST /chats is ignored. Configure only a fresh, empty chat."""
+    blank = client.post_json("/chats", {"kind": "blank", "runtime": "omp"})
+    chat = str(blank.get("id") or "")
+    if (not refs._CHAT_ID.fullmatch(chat) or chat in before or blank.get("peer") != machine
+            or blank.get("runtime") != "omp" or blank.get("kind") != "blank"):
+        raise TetherError(f"did not confirm a new blank omp chat on {machine}. Check its chats before retrying.")
+    try:
+        selected = client.post_json(f"/chats/{chat}/model", {"provider": provider, "id": model})
+        if selected.get("id") != chat or selected.get("peer") != machine or selected.get("runtime") != "omp":
+            raise TetherError("did not confirm the selected chat.")
+        # Summary.model is a display name. The picker identifies the actual model.
+        picker = client.get_json(f"/chats/{chat}/models")
+        rows = picker.get("rows") if isinstance(picker, dict) else None
+        current = [(row.get("provider"), row.get("id")) for row in rows
+                   if isinstance(row, dict) and row.get("current") is True] if isinstance(rows, list) else []
+        if current != [(provider, model)]:
+            raise TetherError(f"did not confirm {provider}/{model} as current.")
+    except TetherError as exc:
+        raise TetherError(f"created chat {chat} but {exc} No step was sent.") from exc
+    return chat
+
+
 def launch_on(store: OutcomeStore, step_id: str, machine: str, *, registry: WorktreeRegistry,
-              worktrees_root: Path, repos_root: Path) -> Dict[str, Any]:
+              worktrees_root: Path, repos_root: Path, model: Optional[str] = None) -> Dict[str, Any]:
     """Start a new agent on the step on `machine`, and point the step at its chat.
 
     Nothing is sent unless that computer would find what is here: the step as the remote
@@ -224,7 +286,7 @@ def launch_on(store: OutcomeStore, step_id: str, machine: str, *, registry: Work
     # Asked first: without Tether no other reason matters, and nothing here needs fetching to say so.
     if not tether_enabled():
         return result([f"Starting an agent on another computer needs Tether. {NOT_SET_UP}", GET_TETHER])
-    tree, why = bring_tree(store)
+    tree, why, revision = bring_tree(store)
     if tree == "unreachable":
         return result([why])
     if tree == "local-only":
@@ -232,13 +294,15 @@ def launch_on(store: OutcomeStore, step_id: str, machine: str, *, registry: Work
                        "A project's outcomes are published with `outcomes project push`."])
     node = store.get_node(step_id)
     problems: List[str] = []
-    # The other computer builds its context pack from the step and every step above it.
-    for step in [*store.ancestors(step_id), node]:
-        if not step_is_published(store.root, step["id"]):
-            what = "This step" if step["id"] == step_id else f"The step above it, “{step.get('title')}” ({step['id']}),"
-            problems.append(f"{what} has changes here that the remote does not have, so the other computer would "
-                            "not see them. Run `outcomes project push`, then try again.")
-    problems += not_on_remote(node, registry=registry, worktrees_root=worktrees_root, repos_root=repos_root)
+    for changed, title in unpublished_steps(store, step_id, revision).items():
+        what = "This step" if changed == step_id else f"“{title}” ({changed})"
+        problems.append(f"{what} has changes the other computer would not see. Review `outcomes project push --preview` "
+                        "and, only if sharing is appropriate, run `outcomes project push` before trying again.")
+    if hold := handoff_hold(store, node):
+        return result([*problems, hold])
+    if problems:
+        return result(problems)
+    problems += not_on_remote(store, node, registry=registry, worktrees_root=worktrees_root, repos_root=repos_root)
     origin = _scrub_secret_url(written_origin(store.root))
     if origin.startswith(("/", "~", ".", "file:")) or any(c.isspace() for c in origin):
         problems.append(f"The remote that shares these outcomes is '{origin}', which another computer cannot use.")
@@ -251,6 +315,8 @@ def launch_on(store: OutcomeStore, step_id: str, machine: str, *, registry: Work
         alone = f" {listed[0]['reason']}" if len(listed) == 1 and listed[0]["reason"] else ""
         return result([f"Tether lists no computer called {machine}. It lists {', '.join(m['name'] for m in listed)}."
                        f"{alone}"])
+    if model is not None:
+        chosen = for_model(chosen, model)
     if not chosen["canTake"]:
         return result([f"{machine} cannot take the work. {chosen['reason']}"])
 
@@ -262,16 +328,45 @@ def launch_on(store: OutcomeStore, step_id: str, machine: str, *, registry: Work
     url = member_url(chosen["address"], chosen["port"] or 80)
     before = _chats(url, machine)
     where, note, failed = machine, "", ""
-    try:
-        reply = TetherClient(url, timeout=START_TIMEOUT).start_chat(text)
-    except TetherError as exc:
-        if exc.started is False:
-            return result([f"{machine} {exc}"])
-        chat, failed = "", f"{machine} {exc}"
+    client = TetherClient(url, timeout=START_TIMEOUT)
+    chat = None
+    if model is not None:
+        if before is None:
+            return result([f"Cannot verify which chats already exist on {machine}. No step was sent."])
+        try:
+            chat = _prepare_chat(client, machine, before, *model.split("/", 1))
+            # Creating a chat can outlast the offer. Never spend a stale
+            # allowance or change providers to complete the handoff.
+            _require_route(machine, *model.split("/", 1))
+        except TetherError as exc:
+            return result([f"{machine} {exc}"], chat)
+    # Preparation can take minutes. A pause during that wait must win, even
+    # when only a local checkpoint changed and the public tree is identical.
+    if hold := handoff_hold(store, store.get_node(step_id)):
+        return result([hold], chat)
+    if changed := unpublished_steps(store, step_id, revision):
+        return result([f"Assignment changed while preparing the agent: {', '.join(changed)}. "
+                       "Check the context packs before retrying. No step was sent."], chat)
+    if chat is not None:
+        try:
+            reply = client.post_json(f"/chats/{chat}/say", {"text": text})
+        except TetherError as exc:
+            return result([f"{machine} {exc} Check chat {chat} before retrying."], chat, started=exc.started)
+        if reply.get("id") != chat or reply.get("peer") != machine:
+            return result([f"Check chat {chat} on {machine} before retrying. Its receipt did not match."],
+                          chat, started=None)
+        note = f"Tether confirmed {model} on {machine} before sending the step."
     else:
-        chat = str(reply.get("id") or "")
-        where = str(reply.get("peer") or machine)
-        failed = "" if chat else f"{machine} did not name the chat it started."
+        try:
+            reply = client.start_chat(text)
+        except TetherError as exc:
+            if exc.started is False:
+                return result([f"{machine} {exc}"])
+            chat, failed = "", f"{machine} {exc}"
+        else:
+            chat = str(reply.get("id") or "")
+            where = str(reply.get("peer") or machine)
+            failed = "" if chat else f"{machine} did not name the chat it started."
     if failed:
         # It may have been started all the same: a new chat there, titled as this one would be.
         begins = " ".join(f"{title}: {TAKE_UP}".split())[:60].rstrip()

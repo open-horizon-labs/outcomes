@@ -47,6 +47,7 @@ from outcomes_core import flow  # noqa: E402
 from outcomes_core import machines  # noqa: E402
 from outcomes_core import readers  # noqa: E402
 from outcomes_core import stateofplay  # noqa: E402
+from outcomes_core.store import unrecorded_repos  # noqa: E402
 from outcomes_core import record as step_record  # noqa: E402
 from outcomes_core import refs as step_refs  # noqa: E402
 from outcomes_core.hydration import OUTCOMES_PANE_PROGRAM  # noqa: E402
@@ -349,12 +350,13 @@ def _step_pack(store: OutcomeStore, outcome_id: str) -> str:
     state of play says, and what is in the way of getting it there."""
     pack = store.read_pack(outcome_id)
     checkouts = _step_checkouts()
-    line = stateofplay.code_line(store.get_node(outcome_id), **checkouts)
+    node = store.get_node(outcome_id)
+    line = stateofplay.code_line(node, **checkouts)
     if line:
         pack = pack.replace("## State of play\n", f"## State of play\n{line}\n", 1)
     # Looked at now, so that what has been sorted out is no longer listed. A repository with no
     # checkout at all matters to the agent this step was opened for, not to someone reading.
-    problems = stateofplay.check(store, outcome_id, repos_root=default_repos_root(), fetch=False,
+    problems = stateofplay.check(store, node, repos_root=default_repos_root(), fetch=False,
                                  everything=os.environ.get("OUTCOMES_ACTIVE_ID") == outcome_id, **checkouts)
     if problems:
         said = "\n".join(f"- {p}" for p in problems)
@@ -363,13 +365,17 @@ def _step_pack(store: OutcomeStore, outcome_id: str) -> str:
 
 
 def _state_cmd(args: argparse.Namespace, store: OutcomeStore) -> int:
-    """`outcomes state STEP [--stands TEXT --next TEXT [--blocker TEXT]]`."""
+    """`outcomes state STEP [--stands TEXT --next TEXT] [--blocker TEXT]`."""
     notes: List[str] = []
     if args.stands is None and args.next_step is None and args.blocker is None:
         state = store.get_node(args.id).get("stateOfPlay")
     else:
-        state, notes = stateofplay.record(store, args.id, stands=args.stands or "", next_step=args.next_step or "",
-                                          blocker=args.blocker or "", **_step_checkouts())
+        if args.stands is None and args.next_step is None:
+            state = stateofplay.set_blocker(store, args.id, args.blocker, args.expected_revision)
+        else:
+            state, notes = stateofplay.record(store, args.id, stands=args.stands or "", next_step=args.next_step or "",
+                                              blocker=args.blocker or "", expected_revision=args.expected_revision,
+                                              **_step_checkouts())
         if (store.root / ".git").is_file():
             notes.append("`outcomes project push` sends this to the project's remote.")
     if args.json:
@@ -385,11 +391,21 @@ def _take_cmd(args: argparse.Namespace, store: Optional[OutcomeStore] = None) ->
     """`outcomes take STEP [--origin URL]`; `store` is the folder's tree, unused with `--origin`."""
     checkouts = {**_step_checkouts(), "repos_root": default_repos_root()}
     if args.check:
-        problems = stateofplay.check(store, args.id, **checkouts)
+        node = store.get_node(args.id)
+        problems = stateofplay.check(store, node, **checkouts)
+        missing = unrecorded_repos(node)
         if args.json:
-            print(json.dumps({"ok": not problems, "problems": problems}, indent=2))
+            result = {"ok": not problems, "problems": problems}
+            if missing:
+                result["unrecorded"] = missing
+            print(json.dumps(result, indent=2))
         else:
-            print("\n".join(f"- {p}" for p in problems) if problems else "Nothing is in the way of taking the step.")
+            if problems:
+                print("\n".join(f"- {p}" for p in problems))
+            elif not missing:
+                print("Nothing is in the way of taking the step.")
+            if missing:
+                print(f"No recorded commit: {', '.join(missing)}. Confirm revisions before resuming a handoff.")
         return 3 if problems else 0
     if args.origin:
         result, notes = stateofplay.take_from(args.origin, args.id, cwd=Path.cwd(),
@@ -439,8 +455,9 @@ def _say_not_ready(result: Dict[str, Any], emit_json: bool, hint: str = "") -> i
 
 
 def _machine_line(machine: Dict[str, Any]) -> str:
+    work = f"work on {machine['model']}" if machine.get("model") else "the work"
     said = [f"{machine['name']}{' (this computer)' if machine['here'] else ''}:",
-            "can take the work." if machine["canTake"] else "cannot take the work."]
+            f"can take {work}." if machine["canTake"] else f"cannot take {work}."]
     if machine["reason"]:
         said.append(machine["reason"])
     if machine["reachable"]:
@@ -458,12 +475,17 @@ def _machine_line(machine: Dict[str, Any]) -> str:
 
 
 def _machines_cmd(args: argparse.Namespace) -> int:
-    """`outcomes machines [NAME | --names]`."""
+    """`outcomes machines [NAME [--model PROVIDER/ID] | --names]`."""
+    if args.model is not None and not args.name:
+        print("error: name one computer with machines MACHINE --model PROVIDER/ID", file=sys.stderr)
+        return 1
     if args.names:
         names = machines.other_names()
         print(json.dumps(names) if args.json else "\n".join(names))
         return 0
     listed = [machines.machine(args.name)] if args.name else machines.machines()
+    if args.model is not None:
+        listed = [machines.for_model(listed[0], args.model)]
     if args.json:
         print(json.dumps(listed, indent=2))
     else:
@@ -474,9 +496,10 @@ def _machines_cmd(args: argparse.Namespace) -> int:
 def _launch_on(args: argparse.Namespace, store: OutcomeStore) -> int:
     """`outcomes launch STEP --on MACHINE`: a new agent on the step, on that computer."""
     if args.mode != "auto" or args.open_existing or args.force_new or args.dry_run or args.anyway or args.tern:
-        print("error: --on starts a new agent on another computer, so it takes no other launch option.", file=sys.stderr)
+        print("error: --on starts a new agent on another computer; only --model can accompany it.", file=sys.stderr)
         return 1
-    result = machines.launch_on(store, args.id, args.on, repos_root=default_repos_root(), **_step_checkouts())
+    result = machines.launch_on(store, args.id, args.on, model=args.model,
+                                repos_root=default_repos_root(), **_step_checkouts())
     if args.json:
         print(json.dumps(result, indent=2))
     if result["ok"]:
@@ -496,7 +519,11 @@ def _launch_on(args: argparse.Namespace, store: OutcomeStore) -> int:
 def _add_machine_parsers(sub: Any, launch: argparse.ArgumentParser) -> None:
     launch.add_argument("--on", metavar="MACHINE",
                         help="Start a new agent on this one of your computers (see `outcomes machines`)")
+    launch.add_argument("--model", metavar="PROVIDER/ID",
+                        help="With --on, require this exact Tether model before sending the step")
     listing = sub.add_parser("machines", help="Your computers as Tether lists them, and whether each could take work now")
+    listing.add_argument("--model", metavar="PROVIDER/ID",
+                         help="Check this exact model on the named computer without starting an agent")
     which = listing.add_mutually_exclusive_group()
     which.add_argument("name", nargs="?", help="Ask only this one of your other computers")
     which.add_argument("--names", action="store_true", help="Only name your other computers, without asking them")
@@ -516,7 +543,6 @@ def _prepare_launch(
     the folder the agent would start in."""
     node = store.get_node(outcome_id)
     pack_path = store.root / "packs" / outcome_id / "general.md"
-    store.read_pack(outcome_id)
     wt_reg = WorktreeRegistry(default_registry_path())
     sess_reg = SessionRegistry(default_sessions_path())
 
@@ -1161,6 +1187,8 @@ def _add_ref_parsers(sub: Any) -> None:
     p_refs.add_argument("--only", action="append", choices=("concept", "chat", "issue"), help="Ask only these owners")
     p_loose = sub.add_parser("unaligned", help="Chats and open GitHub issues that no step points at")
     p_loose.add_argument("--only", choices=("chat", "issue"), help="Look at chats alone or issues alone")
+    p_loose.add_argument("--with-linked", action="store_true",
+                         help="In JSON, also show active and waiting chat references in this tree")
 
 
 def _run_ref(store: OutcomeStore, args: argparse.Namespace) -> int:
@@ -1208,7 +1236,7 @@ def _run_refs(store: OutcomeStore, args: argparse.Namespace) -> int:
 
 
 def _run_unaligned(store: OutcomeStore, args: argparse.Namespace) -> int:
-    found = readers.unaligned(store, default_sessions_path(), args.only)
+    found = readers.unaligned(store, default_sessions_path(), args.only, with_linked=args.json and args.with_linked)
     if args.json:
         print(json.dumps(found, indent=2))
         return 0
@@ -1351,7 +1379,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_steer.add_argument("stance", choices=["note", "hypothesize", "steer", "split", "pause", "interrupt"])
     p_steer.add_argument("text", nargs="?", default="")
     p_steer.add_argument("--source", default="pc-plugin")
-    p_steer.add_argument("--answer", action="store_true", help="Also resolve the current question (steer only)")
+    p_steer.add_argument("--answer", action="store_true", help="Resolve the current question without lifting a pause (steer only)")
     p_steer.add_argument("--expected-revision", type=int, default=None)
 
     p_promote = sub.add_parser("promote", help="Update S&T fields or promote disposition")
@@ -1409,7 +1437,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_state.add_argument("id")
     p_state.add_argument("--stands", default=None, help="Where the work stands, for a reader who was not there")
     p_state.add_argument("--next", dest="next_step", default=None, help="The next action")
-    p_state.add_argument("--blocker", default=None, help="What it waits on")
+    p_state.add_argument("--blocker", default=None, help='Alone, update only the waiting reason; "" clears it')
+    p_state.add_argument("--expected-revision", type=int, default=None, help="Reject edits if the tree changed")
 
     p_take = sub.add_parser("take", help="Bring this computer to a step: its notes, its repositories and the recorded commit")
     p_take.add_argument("id")
@@ -1573,9 +1602,19 @@ def main(argv: Optional[List[str]] = None) -> int:
         except (OutcomeError, HydrationError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 1
+    folder = Path.cwd()
+    if args.cmd == "showing":
+        # Resolve the panel before looking up its title. The caller may have
+        # changed repositories, and two projects can have identically named steps.
+        panes = inspect_tern_panes()
+        if args.store is None:
+            nearest = step_showing(panes, (), args.pane_id.strip())
+            directory = panes.get(nearest["paneId"], {}).get("cwd")
+            if directory and Path(directory).is_absolute() and Path(directory).is_dir():
+                folder = Path(directory)
     if args.store is None:
         try:
-            args.store = str(store_for(Path.cwd()))
+            args.store = str(store_for(folder))
         except ProjectError as exc:
             if args.cmd not in _NEEDS_NO_TREE:
                 print(f"error: {exc}", file=sys.stderr)
@@ -1865,6 +1904,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.cmd == "launch":
             if args.on is not None:
                 return _launch_on(args, store)
+            if args.model is not None:
+                print("error: --model requires --on MACHINE", file=sys.stderr)
+                return 1
             mode = "new" if args.force_new else ("open" if args.open_existing else args.mode)
             return _launch_omp(
                 store,
@@ -1940,7 +1982,6 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.cmd == "adversarial":
             node = store.get_node(args.id)
             pack_path = store.root / "packs" / args.id / "general.md"
-            store.read_pack(args.id)
             if args.worker:
                 pane, session = args.worker
                 # Attached sessions need not have a CLI on PATH or run in this project.
@@ -2081,11 +2122,12 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0
 
         if args.cmd == "showing":
-            shown = step_showing(inspect_tern_panes(), store.list_nodes(include_archived=True), args.pane_id.strip())
+            shown = step_showing(panes, store.list_nodes(include_archived=True), args.pane_id.strip())
             steps = [{"id": n["id"], "title": n.get("title"), "status": n.get("status"), "stage": n.get("ohStage")}
                      for n in shown["steps"]]
             if args.json:
-                print(json.dumps({"where": shown["where"], "paneId": shown["paneId"], "steps": steps}))
+                print(json.dumps({"where": shown["where"], "paneId": shown["paneId"], "steps": steps,
+                                  "store": str(store.root.resolve()) if steps else None}))
                 return 0 if len(steps) == 1 else 1
             place = {"beside": "the Outcomes pane beside this agent", "window": "the Outcomes pane in this window",
                      "elsewhere": "an Outcomes pane in another window"}.get(shown["where"])

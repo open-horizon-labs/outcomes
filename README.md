@@ -44,7 +44,7 @@ To sketch ideas without starting them, ask the agent to propose a step:
 /outcomes Propose a Copy link button under the shared-link goal. Don’t build it yet.
 ```
 
-**Proposed** steps stay out of your progress count until you pick **Accept**, **For later**, or **No**. If a step ends up in the wrong place, ask the agent to move it; its sub-steps and notes go with it.
+**Proposed** steps show their strategy, tactic and recorded reasons above **Accept**, **For later**, and **No**. Use **Hide S&T** to skim a branch and **Show S&T** to read it again. Neither changes your decision. Only accepted steps count toward progress. If a step ends up in the wrong place, ask the agent to move it; its sub-steps and notes go with it.
 
 ## Work with agents
 ![The shared-link tree with an agent working on Restore filters from the URL: the step and its goal turn green, the agent’s name sits beside the step, and the row beneath holds Play, the stages, Update tree, Dissent, Review and Salvage.](docs/tern-agent.png)
@@ -59,7 +59,7 @@ Questions from nested steps surface at the top of the tree:
 
 ![The Restore filters step asks whether to swap an inverted price range or ignore both prices, while the header flags one pending decision.](docs/tern-decision.png)
 
-Click **Decide**, enter your answer, and save. The decision clears the blocker and goes straight into the context pack for future agents.
+**Decision needed** jumps to an unanswered question. **On hold** means work is waiting, not that you need to answer. Click **Decide**, enter your answer, and save. The answer goes into the context pack and clears the question. A paused step stays paused until you choose **Resume**.
 
 Inside `omp`, `outcome_tree` calls render inline as trees and step cards:
 
@@ -112,6 +112,8 @@ outcomes project pull
 
 **What a step points at.** `outcomes ref STEP_ID REF` records the chats working a step (`chat:CHAT_ID`), the GitHub issues it answers (`owner/repo#12`, the issue's address, or `#12`) and its wm³ concepts (`concept:KEY`). Only the reference is kept in the tree, and it is published with the step. `outcomes refs STEP_ID` asks Tether, wm³ and GitHub (through `gh`) what each says now, `outcomes refs --for REF` lists the steps that name one, and `outcomes unaligned` lists chats and open issues that no step points at. Nothing is written to GitHub.
 
+When the computer holding a linked Tether chat confirms it’s working or waiting for an answer, its name and **Working** or **Needs you** appear on the step. A chat link doesn’t add a second worker to the count. Open **Details** for the reference and its latest status.
+
 In the Outcomes pane, a step's **Details** show each reference with what its owner says now; one that could not be asked reads “not known”. **Serves no step**, at the foot of the tree, lists the chats on your Tether machines and the open issues of the steps' GitHub repositories that no step points at, each with a **Link** button for the step you are showing. It is work nothing on the tree asks for yet. Archived chats are left out, and chats appear only on a computer set up for Tether.
 
 **Another machine.** The tree travels with the repository: `outcomes project push` on one machine, `outcomes project init` on the other. Outcomes does not set machines up, and chats do not move between them. Work travels only when it is committed and pushed and the tree is pushed. Before you leave a step, commit and push its branch, say where it stands, and push the tree:
@@ -123,9 +125,38 @@ outcomes project push
 
 It tells you what the other machine would not get.
 
+To update only why a step is waiting, use `outcomes state STEP_ID --blocker "Waiting for the test device"`. This keeps the existing account of the work and its recorded commits, even on a machine without a checkout. Use `--blocker ""` once resolved. Clearing the reason does not resume a paused step.
+
 Where Tether joins your machines, choose the machine when you open the agent: **Open agent** starts one here, and **Choose agent or machine…** in the step's menu (the **···** button beside it) lists your other machines with what each says now (signed in, quota left, chats working), or why it cannot take the work. Choosing one starts a new agent there on the step; no chat moves. From a terminal that is `outcomes machines` and `outcomes launch STEP_ID --on MACHINE`. Nothing is sent until the step and its recorded commit are on the remote, and the tree is never pushed for you. Without Tether that menu has one row instead, **Other machines need Tether**, which opens what Tether adds and whom to ask for it; `outcomes machines` and `outcomes launch STEP_ID --on MACHINE` say the same.
 
 Without Tether, open an agent on the step on the other machine. Either way the machine first brings in the tree and the branch, clones the repository if it is missing, and checks out the recorded commit. If it cannot, it says why and opens nothing. `outcomes take STEP_ID` does the same without starting an agent, and `outcomes take STEP_ID --origin URL` works from any folder.
+
+Check `outcomes machines MACHINE --model PROVIDER/ID` without opening a chat.
+For that exact choice, use `outcomes launch STEP --on MACHINE --model PROVIDER/ID`.
+Outcomes asks Tether whether that machine can run the model, confirms the
+model in a new chat, then checks availability again before sending the step.
+A refusal can leave an
+empty chat. If delivery is uncertain, inspect the reported chat before retrying.
+Omit `--model` to use the machine's default.
+
+**A whole swarm.** Ask the coordinating agent to “continue this swarm on
+MACHINE”. It records each assignment on its step, checks that all the work
+can travel, and starts one coordinator through Tether. The new coordinator
+reads the child packs, checks out each assignment's code and confirms which
+work can resume and which must wait. A nested change such as pausing or
+reassigning a worker stops a remote launch until the branch agrees with the
+published tree. Publishing a pause doesn't lift it. Both machines check the
+requested step and its ancestors for holds and the step itself for unanswered
+questions. A held child stays visible in the coordinator's pack without
+stopping unrelated assignments. Before sending, the coordinator checks each
+active assignment’s recorded commits on the remote. Uncommitted changes or
+a different revision in its own checkout stop the handoff. A new assignment
+without a checkout or state of play can still start on the default branch.
+The receiving machine also checks for conflicting local changes before
+preparing code checkouts. A pack flags **No recorded commit** for
+each repository missing a revision on that step. Confirm the intended code:
+the remote default may not include local changes. A started chat alone isn't
+a completed handoff. [Whole-swarm checklist](omp-extension/skills/outcomes/SKILL.md#when-the-user-says-move-the-whole-swarm).
 
 ## Custom integrations
 

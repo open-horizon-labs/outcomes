@@ -189,6 +189,10 @@ def _chat(cid: str, chats: Chats, answered: Dict[str, bool], reason: str) -> Dic
     where = str(chat.get("peer") or member)
     if answered.get(where) is False:
         return _entry(ref, title=title, where=where, error=f"{where} did not answer, so what this chat is doing is not known.")
+    # A reachable peer can still be repeating a chat the actual holder no
+    # longer lists. A standalone Tether is indexed by its URL, not its name.
+    if member != where and not member.startswith(("http://", "https://")):
+        return _entry(ref, title=title, where=where, error=f"{where} did not confirm this chat.")
     if not chat.get("state"):
         return _entry(ref, title=title, where=where, error="Tether did not say what this chat is doing.")
     return _entry(ref, title=title, where=where, state=str(chat["state"]))
@@ -278,13 +282,15 @@ def read(refs: List[str]) -> List[Dict[str, Any]]:
     return [found.get(ref) or _entry(ref, error="This kind of reference is not known.") for ref in refs]
 
 
-def unaligned(store: OutcomeStore, sessions_path: Path, only: Optional[str] = None) -> Dict[str, Any]:
+def unaligned(store: OutcomeStore, sessions_path: Path, only: Optional[str] = None, *,
+              with_linked: bool = False) -> Dict[str, Any]:
     """The chats of the swarm and the open issues of the tree's repositories that no step points at.
 
     `coverage` says who was asked and who answered: a list is only complete where they did.
     `only` ("chat" or "issue") asks that owner alone and leaves the other list empty."""
     steps = store.list_nodes()
     pointed = {ref for step in steps for ref in step.get("refs") or []}
+    linked = {ref for ref in pointed if ref.startswith("chat:")} if with_linked else set()
     archived = {node["id"] for node in store.list_nodes(include_archived=True) if node.get("status") == "archived"}
     pointed.update(f"chat:{entry['tetherChatId']}"
                    for step, entries in SessionRegistry(sessions_path).all().items() if step not in archived
@@ -304,6 +310,21 @@ def unaligned(store: OutcomeStore, sessions_path: Path, only: Optional[str] = No
             "issues": [coverage for _, coverage in listed] + unread,
         },
     }
+    if with_linked:
+        # Project references, not local session history. Return no chat text,
+        # and never turn an old, archived or unconfirmed report into activity.
+        active = {}
+        for ref in sorted(linked):
+            cid = ref.removeprefix("chat:")
+            if cid not in chats:
+                continue
+            row, _ = chats[cid]
+            if row.get("archived") or row.get("kind") in _TETHER_OWN_KINDS:
+                continue
+            entry = _chat(cid, chats, answered, reason)
+            if entry.get("state") in ("working", "question"):
+                active[ref] = {"state": entry["state"], "where": entry["where"]}
+        found["linkedChats"] = active
     if ONLY_REACHABLE in reason:
         found["coverage"]["note"] = ONLY_REACHABLE
     return found

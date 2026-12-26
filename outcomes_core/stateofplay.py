@@ -23,9 +23,10 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, NamedTuple, Optional, Tuple
 
 from .copies import TREE_REF, address, is_checkout_of
+from .flow import open_blocker
 from .hydration import HydrationError, WorktreeRegistry, _ensure_worktree, default_host_id, recorded_work
-from .project import ProjectError, _repository, project_store, repository_id, share, start
-from .store import OutcomeStore, ValidationError, _scrub_secret_url, plain_name, utc_now
+from .project import ProjectError, _repository, project_store, repository_id, share, start, unpublished_steps
+from .store import OutcomeStore, ValidationError, _scrub_secret_url, plain_name, unrecorded_repos, utc_now
 
 try:  # POSIX; elsewhere two takes of one repository are not kept apart
     import fcntl
@@ -244,20 +245,57 @@ def _not_elsewhere(name: str, step_id: str, checkout: Path, branch: str, commit:
     return said
 
 
+def _save_state(store: OutcomeStore, node: Dict[str, Any], state: Dict[str, Any],
+                blocker: str, expected_revision: Optional[int]) -> Dict[str, Any]:
+    """Caller holds the store lock. Advance the same portable statement for either kind of edit."""
+    current = store._check_cas(expected_revision)
+    seq = (node.get("stateOfPlay") or {}).get("seq")
+    state.update(seq=(seq if isinstance(seq, int) else 0) + 1, at=utc_now())
+    if blocker:
+        state["blocker"] = blocker
+    else:
+        state.pop("blocker", None)
+    node["stateOfPlay"] = state
+    store._write_node(node["id"], node, f"outcome: state of play {node['id']}", current)
+    return state
+
+
+def set_blocker(store: OutcomeStore, step_id: str, blocker: str,
+                expected_revision: Optional[int] = None) -> Dict[str, Any]:
+    """Correct only the waiting reason, without recording the observer's checkouts."""
+    if blocker and not blocker.strip():
+        raise ValidationError('Supply a waiting reason, or use --blocker "" to clear it.')
+    with store.exclusive():
+        node = store.get_node(step_id)
+        state = node.get("stateOfPlay")
+        if not state:
+            raise ValidationError("Record --stands and --next before changing only the blocker.")
+        return _save_state(store, node, state, blocker.strip(), expected_revision)
+
+
 def record(store: OutcomeStore, step_id: str, *, stands: str, next_step: str, blocker: str = "",
-           registry: WorktreeRegistry, worktrees_root: Path) -> Tuple[Dict[str, Any], List[str]]:
+           registry: WorktreeRegistry, worktrees_root: Path,
+           expected_revision: Optional[int] = None) -> Tuple[Dict[str, Any], List[str]]:
     """Replace the step's state of play, filling `work` from this step's checkouts here.
     Returns it with what was recorded of each repository and what will not reach others."""
     stands, next_step, blocker = stands.strip(), next_step.strip(), blocker.strip()
     if not stands or not next_step:
         raise ValidationError("A state of play needs both where the work stands and what comes next.")
     node = store.get_node(step_id)
+    recorded = {row["repo"] for row in (node.get("stateOfPlay") or {}).get("work") or []
+                if row.get("repo") and row.get("commit")}
     work: List[Dict[str, str]] = []
     said: List[str] = []
     for repo in node.get("repos") or []:
         name = repo["name"]
         checkout = checkout_of(registry, worktrees_root, step_id, name)
+        if checkout and repo.get("origin") and not is_checkout_of(checkout, repo["origin"]):
+            raise ValidationError(f"{name}: the checkout does not match the step's repository. "
+                                  "Check its origin before recording the state of play.")
         commit = _rev(checkout, "HEAD") if checkout else ""
+        if not commit and name in recorded:
+            raise ValidationError(f"{name}: replacing the state of play here would lose its recorded commit. "
+                                  f"Run `outcomes take {step_id}` first or leave a note instead.")
         if not checkout:
             said.append(f"{name}: this step has no checkout of it here, so no code was recorded for it.")
         elif not commit:
@@ -270,14 +308,13 @@ def record(store: OutcomeStore, step_id: str, *, stands: str, next_step: str, bl
                         f"another computer puts outcome/{step_id} on it.")
             said += _not_elsewhere(name, step_id, checkout, branch, commit, repo)
     with store.exclusive():
-        node = store.get_node(step_id)
-        seq = (node.get("stateOfPlay") or {}).get("seq")
-        state: Dict[str, Any] = {"stands": stands, "next": next_step, "work": work,
-                                 "seq": (seq if isinstance(seq, int) else 0) + 1, "at": utc_now()}
-        if blocker:
-            state["blocker"] = blocker
-        node["stateOfPlay"] = state
-        store._write_node(step_id, node, f"outcome: state of play {step_id}", store.revision())
+        # Keep network I/O outside the lock, but don't overwrite another
+        # coordinator's decision or attach evidence to a changed assignment.
+        if store.get_node(step_id) != node:
+            raise ValidationError(f"Step {step_id} changed while checking its repositories. "
+                                  "Read its current context pack before recording again.")
+        state = _save_state(store, node, {"stands": stands, "next": next_step, "work": work},
+                            blocker, expected_revision)
     return state, said
 
 
@@ -651,11 +688,55 @@ def _take_repo(step: _Step, repo: Dict[str, Any]) -> Tuple[Dict[str, Any], List[
     return done(state, why)
 
 
-def not_on_remote(node: Dict[str, Any], *, registry: WorktreeRegistry, worktrees_root: Path, repos_root: Path,
-                  home: Optional[Path] = None) -> List[str]:
-    """A line for each commit the state of play names that another computer is not known
-    to be able to fetch."""
-    step = _Step(node["id"], node, registry, worktrees_root, repos_root, home or Path.home(), act=False, fetch=False)
+def _inactive_reason(step: Dict[str, Any]) -> str:
+    status = step.get("status", "active")
+    if status != "active":
+        return f"Step {step['id']} is {status}. Leave it and its assignments on hold."
+    disposition = step.get("disposition")
+    if disposition in ("candidate", "rejected", "deferred"):
+        return f"Step {step['id']} is {disposition}. It has not been selected for work."
+    return ""
+
+
+def handoff_hold(store: OutcomeStore, node: Dict[str, Any]) -> str:
+    """Publication alone is not permission to resume a step. A held child
+    belongs in the coordinator's pack, not in its list of reasons to stop."""
+    for step in [*store.ancestors(node["id"]), node]:
+        if reason := _inactive_reason(step):
+            return reason
+    # A coordinator can report a constraint on one lane without pausing the
+    # other lanes. Only the requested step's own question blocks its pickup.
+    if (node.get("stateOfPlay") or {}).get("blocker") or open_blocker(store, node["id"]):
+        return f"Step {node['id']} has an open blocker. Resolve it before resuming work."
+    return ""
+
+
+def not_on_remote(store: OutcomeStore, node: Dict[str, Any], *, registry: WorktreeRegistry,
+                  worktrees_root: Path, repos_root: Path) -> List[str]:
+    """Check the coordinator and each assignment that can resume, never a sibling tree."""
+    problems: List[str] = []
+    held = set()
+    # descendants_of visits parents first. A paused branch travels as context
+    # only; an active parent with a question can still have independent children.
+    for item in [node, *store.descendants_of(node["id"])]:
+        sid = item["id"]
+        if item.get("parentId") in held or _inactive_reason(item):
+            held.add(sid)
+            continue
+        if (item.get("stateOfPlay") or {}).get("blocker"):
+            continue
+        if sid != node["id"] and open_blocker(store, sid):
+            problems.append(f"Step {sid} has a local question the other computer cannot see. "
+                            "Resolve it or publish the hold before handing off.")
+            continue
+        step = _Step(sid, item, registry, worktrees_root, repos_root, Path.home(), act=False, fetch=False)
+        for problem in _source_problems(step):
+            problems.append(f"Step {sid}: {problem}" if sid != node["id"] else problem)
+    return problems
+
+
+def _source_problems(step: _Step) -> List[str]:
+    node = step.node
     said: List[str] = []
     for repo in node.get("repos") or []:
         name, url = repo["name"], str(repo.get("origin") or "")
@@ -664,10 +745,23 @@ def not_on_remote(node: Dict[str, Any], *, registry: WorktreeRegistry, worktrees
         except HydrationError as exc:
             said.append(str(exc))
             continue
+        source = checkout_of(step.registry, step.worktrees_root, step.step_id, name)
         if not commit:
+            # A new assignment can start from the default branch. A continuation
+            # must not silently start there instead of picking up existing work.
+            if source or node.get("stateOfPlay"):
+                said.append(f"{name}: no recorded commit. Record the intended revision with "
+                            f"`outcomes state {step.step_id}` before handing off.")
             continue
-        source = checkout_of(registry, worktrees_root, step.step_id, name)
-        if not source or (url and not is_checkout_of(source, url)):
+        if source:
+            if url and not is_checkout_of(source, url):
+                said.append(f"{name}: the step checkout does not match its repository.")
+                continue
+            if _dirty(source, repo) or _rev(source, "HEAD") != commit:
+                said.append(f"{name}: the step checkout has uncommitted changes or differs from "
+                            f"recorded commit {commit[:12]}. Reconcile it before handing off.")
+                continue
+        else:
             source = _base_checkout(step, repo)[0]
         if not source or not (source / ".git").exists():
             # Without a checkout only the tips of the remote's branches can be compared.
@@ -692,28 +786,27 @@ def not_on_remote(node: Dict[str, Any], *, registry: WorktreeRegistry, worktrees
     return said
 
 
-def bring_tree(store: OutcomeStore) -> Tuple[str, str]:
-    """Merge in what the remote has of the tree. Returns `current`, `unreachable` or
-    `local-only`, and what went wrong."""
+def bring_tree(store: OutcomeStore) -> Tuple[str, str, str]:
+    """Return status, error and the advertised tree to compare at handoff."""
     root = store.root
     # Only a repository's own tree is shared; the tree of a computer is not.
     if not (root / ".git").is_file() or not _has_origin(root):
-        return "local-only", ""
+        return "local-only", "", ""
     listed = _git(root, "ls-remote", "--refs", "origin", TREE_REF, "refs/heads/outcomes", timeout=_FETCH_SECONDS)
     if listed.returncode:
-        return "unreachable", f"The remote that shares these outcomes could not be reached, so they may be out of date ({_why(listed)})."
-    if not listed.stdout.strip():
-        return "local-only", ""
+        return "unreachable", f"The remote that shares these outcomes could not be reached, so they may be out of date ({_why(listed)}).", ""
+    tips = {ref: oid for oid, ref in (line.split("\t") for line in listed.stdout.splitlines())}
+    revision = tips.get(TREE_REF) or tips.get("refs/heads/outcomes")
+    if not revision:
+        return "local-only", "", ""
     try:
         share(root, push=False)
     except ProjectError as exc:
-        return "unreachable", f"What the remote has of these outcomes could not be brought in: {exc}"
-    return "current", ""
-
-
-def _published(store: OutcomeStore, step_id: str) -> bool:
-    return any(_git(store.root, "cat-file", "-e", f"{ref}:nodes/{step_id}.json").returncode == 0
-               for ref in ("refs/outcomes/remote", "refs/outcomes/remote-legacy"))
+        return "unreachable", f"What the remote has of these outcomes could not be brought in: {exc}", ""
+    # Never fall back to a cached ref from a previous publication.
+    if _git(root, "cat-file", "-e", f"{revision}:.revision").returncode:
+        return "unreachable", "The advertised Outcomes tree could not be verified. Check the project and try again.", ""
+    return "current", "", revision
 
 
 def _result(store: Optional[Path], tree: str, repos: List[Dict[str, Any]], folder: Optional[str],
@@ -734,9 +827,9 @@ def take(store: OutcomeStore, step_id: str, *, registry: WorktreeRegistry, workt
     with _budget():
         try:
             with _held(home, store.root):
-                tree, why = bring_tree(store)
+                tree, why, revision = bring_tree(store)
         except _Busy as exc:
-            tree, why = "unreachable", str(exc)
+            tree, why, revision = "unreachable", str(exc), ""
         try:
             node = store.get_node(step_id)
         except ValidationError as exc:
@@ -747,10 +840,20 @@ def take(store: OutcomeStore, step_id: str, *, registry: WorktreeRegistry, workt
         notes: List[str] = []
         if why:
             (problems if node.get("stateOfPlay") or shared else notes).append(why)
-        if shared and tree != "unreachable" and (tree == "local-only" or not _published(store, step_id)):
-            tree = "local-only"
-            problems.append("This step is only in the outcomes kept on this computer, so another one cannot get it. "
-                            "Run `outcomes project push` on the computer that wrote it.")
+        if shared:
+            if tree == "local-only" or (tree == "current" and
+                    _git(store.root, "cat-file", "-e", f"{revision}:nodes/{step_id}.json").returncode):
+                tree = "local-only"
+                problems.append("This step is only in the outcomes kept on this computer, so another one cannot get it. "
+                                "Run `outcomes project push` on the computer that wrote it.")
+            elif tree == "current":
+                for changed in unpublished_steps(store, step_id, revision):
+                    problems.append(f"Step {changed} differs here from the published assignment. "
+                                    "Reconcile its context pack before resuming work.")
+                if hold := handoff_hold(store, node):
+                    problems.append(hold)
+            if problems:
+                return _result(store.root, tree, [], None, problems), []
 
         step = _Step(step_id, node, registry, worktrees_root, repos_root, home, known, must_reach=shared)
         repos: List[Dict[str, Any]] = []
@@ -768,16 +871,20 @@ def take(store: OutcomeStore, step_id: str, *, registry: WorktreeRegistry, workt
             notes += more_notes
             if entry["path"] and (folder is None or repo.get("role") == "primary"):
                 folder = entry["path"]
-        return _result(store.root, tree, repos, folder, problems), notes
+        result = _result(store.root, tree, repos, folder, problems)
+        # repos[].commit can be the destination's HEAD, not a revision sent by the source.
+        if missing := unrecorded_repos(node):
+            result["unrecorded"] = missing
+        return result, notes
 
 
-def check(store: OutcomeStore, step_id: str, *, registry: WorktreeRegistry, worktrees_root: Path, repos_root: Path,
+def check(store: OutcomeStore, node: Dict[str, Any], *, registry: WorktreeRegistry, worktrees_root: Path, repos_root: Path,
           home: Optional[Path] = None, everything: bool = True, fetch: bool = True) -> List[str]:
     """What would be in the way of `take` right now, changing no file, branch or folder.
     With `fetch` the remotes are asked, which updates only what is known of them; without
     it, only what this computer already has is read. Without `everything`, repositories
     the step has no checkout of here are left out."""
-    node = store.get_node(step_id)
+    step_id = node["id"]
     home = home or Path.home()
     step = _Step(step_id, node, registry, worktrees_root, repos_root, home, act=False, fetch=fetch)
     problems: List[str] = []

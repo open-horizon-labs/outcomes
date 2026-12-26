@@ -41,8 +41,22 @@ answer enter rejected 'key Enter'
 # A real proposal choice still changes disposition rather than adding a note.
 export OUTCOMES_STORE="$sandbox/proposals"
 root=$(cli add 'Share a search' | jq -er .outcome.id)
-child=$(cli add 'Copy link' --parent "$root" --disposition candidate | jq -er .outcome.id)
+child=$(cli add 'Copy link' --parent "$root" --disposition candidate \
+    --strategy 'Share the current filters' --tactic 'Copy a URL' \
+    --necessity 'Recipients otherwise rebuild the query' --pa 'Links work in existing messages' \
+    --invalidation 'Private filters leak' | jq -er .outcome.id)
+cli sufficiency "$root" sharing "$child" --claim 'A link reopens the same search' --mode all_required >/dev/null
 run <<EOF
+expect-node ".oc-proposal .oc-reason-strategy"
+expect-node ".oc-proposal .oc-reason-need"
+expect-node ".oc-proposal .oc-reason-tactic"
+expect-node ".oc-proposal .oc-reason-why"
+expect-node ".oc-proposal .oc-reason-signal"
+expect-node ".oc-proposal .oc-reason-coverage"
+click .oc-reason-toggle
+expect-node .oc-reason-toggle[aria-expanded=false]
+click .oc-reason-toggle
+expect-node ".oc-proposal .oc-reason-why"
 expect-node .oc-pill-btn.oc-pill-ok
 click .oc-pill-btn.oc-pill-ok
 EOF

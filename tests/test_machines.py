@@ -43,6 +43,7 @@ class Member:
         self.name = name
         self.requests: List[Tuple[str, str]] = []
         self.posted: List[Tuple[Dict[str, str], Any]] = []
+        self.responses: Dict[str, Tuple[int, Any]] = {}
         self.starts: Tuple[int, Any] = (200, {"id": "0a1b2c3d4e5f", "peer": name})
         self.answers: Dict[str, Any] = {
             "/accounts": {"peer": name, **signed_in(anthropic="local", openai_codex="broker", minimax_code="missing")},
@@ -78,6 +79,9 @@ class Member:
                 body = self.rfile.read(int(self.headers["Content-Length"]))
                 sent = json.loads(body)
                 member.posted.append((dict(self.headers), sent))
+                if self.path in member.responses:
+                    self.reply(*member.responses[self.path])
+                    return
                 if member.makes_chat:  # titled the way Tether titles it
                     member.answers["/chats"] = {"chats": [{"id": "0a1b2c3d4e5f", "peer": member.name,
                                                            "title": " ".join(sent["text"].split())[:60]}]}
@@ -148,6 +152,20 @@ class Listing(unittest.TestCase):
         self.assertTrue(listed["laptop"]["here"])
         self.assertEqual(list(listed)[0], "laptop")
 
+    def test_gateway_does_not_borrow_a_local_allowance_or_claim_missing_login(self) -> None:
+        laptop = Member(self, "laptop")
+        worker = Member(self, "worker", answers={
+            "/accounts": {**signed_in(anthropic="missing", openai_codex="local"),
+                          "gatewayProviders": ["anthropic", "openai-codex", "stencil"]}})
+        swarm(laptop, worker)
+        result = self.ask(laptop)["worker"]
+        self.assertTrue(result["reachable"])
+        self.assertFalse(result["canTake"])
+        self.assertEqual(result["remaining"], {})
+        self.assertIn("gateway", result["reason"])
+        worker.answers["/accounts"]["gatewayProviders"] = ["anthropic", "stencil"]
+        self.assertEqual(self.ask(laptop)["worker"]["signedIn"], ["openai-codex"])
+
     def test_only_what_a_computer_said_counts_against_it(self) -> None:
         nobody = Member(self, "nobody", answers={"/accounts": signed_in(anthropic="missing", openai_codex="missing")})
         # Its allowances were not told: no window, and an error.
@@ -193,6 +211,19 @@ class Listing(unittest.TestCase):
                               capture_output=True, text=True, check=True)
         return done.stdout
 
+    def test_named_worker_missing_from_swarm_is_not_a_failed_probe(self) -> None:
+        laptop = Member(self, "laptop")
+        laptop.answers["/chats"] = {"chats": []}
+        with mock.patch.dict(os.environ, {"WMMM_TETHER": laptop.url}):
+            absent = machines.for_model(machines.machine("standalone"), "openai-codex/gpt-6.3-astra")
+            with mock.patch.object(machines.TetherClient, "listing", side_effect=machines.TetherError("timeout")):
+                unavailable = machines.machine("standalone")
+        self.assertFalse(absent["canTake"])
+        self.assertIn("not connected to this tether swarm", absent["reason"].lower())
+        self.assertFalse(unavailable["canTake"])
+        self.assertIn("on this computer did not answer", unavailable["reason"])
+        self.assertFalse(laptop.posted)
+
     def test_a_computer_that_is_off_is_listed_as_unreachable_rather_than_left_out(self) -> None:
         # `swarm` names only who is connected; who they keep copies with names the rest.
         laptop, server = Member(self, "laptop"), Member(self, "server")
@@ -202,7 +233,7 @@ class Listing(unittest.TestCase):
         listed = self.ask(laptop)
         self.assertEqual(list(listed), ["laptop", "attic", "server"])
         self.assertEqual((listed["attic"]["reachable"], listed["attic"]["canTake"], listed["attic"]["reason"]),
-                         (False, False, "Tether cannot reach it now."))
+                         (False, False, "Not connected to this Tether swarm."))
         # All the others off: the swarm has no other member to name, and that is not "no swarm".
         laptop.answers["/chats"] = {"chats": []}
         listed = self.ask(laptop)
@@ -306,8 +337,8 @@ class LaunchOn(unittest.TestCase):
         self.assertIn("DM Muness on LinkedIn", said["problems"][1])
         self.assertEqual(self.laptop.requests + self.server.requests, [])
 
-    def launch(self, on: str = "server") -> Tuple[int, Dict[str, Any]]:
-        res = self.one.run("--json", "launch", self.step, "--on", on, cwd=self.app, WMMM_TETHER=self.laptop.url)
+    def launch(self, on: str = "server", *args: str) -> Tuple[int, Dict[str, Any]]:
+        res = self.one.run("--json", "launch", self.step, "--on", on, *args, cwd=self.app, WMMM_TETHER=self.laptop.url)
         try:
             return res.returncode, json.loads(res.stdout)
         except ValueError:
@@ -336,6 +367,61 @@ class LaunchOn(unittest.TestCase):
         self.assertEqual(self.one.git(self.app, "ls-remote", "origin", "refs/outcomes/tree"), published)
         self.assert_nothing_sent()
 
+    def test_nested_hold_or_reassignment_stops_the_coordinator_but_not_an_unrelated_change(self) -> None:
+        def add(title, *args):
+            return json.loads(self.one.ok("--json", "add", title, *args, cwd=self.app))["outcome"]["id"]
+
+        build = add("Build", "--parent", self.step)
+        verify = add("Device check", "--parent", build)
+        other = add("Independent work")
+        self.leave()
+        self.one.ok("edit", other, "--status", "paused", cwd=self.app)
+        self.assertEqual(self.launch()[0], 0)
+        self.one.ok("edit", verify, "--status", "paused", cwd=self.app)
+        for parent in (build, other):
+            if parent == other:
+                self.one.ok("edit", verify, "--parent", other, "--status", "active", cwd=self.app)
+            code, said = self.launch()
+            self.assertEqual((code, said["started"], len(self.server.posted)), (3, False, 1), said)
+            self.assertIn(verify, " ".join(said["problems"]))
+
+    def test_published_holds_apply_down_the_branch_not_across_it(self) -> None:
+        parent = self.step
+        child = json.loads(self.one.ok("--json", "add", "Build", "--parent", parent,
+                                       cwd=self.app))["outcome"]["id"]
+        self.leave()
+        for field, value in (("--status", "paused"), ("--status", "needs_judgment"),
+                             ("--disposition", "deferred"), ("--disposition", "candidate"),
+                             ("--disposition", "rejected"), ("--status", "done")):
+            self.one.ok("edit", parent, "--status", "active", "--disposition", "provisional", cwd=self.app)
+            self.one.ok("edit", parent, field, value, cwd=self.app)
+            self.one.ok("project", "push", cwd=self.app)
+            for self.step in (parent, child):
+                code, said = self.launch()
+                self.assertEqual((code, said["started"], said["chat"]), (3, False, None), said)
+                self.assertIn(parent, " ".join(said["problems"]))
+                self.assertIn(value, " ".join(said["problems"]))
+        self.assert_nothing_sent()
+
+    def test_pause_while_selecting_the_model_leaves_the_chat_blank(self) -> None:
+        self.leave()
+        self.offer_model()
+        case = self
+
+        class PauseDuringSelection(dict):
+            def get(self, path, default=None):
+                if path.endswith("/models"):
+                    case.one.ok("edit", case.step, "--status", "paused", cwd=case.app)
+                return super().get(path, default)
+
+        self.server.answers = PauseDuringSelection(self.server.answers)
+        code, said = self.exact()
+        self.assertEqual((code, said["started"], said["chat"]), (3, False, "0a1b2c3d4e5f"), said)
+        self.assertIn("paused", " ".join(said["problems"]))
+        self.assertEqual([path for verb, path in self.server.requests if verb == "POST"],
+                         ["/chats", "/chats/0a1b2c3d4e5f/model"])
+        self.assertEqual(self.refs(), [])
+
     def test_a_commit_that_is_not_on_the_remote_sends_nothing_and_names_the_branch(self) -> None:
         commit = self.leave(push_branch=False)
         code, said = self.launch()
@@ -344,6 +430,58 @@ class LaunchOn(unittest.TestCase):
         self.assertIn(f"commit {commit[:12]} is not on the remote", said["problems"][0])
         self.assertIn(f"push origin {self.branch}", said["problems"][0])
         self.assert_nothing_sent()
+
+    def test_child_question_must_travel_as_a_hold_not_as_a_private_checkpoint(self) -> None:
+        child = json.loads(self.one.ok("--json", "add", "Trial", "--parent", self.step,
+                                       cwd=self.app))["outcome"]["id"]
+        self.leave()
+        self.one.ok("checkpoint", child, "--session-id", "trial", "--blocker", "Which private device?",
+                    cwd=self.app)
+        code, said = self.launch()
+        self.assertEqual((code, said["started"]), (3, False), said)
+        self.assertIn(child, " ".join(said["problems"]))
+        self.assertNotIn("private device", str(said))
+        self.assert_nothing_sent()
+        self.one.ok("state", child, "--stands", "Offline checks passed", "--next", "Device trial",
+                    "--blocker", "Awaiting device access", cwd=self.app)
+        self.one.ok("project", "push", cwd=self.app)
+        self.assertEqual(self.launch()[0], 0)
+        self.assertEqual(len(self.server.posted), 1)
+
+    def test_nested_sources_must_travel_unless_their_branch_is_held(self) -> None:
+        def add(title, parent, *args):
+            return json.loads(self.one.ok("--json", "add", title, "--parent", parent, *args,
+                                          cwd=self.app))["outcome"]["id"]
+
+        branch = add("Call", self.step)
+        child = add("Sound", branch, "--repo", f"app:{APP}")
+        self.one.ok("state", child, "--stands", "in progress", "--next", "listen", cwd=self.app)
+        self.leave()
+
+        def refused(reason):
+            code, said = self.launch()
+            self.assertEqual((code, said["started"]), (3, False), said)
+            self.assertIn(child, " ".join(said["problems"]))
+            self.assertIn(reason, " ".join(said["problems"]))
+            self.assert_nothing_sent()
+
+        refused("no recorded commit")
+        code, taken = self.one.take(child, cwd=self.app)
+        self.assertEqual(code, 0, taken)
+        work = Path(taken["folder"])
+        commit = self.one.commit(work, "new sound")
+        self.one.ok("state", child, "--stands", "ready", "--next", "listen", cwd=self.app)
+        self.one.ok("project", "push", cwd=self.app)
+        refused(f"commit {commit[:12]} is not on the remote")
+        self.one.git(work, "push", "-q", "origin", f"outcome/{child}")
+        (work / "local-input").write_text("unfinished")
+        refused("uncommitted")
+        self.one.commit(work, "even newer sound")
+        refused("differs from recorded commit")
+        self.one.ok("edit", branch, "--status", "paused", cwd=self.app)
+        self.one.ok("project", "push", cwd=self.app)
+        self.assertEqual(self.launch()[0], 0)
+        self.assertEqual(len(self.server.posted), 1)
 
     def test_a_computer_that_cannot_take_it_is_not_sent_the_step(self) -> None:
         self.leave()
@@ -355,6 +493,116 @@ class LaunchOn(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertIn("no computer called attic. It lists laptop, server", said["problems"][0])
         self.assertEqual((self.server.posted, self.laptop.posted, self.refs()), ([], [], []))
+
+    def exact(self) -> Tuple[int, Dict[str, Any]]:
+        return self.launch("server", "--model", "openai-codex/gpt-6.3-astra")
+
+    def offer_model(self) -> None:
+        self.laptop.responses["/fleet/choose"] = (200, {"route": {
+            "host": "server", "target": "agent", "provider": "openai-codex", "model": "gpt-6.3-astra"}})
+        chat = {"peer": "server", "id": "0a1b2c3d4e5f", "runtime": "omp", "kind": "blank"}
+        self.server.responses["/chats"] = (200, chat)
+        self.server.responses["/chats/0a1b2c3d4e5f/model"] = (200, {**chat, "model": "GPT-6.3 Astra"})
+        self.server.answers["/chats/0a1b2c3d4e5f/models"] = {"rows": [
+            {"provider": "openai-codex", "id": "gpt-6.3-astra", "current": True}]}
+        self.server.responses["/chats/0a1b2c3d4e5f/say"] = (200, chat)
+
+    def test_preflight_checks_exact_named_machine_without_posting_to_it_or_caching_the_answer(self) -> None:
+        self.offer_model()
+
+        def preview(*args: str) -> Dict[str, Any]:
+            res = self.one.run("--json", "machines", "server", *args, cwd=self.app, WMMM_TETHER=self.laptop.url)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            item, = json.loads(res.stdout)
+            return item
+
+        choice = ("--model", "openai-codex/gpt-6.3-astra")
+        accepted = preview(*choice)
+        self.assertEqual((accepted["model"], accepted["canTake"]), (choice[1], True))
+        for refusal in ("quota_stale", "quota_unknown"):
+            self.laptop.responses["/fleet/choose"] = (200, {"route": None, "refusals": {"server": refusal}})
+            declined = preview(*choice)
+            self.assertFalse(declined["canTake"])
+            self.assertIn(refusal, declined["reason"])
+        self.assertTrue(preview()["canTake"])
+        self.assertFalse(preview("--model", "default")["canTake"])
+        self.assertEqual(len(self.laptop.posted), 3)
+        self.assertFalse(self.server.posted)
+
+    def test_explicit_model_sends_one_marked_prompt_only_after_current_model_confirmation(self) -> None:
+        self.leave()
+        self.offer_model()
+        code, said = self.exact()
+        self.assertEqual((code, said["started"], self.refs()), (0, True, ["chat:0a1b2c3d4e5f"]), said)
+        self.assertEqual([body for _, body in self.laptop.posted], [{
+            "target": "agent", "provider": "openai-codex", "model": "gpt-6.3-astra", "constraints": {"hosts": ["server"]}}] * 2)
+        self.assertEqual([body for _, body in self.server.posted], [
+            {"kind": "blank", "runtime": "omp"}, {"provider": "openai-codex", "id": "gpt-6.3-astra"},
+            {"text": f"Filters restore: {machines.TAKE_UP}\n[outcome:{self.step} {APP}]"}])
+
+    def test_expired_route_during_selection_keeps_confirmed_chat_blank(self) -> None:
+        self.leave()
+        self.offer_model()
+        case = self
+
+        class ExpireDuringSelection(dict):
+            def get(self, path, default=None):
+                if path.endswith("/models"):
+                    case.laptop.responses["/fleet/choose"] = (200, {
+                        "route": None, "refusals": {"server": "quota_stale"}})
+                return super().get(path, default)
+
+        self.server.answers = ExpireDuringSelection(self.server.answers)
+        code, said = self.exact()
+        self.assertEqual((code, said["started"], said["chat"]), (3, False, "0a1b2c3d4e5f"), said)
+        self.assertIn("quota_stale", " ".join(said["problems"]))
+        self.assertFalse(any("text" in body for _, body in self.server.posted))
+        self.assertFalse(self.refs())
+
+    def test_wrong_or_unavailable_placement_never_creates_a_chat(self) -> None:
+        self.leave()
+        self.offer_model()
+        route = self.laptop.responses["/fleet/choose"][1]["route"]
+        for reply in ({"route": None, "refusals": {"server": "quota_stale"}},
+                      {"route": {**route, "model": "other"}}, {"route": {**route, "host": "other"}},
+                      {"route": {**route, "provider": "other"}}, {}):
+            self.laptop.responses["/fleet/choose"] = (200, reply)
+            code, said = self.exact()
+            self.assertEqual((code, said["started"], self.server.posted), (3, False, []), said)
+        self.laptop.responses["/fleet/choose"] = (404, {"error": "not supported"})
+        self.assertEqual(self.exact()[0], 3)
+        self.assertFalse(self.server.posted)
+
+    def test_local_changes_block_even_the_placement_query(self) -> None:
+        self.leave()
+        self.offer_model()
+        self.one.ok("edit", self.step, "--status", "paused", cwd=self.app)
+        self.assertEqual(self.exact()[0], 3)
+        self.assert_nothing_sent()
+
+    def test_existing_chat_wrong_peer_or_different_current_model_never_get_the_step(self) -> None:
+        self.leave()
+        self.offer_model()
+        self.server.answers["/chats"] = {"chats": [{"id": "0a1b2c3d4e5f", "peer": "server"}]}
+        self.assertEqual(self.exact()[0], 3)
+        self.server.answers["/chats"] = {"chats": []}
+        self.server.responses["/chats"][1]["peer"] = "different"
+        self.assertEqual(self.exact()[0], 3)
+        self.assertEqual(len(self.server.posted), 2)
+        self.offer_model()
+        self.server.answers["/chats/0a1b2c3d4e5f/models"]["rows"][0]["id"] = "different"
+        self.assertEqual(self.exact()[0], 3)
+        self.assertFalse(any("text" in body for _, body in self.server.posted))
+        self.assertFalse(self.refs())
+
+    def test_unknown_exact_send_keeps_chat_id_and_does_not_retry(self) -> None:
+        self.leave()
+        self.offer_model()
+        self.server.responses["/chats/0a1b2c3d4e5f/say"] = (500, {})
+        code, said = self.exact()
+        self.assertEqual((code, said["started"], said["chat"]), (3, None, "0a1b2c3d4e5f"), said)
+        self.assertEqual(sum("text" in body for _, body in self.server.posted), 1)
+        self.assertFalse(self.refs())
 
     def test_a_good_start_posts_once_to_that_computer_and_points_the_step_at_the_chat(self) -> None:
         self.leave()

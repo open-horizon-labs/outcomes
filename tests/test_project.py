@@ -151,6 +151,27 @@ class ProjectStoreTests(unittest.TestCase):
         tool = Path(__file__).resolve().parent.parent / "cli" / "outcomes.py"
         return subprocess.run([sys.executable, str(tool), *args], cwd=folder, env=env, capture_output=True, text=True)
 
+    def test_showing_resolves_the_panel_project_not_the_callers_identically_named_step(self) -> None:
+        self.assertEqual(self.cli(self.repo, "project", "init").returncode, 0)
+        tree = project_store(self.repo)
+        other = self.home / ".outcomes" / "store"
+        title = "Verify live work"
+        target = OutcomeStore(tree).create_outcome(title)["outcome"]
+        twin = OutcomeStore(other).create_outcome(title)["outcome"]
+        inspector = self.root / "tern"
+        payload = {"panes": [{"pane": 1, "program": "omp", "cwd": str(self.root)},
+                             {"pane": 2, "program": "outcomes.tree", "cwd": str(self.repo),
+                              "title": f"Outcomes · {title}"}],
+                   "sessions": [{"id": "local", "tabs": [{"number": 1, "blocks": [{"id": 1}, {"id": 2}]}]}]}
+        inspector.write_text("#!/bin/sh\ncat <<'EOF'\n" + json.dumps(payload) + "\nEOF\n")
+        inspector.chmod(0o700)
+        for flags, expected, path in [((), target, tree), (("--store", str(other)), twin, other)]:
+            result = self.cli(self.root, *flags, "--json", "showing", "1", TERN_BIN=str(inspector), TERN_WINDOW_KEY="")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            shown = json.loads(result.stdout)
+            self.assertEqual(shown["store"], str(path.resolve()))
+            self.assertEqual([step["id"] for step in shown["steps"]], [expected["id"]])
+
     def test_a_deleted_checkout_gets_its_unpublished_steps_back(self) -> None:
         self.assertEqual(self.cli(self.repo, "project", "init").returncode, 0)
         self.assertEqual(self.cli(self.repo, "add", "Never pushed").returncode, 0)

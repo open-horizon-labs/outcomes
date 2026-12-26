@@ -422,7 +422,7 @@ if tern.carly then
 
 	tern.carly.export("steer", {
 		sig = "(id: string, text: string, stance?: string, answer?: boolean) -> table",
-		doc = "Record a decision, note, pause, or hypothesis on a step (stance defaults to 'steer'; set answer=true to answer a pending decision).",
+		doc = "Record a decision, note, pause, or hypothesis on a step. Plain steer resumes a paused step; set answer=true to answer a question without lifting a pause.",
 	}, function(id, text, stance, answer, cx, call)
 		if type(id) ~= "string" or id == "" then
 			error("steer requires a non-empty step id")

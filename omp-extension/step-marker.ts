@@ -14,6 +14,7 @@ export interface StepMarker {
 export interface Taken {
 	folder: string | null;
 	repos: Array<{ name: string; path: string | null }>;
+	unrecorded?: string[];
 }
 
 /** Only a last line that is nothing but the mark counts: one quoted, or followed by text, starts nothing. */
@@ -42,5 +43,8 @@ export function takenText(step: string, taken: Taken, pack: string): string {
 		? `Work in ${taken.folder}: this computer's checkout for step ${step}. This session started somewhere else, so go there for every command and file.`
 		: `Step ${step} names no repository, so there is no folder of its own to work in.`;
 	const also = others.length ? `\nThe step's other repositories here: ${others.join(", ")}.` : "";
-	return `${where}${also}\n${pack}`;
+	const hold = taken.unrecorded?.length
+		? `\nNo source revision for ${taken.unrecorded.join(", ")}. Report these gaps before resuming existing work. A local checkout is not evidence of transfer.`
+		: "";
+	return `${where}${also}${hold}\n${pack}`;
 }

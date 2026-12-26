@@ -1038,12 +1038,14 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 			const why = res.stderr.replace(/^error:\s*/, "") || "`outcomes take` did not answer.";
 			return refusalText(step, taken?.problems.length ? taken.problems : [why]);
 		}
+		const pack = packMessage(step, taken.store);
+		if (!pack) return refusalText(step, ["Could not read a fresh context pack from the receiving project."]);
 		useStore(taken.store);
 		bindSession(step, ctx);
 		packSentFor = step;
 		// The widget can wait; the answer cannot.
 		setTimeout(updateWidget, 0, ctx);
-		return takenText(step, taken, packMessage(step));
+		return takenText(step, taken, pack);
 	}
 
 	pi.on("session_switch", async (event, ctx) => {
@@ -1071,7 +1073,14 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 			const deadline = Date.now() + HOOK_BUDGET_MS;
 			hookDeadline = deadline;
 			try {
-				if (marker && !taking.step && !resolveOutcomeForCwd(ctx.cwd)) {
+				if (marker && !taking.step) {
+					const bound = resolveOutcomeForCwd(ctx.cwd);
+					if (bound) {
+						const content = refusalText(marker.step, [
+							`This session is already bound to ${bound}. The incoming project and revision were not verified.`,
+						]);
+						return { message: { customType: "outcome-context-pack", content, display: false } };
+					}
 					const args = [cliPath, "--json", "take", marker.step, "--origin", marker.origin];
 					taking.start(
 						marker.step,
@@ -1168,14 +1177,18 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		const end = event as { lastAssistantText?: string; messages?: Array<{
 			role: string; stopReason?: string; content?: Array<{ type: string; text?: string }>;
 		}> };
-		const last = end.messages?.at(-1);
-		const reply = end.lastAssistantText || (last?.role === "assistant" && Array.isArray(last.content)
+		const last = end.messages?.findLast(message => message.role === "assistant");
+		if (last?.stopReason === "error" || last?.stopReason === "aborted") {
+			finishAcknowledgement(ctx, false);
+			updateWidget(ctx);
+			return;
+		}
+		const reply = end.lastAssistantText || (last && Array.isArray(last.content)
 			? last.content.filter(c => c.type === "text").map(c => c.text).join("") : "");
 		if (acknowledging) {
 			// A claim is not an answer. Never let the acknowledgement mark a stage,
 			// checkpoint unrelated work or advance autopilot.
-			const answered = acknowledging.sid === sid && Boolean(reply.trim()) &&
-				last?.stopReason !== "error" && last?.stopReason !== "aborted";
+			const answered = acknowledging.sid === sid && Boolean(reply.trim());
 			finishAcknowledgement(ctx, answered);
 			deliverDue(ctx, false);
 			updateWidget(ctx);

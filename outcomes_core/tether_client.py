@@ -128,20 +128,25 @@ class TetherClient:
 
         A failure's message finishes a sentence that begins with the computer's name, and
         says whether a chat may have been started."""
-        body = json.dumps({"kind": "blank", "text": text, "runtime": "omp"}).encode("utf-8")
-        req = urllib.request.Request(f"{self.base_url}/chats", data=body,
+        return self.post_json("/chats", {"kind": "blank", "text": text, "runtime": "omp"})
+
+    def post_json(self, path: str, data: Dict[str, Any]) -> Dict[str, Any]:
+        """One request only. The caller knows which operation could have sent work."""
+        req = urllib.request.Request(f"{self.base_url}{path}", data=json.dumps(data).encode("utf-8"),
                                      headers={"Accept": "application/json", "Content-Type": "application/json"})
-        unknown = "did not say whether it started a chat"
+        action = "start a chat" if path == "/chats" else f"process POST {path}"
+        unknown = ("did not say whether it started a chat" if path == "/chats"
+                   else f"did not confirm POST {path}")
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 reply = json.loads(resp.read().decode("utf-8", errors="replace"))
         except urllib.error.HTTPError as exc:
             said = exc.read().decode("utf-8", errors="replace").strip() or exc.reason
             if 400 <= exc.code < 500:
-                raise TetherError(f"refused to start a chat (HTTP {exc.code}: {said}).") from exc
+                raise TetherError(f"refused to {action} (HTTP {exc.code}: {said}).") from exc
             raise TetherError(f"{unknown} (HTTP {exc.code}: {said}).", started=None) from exc
         except urllib.error.URLError as exc:  # raised only when the request did not get there
-            raise TetherError(f"could not be reached, so no chat was started ({exc.reason}).") from exc
+            raise TetherError(f"could not be reached for POST {path} ({exc.reason}).") from exc
         except (OSError, ValueError, http.client.HTTPException) as exc:
             raise TetherError(f"{unknown} ({exc}).", started=None) from exc
         if not isinstance(reply, dict):

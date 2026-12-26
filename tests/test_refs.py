@@ -284,6 +284,30 @@ class Reading(Case):
         self.assertEqual((entry["state"], entry["where"], entry["title"]), ("question", "there", "Chat aaaaaaaaaaaa"))
         self.assertEqual([s["id"] for s in self.cli("refs", "--for", "chat:aaaaaaaaaaaa")["steps"]], [step])
 
+    def test_live_badges_require_the_chat_holder_not_a_peers_stale_listing(self) -> None:
+        other, port = serve(self)
+        stale = chat("aaaaaaaaaaaa", "there")
+        self.tether.listing = {
+            "chats": [stale],
+            "swarm": [{"name": "here", "address": "127.0.0.1", "port": self.port},
+                      {"name": "there", "address": "127.0.0.1", "port": port}],
+        }
+        other.listing = {"chats": []}
+        step = self.step("Return")
+        refs.add(self.store, step, ["chat:aaaaaaaaaaaa"])
+
+        def badges():
+            return self.cli("unaligned", "--only", "chat", "--with-linked")["linkedChats"]
+
+        self.assertNotIn("state", self.read(step)["chat:aaaaaaaaaaaa"])
+        self.assertEqual(badges(), {})
+        for state in ("question", "working"):
+            other.listing = {"chats": [{**stale, "state": state}]}
+            self.assertEqual(badges(), {"chat:aaaaaaaaaaaa": {"where": "there", "state": state}})
+        for change in ({"state": "ended"}, {"copied": 123}, {"archived": 123}, {"kind": "watch"}):
+            other.listing = {"chats": [{**stale, **change}]}
+            self.assertEqual(badges(), {})
+
     def test_a_tether_that_does_not_answer_gives_no_state(self) -> None:
         step = self.step("Sleep")
         self.cli("ref", step, "chat:aaaaaaaaaaaa")

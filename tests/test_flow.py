@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Dict
 from unittest.mock import patch
 
-from outcomes_core import ConflictError, OutcomeStore, ValidationError, WorktreeRegistry, flow
+from outcomes_core import ConflictError, OutcomeStore, ValidationError, WorktreeRegistry, flow, stateofplay
 from outcomes_core.hydration import dirty_worktrees_for_outcome
 
 from tests.test_outcomes import _init_git_repo
@@ -328,6 +328,23 @@ class FlowTests(unittest.TestCase):
             self.assertFalse(flow.due(self.store, self.step, taken_by="agent")["due"])
         self.assertEqual(flow.play(self.store, self.step, pane_id="p", session_id="agent")["stage"], "problem-statement")
 
+    def test_autopilot_waits_for_a_replacement_state_without_local_checkpoints(self) -> None:
+        registry = WorktreeRegistry(self.root / "worktrees.json")
+        stateofplay.record(self.store, self.step, stands="Routes proposed", next_step="Build the route",
+                           blocker="Which route?", registry=registry, worktrees_root=self.root)
+        with self.assertRaisesRegex(ValidationError, "Which route"):
+            flow.play(self.store, self.step, pane_id="p", session_id="s")
+
+        self.start_autopilot("aim")  # Manual Next still works.
+        self.store.set_oh_stage(self.step, "problem-space")
+        waiting = flow.due(self.store, self.step, turn_end=True, taken_by="agent")
+        self.assertEqual(waiting["waiting"], "Waiting for you: Which route?")
+
+        stateofplay.record(self.store, self.step, stands="Route chosen", next_step="Build the route",
+                           registry=registry, worktrees_root=self.root)
+        scheduled = flow.due(self.store, self.step, turn_end=True, taken_by="agent")
+        self.assertEqual(scheduled["stage"], "problem-statement")
+
     def test_a_new_blocker_stops_pickup_and_manual_choice_replaces_countdown(self) -> None:
         self.start_autopilot("aim")
         self.store.set_oh_stage(self.step, "problem-space")
@@ -376,6 +393,20 @@ class FlowTests(unittest.TestCase):
         with self.assertRaises(ConflictError):
             self.store.capture_or_steer(self.step, "steer", "Keep it", answer=True, expected_revision=rev)
         self.assertEqual(flow.open_blocker(self.store, self.step), "How long?")
+
+    def test_answer_does_not_resume_a_paused_assignment(self) -> None:
+        self.start_autopilot("aim")
+        self.store.set_oh_stage(self.step, "problem-space")
+        self.store.capture_or_steer(self.step, "pause", "Wait for Monday")
+        self.checkpoint("Which route?")
+        self.store.capture_or_steer(self.step, "steer", "Use SSH", answer=True)
+        self.assertEqual(flow.open_blocker(self.store, self.step), "")
+        self.assertEqual(self.node()["status"], "paused")
+        waiting = flow.due(self.store, self.step, turn_end=True, taken_by="agent")
+        self.assertFalse(waiting["due"])
+        self.assertEqual(waiting["waiting"], "The step is paused.")
+        self.store.capture_or_steer(self.step, "steer", "Resume now")
+        self.assertEqual(self.node()["status"], "active")
 
     def test_d_when_the_next_stage_is_ship_it_stops_and_never_sends_ship(self) -> None:
         self.start_autopilot("solution-space")  # asked for execute

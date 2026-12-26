@@ -317,14 +317,31 @@ def _step_content(path: str, content: bytes) -> Dict[str, Any]:
     return step
 
 
-def step_is_published(store_dir: Path, step_id: str) -> bool:
-    """Whether the remote, as last fetched, has the step's content as it is here."""
-    path = f"nodes/{step_id}.json"
-    for ref in (_REMOTE_REF, _REMOTE_REF + "-legacy"):
-        theirs = _blob(store_dir, ref, path)
-        if theirs is not None:
-            return _step_content(path, theirs) == _step_content(path, (store_dir / path).read_bytes())
-    return False
+def unpublished_steps(store: OutcomeStore, step_id: str, revision: str) -> Dict[str, str]:
+    """Public differences in the assignment's lineage or anywhere under it.
+
+    A child can have moved *out* of the local branch, so walking local children
+    alone misses a worker the other computer would still see.
+    """
+    root = store.root
+    branch = {step_id}
+    branch.update(n["id"] for n in store.descendants_of(step_id, include_archived=True))
+    scope = branch.union(n["id"] for n in store.ancestors(step_id))
+    changed = _git(root, "diff", "--no-renames", "--name-only", "-z", revision, "--", "nodes/")
+    missing = {}
+    for path in changed.split("\0"):
+        if not path.endswith(".json"):
+            continue
+        name = Path(path).stem
+        before = _blob(root, revision, path)
+        published = _step_content(path, before) if before is not None else {}
+        if name not in scope and published.get("parentId") not in branch:
+            continue
+        local = root / path
+        current = _step_content(path, local.read_bytes()) if local.is_file() else {}
+        if published != current:
+            missing[name] = current.get("title") or published.get("title") or name
+    return missing
 
 
 def preview(store_dir: Path, *, remote: str = "origin") -> str:

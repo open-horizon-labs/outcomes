@@ -89,6 +89,8 @@ def _autopilot_stop(node: Dict[str, Any], blocker: str) -> str:
         return "The step is paused."
     if status in ("blocked", "needs_judgment"):
         return "The step needs your decision."
+    # Checkpoints stay local. An empty one doesn't clear a published question.
+    blocker = blocker or (node.get("stateOfPlay") or {}).get("blocker")
     if blocker:
         return f"Waiting for you: {blocker}"
     return ""

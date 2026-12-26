@@ -18,6 +18,7 @@ local model: any = nil
 -- Local UI state (ephemeral, stays crisp across model refreshes)
 local st = {
 	detailsOpen = false,
+	reasoningHidden = {} :: { [string]: boolean },
 	looseOpen = false,
 	composer = nil :: { mode: string, targetId: string, title: string, draft: string }?,
 	pendingMenuNode = nil :: any,
@@ -144,6 +145,8 @@ local function statusChipInfo(n: any): (string?, string?)
 		return "Blocked", "bad"
 	elseif n.needsAttention then
 		return "Decision needed", "warn"
+	elseif n.onHold then
+		return "Waiting", "warn"
 	end
 	return nil, nil
 end
@@ -229,13 +232,13 @@ local function renderSessionChecks(parent: any, own: { any }, below: { any }?, s
 	end
 end
 
-local function renderWorker(parent: any, worker: any, name: string, duplicate: boolean)
-	local state = if worker.working then "Working" else "Open"
+local function renderWorker(parent: any, worker: any, name: string, duplicate: boolean, below: boolean)
+	local state = if worker.working == true then "Working" elseif worker.working == false then "Idle" else "Activity unknown"
 	local location = if worker.windowKey == "" then "" else " · Window " .. worker.windowKey
 	local qualified = if duplicate then name .. " · Tab " .. tostring(worker.tab or worker.paneId) .. location else name
 	local hint = qualified .. " · " .. state .. " on " .. worker.stepTitle
 	local btn = kit.el(parent, "worker-" .. worker.paneId, "button", {
-		class = "oc-pill-btn oc-worker " .. (if worker.working then "oc-pill-ok" else "oc-pill-muted"),
+		class = "oc-pill-btn oc-worker " .. (if worker.working == true then "oc-pill-ok" else "oc-pill-muted"),
 		title = hint,
 		["aria-label"] = "Jump to " .. hint,
 		on = {
@@ -245,10 +248,16 @@ local function renderWorker(parent: any, worker: any, name: string, duplicate: b
 		},
 	})
 	kit.el(btn, "t", "span", { class = "oc-worker-name", text = qualified })
+	if below then
+		kit.el(btn, "step", "span", { class = "oc-worker-name", text = " · " .. worker.stepTitle })
+	end
+	kit.el(btn, "activity", "span", { class = "oc-worker-state", text = " · " .. state })
 	kit.el(btn, "i", "span", { class = "oc-worker-icon", svg = SVG_ARROW_R })
 end
 
-local function renderWorkers(parent: any, own: { any }, below: { any }?, helpers: { any }, remote: { any }, remoteBelow: { any }?)
+local function renderWorkers(parent: any, n: any, inline: boolean)
+	local own, below = n.workers, if inline then n.workersBelow else nil
+	local remote, remoteBelow = n.remote, if inline then n.remoteBelow else nil
 	local pills = kit.el(parent, "workers", "div", { class = "oc-workers" })
 	local counts: { [string]: number } = {}
 	for _, group in { own, below } do
@@ -260,7 +269,7 @@ local function renderWorkers(parent: any, own: { any }, below: { any }?, helpers
 	for _, group in { own, below } do
 		for _, w in group do
 			local name = workerName(w)
-			renderWorker(pills, w, name, counts[name] > 1)
+			renderWorker(pills, w, name, counts[name] > 1, group == below)
 		end
 	end
 	-- Observations are text, not jump targets. Keep the machine visible even
@@ -290,18 +299,33 @@ local function renderWorkers(parent: any, own: { any }, below: { any }?, helpers
 			if group == remoteBelow then
 				kit.el(pill, "step", "span", { class = "oc-worker-name", text = " · " .. w.stepTitle })
 			end
-			if w.unknown then kit.el(pill, "unknown", "span", { text = " · ?" }) end
+			kit.el(pill, "activity", "span", { class = "oc-worker-state", text = " · " .. activity })
+		end
+	end
+	for _, group in { n.linked, if inline then n.linkedBelow else nil } do
+		for _, chat in group do
+			local waiting = chat.state == "question"
+			local text = "Tether · " .. chat.where .. (if waiting then " · Needs you" else " · Working")
+			if group == n.linkedBelow then text ..= " · " .. chat.stepTitle end
+			kit.el(pills, "chat-" .. sk(chat.run), "span", {
+				class = "oc-pill oc-linked-chat oc-remote " .. (if waiting then "oc-pill-warn" else "oc-pill-ok"),
+				text = text,
+				title = text .. " · " .. chat.ref .. " · See the step’s Details.",
+			})
 		end
 	end
 	-- A helper can be focused inside omp, but it is not a Tern pane or a target
 	-- for assignment, stage requests or review commands.
-	for _, helper in helpers do
-		local text = (if helper.working then "Building: " else "Unconfirmed: ") .. helper.name
-		kit.el(pills, "helper-" .. helper.run, "span", {
-			class = "oc-pill oc-worker oc-helper " .. (if helper.working then "oc-pill-ok" else "oc-pill-warn"),
-			text = text,
-			title = text .. " · Select the helper in the parent agent’s omp Agent Hub (Ctrl+S).",
-		})
+	for _, group in { n.helpers, if inline then n.helpersBelow else nil } do
+		for _, helper in group do
+			local text = (if helper.working then "Building: " else "Unconfirmed: ") .. helper.name
+			if group == n.helpersBelow then text ..= " · " .. helper.stepTitle end
+			kit.el(pills, "helper-" .. sk(helper.run), "span", {
+				class = "oc-pill oc-worker oc-helper " .. (if helper.working then "oc-pill-ok" else "oc-pill-warn"),
+				text = text,
+				title = text .. " · Select the helper in the parent agent’s omp Agent Hub (Ctrl+S).",
+			})
+		end
 	end
 end
 
@@ -777,8 +801,11 @@ local function buildMapCanvas(mapRoots: { any }, focusedId: string, hoverId: str
 		-- Stage label (top-left beside dot)
 		local metaText = if isProposed(n) then "Proposed"
 			elseif n.disposition == "rejected" and not n.isDone then "Not chosen"
-			elseif isAttn then "Decision"
 			elseif n.isDone then "Done"
+			elseif n.status == "paused" then "Paused"
+			elseif n.status == "blocked" then "Blocked"
+			elseif isAttn then "Decision"
+			elseif n.onHold then "Waiting"
 			else (n.stageLabel or "Aim")
 		local metaInk = if isAttn or isProposed(n) then "--warn"
 			elseif n.isDone then "--ok"
@@ -796,8 +823,8 @@ local function buildMapCanvas(mapRoots: { any }, focusedId: string, hoverId: str
 
 		-- Child count indicator on top-right when children exist
 		local directKids = n.directChildCount or 0
-		if directKids > 0 then
-			local subText = string.format("%d/%d", n.doneDescendants or 0, n.totalDescendants or directKids)
+		if n.totalDescendants > 0 then
+			local subText = string.format("%d/%d", n.doneDescendants, n.totalDescendants)
 			table.insert(items, {
 				"text",
 				ln.x + ln.w - 36,
@@ -996,6 +1023,58 @@ local function renderWorkflow(parent: any, n: any, inline: boolean)
 	end
 end
 
+-- Recorded progress is independent of a live tab. Keep checkout information
+-- and historical holds on closed steps in Details.
+local function showProgress(n: any, row: any): boolean
+	return not n.isClosed and row.k ~= "Code" and row.k ~= "Recorded"
+end
+
+local function renderProgress(parent: any, n: any, inline: boolean)
+	if inline and n.needsAttention and n.decisionPrompt ~= "" then
+		kit.el(parent, "question", "div", {
+			class = "oc-progress oc-progress-warn", text = n.decisionPrompt,
+		})
+	end
+	for i, row in n.stateOfPlay do
+		if showProgress(n, row) then
+			local warn = row.k == "Waits on" or row.k == "Paused"
+			kit.el(parent, "progress-" .. tostring(i), "div", {
+				class = if warn then "oc-progress oc-progress-warn" else "oc-progress",
+				text = row.k .. ": " .. row.v,
+			})
+		end
+	end
+end
+
+-- The same case belongs to a proposed row, its focused card and later Details.
+-- Only ordinary cards already show the goal separately.
+local function renderReasoning(parent: any, n: any, goal: string?): boolean
+	local count = 0
+	local function field(key: string, label: string, value: string?)
+		if not value or not string.find(value, "%S") then return end
+		count += 1
+		local row = kit.el(parent, key, "div", { class = "oc-kv oc-reason-" .. key })
+		kit.el(row, "k", "span", { class = "oc-kv-k", text = label })
+		kit.el(row, "v", "span", { class = "oc-kv-v", text = value })
+	end
+	if not goal then field("strategy", "Strategy", n.strategy) end
+	field("need", "Why needed", n.necessity)
+	if n.tactic ~= goal then field("tactic", "Tactic", n.tactic) end
+	field("why", "Why this path", n.parallelAssumption)
+	field("coverage", "How it fits", n.coverage)
+	field("gap", "Known gap", n.coverageGap)
+	field("sufficiency", "Done when", n.sufficiency)
+	field("signal", "Reconsider if", n.invalidationSignal)
+	return count > 0
+end
+
+local function renderProposal(parent: any, n: any)
+	local body = kit.el(parent, "reasoning", "div", { class = "oc-reasoning" })
+	if not renderReasoning(body, n, nil) then
+		kit.el(body, "empty", "span", { class = "oc-details-empty", text = "No strategy or tactic recorded yet." })
+	end
+end
+
 local renderBranch: (scope: any, parent: any, n: any, depth: number, isLast: boolean, ui: PaneUI) -> ()
 
 -- Rows bleed back to the tree's left edge through `.oc-dN`; pane.css defines N up to this.
@@ -1009,8 +1088,9 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 	local needsDecision = n.needsAttention and not n.isClosed
 	local hasWorker = not n.isClosed and #n.workers > 0
 	local hasWorkersBelow = not n.isClosed and #n.workersBelow > 0
-	local hasHelpers = not n.isClosed and #n.helpers > 0
+	local hasHelpers = not n.isClosed and (#n.helpers > 0 or #n.helpersBelow > 0)
 	local hasRemote = not n.isClosed and (#n.remote > 0 or #n.remoteBelow > 0)
+	local hasChat = not n.isClosed and (#n.linked > 0 or #n.linkedBelow > 0)
 	local showWorkflow = hasWorker and canRunWorkflow(n)
 
 	-- One state per node. The marker's colour carries it; its shape carries
@@ -1020,14 +1100,16 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 		state = "done"
 	elseif needsDecision then
 		state = "warn"
-	elseif pending > 0 then
-		state = "warn-soft"
-	elseif (hasWorker or hasRemote) and n.working > 0 then
-		state = "live"
-	elseif n.workingBelow > 0 then
-		state = "live-soft"
 	elseif n.status == "paused" then
 		state = "paused"
+	elseif n.onHold then
+		state = "warn"
+	elseif pending > 0 or n.holdsBelow > 0 then
+		state = "warn-soft"
+	elseif not n.isClosed and n.working > 0 then
+		state = "live"
+	elseif not n.isClosed and n.workingBelow > 0 then
+		state = "live-soft"
 	end
 
 	local branchClass = "oc-branch oc-d" .. math.min(depth, MAX_BLEED_DEPTH)
@@ -1051,8 +1133,8 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 
 	local row = kit.el(branch, "row", "div", {
 		class = "oc-row" .. (if hasKids then " oc-row-parent" else "")
-			.. (if hasWorker or hasWorkersBelow or hasHelpers or hasRemote then " oc-row-with-workers" else "")
-			.. (if hasRemote or (not n.isClosed and #n.workers + #n.workersBelow + #n.helpers > 2) then " oc-row-worker-stack" else ""),
+			.. (if hasWorker or hasWorkersBelow or hasHelpers or hasRemote or hasChat then " oc-row-with-workers" else "")
+			.. (if hasRemote or hasChat or hasHelpers or hasWorkersBelow or (hasWorker and #n.workers > 2) then " oc-row-worker-stack" else ""),
 		swipe = { right = "zoom", left = "agent" },
 		on = {
 			contextmenu = function(u, ev)
@@ -1136,12 +1218,22 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 		end
 	end
 
-	if hasWorker or hasWorkersBelow or hasHelpers or hasRemote then
-		renderWorkers(row, n.workers, n.workersBelow, n.helpers, n.remote, n.remoteBelow)
+	if hasWorker or hasWorkersBelow or hasHelpers or hasRemote or hasChat then
+		renderWorkers(row, n, true)
 	end
 
 	if isProposed(n) then
-		local decide = kit.el(row, "decide", "div", { class = "oc-decide" })
+		local hidden = st.reasoningHidden[n.id] == true
+		kit.el(row, "reason-toggle", "button", {
+			class = "oc-pill-btn oc-pill-muted oc-reason-toggle",
+			text = if hidden then "Show S&T" else "Hide S&T",
+			["aria-label"] = (if hidden then "Show" else "Hide") .. " strategy and tactics: " .. n.title,
+			["aria-expanded"] = if hidden then "false" else "true",
+			on = { click = function() st.reasoningHidden[n.id] = not hidden end },
+		})
+		local proposal = kit.el(branch, "proposal", "div", { class = "oc-proposal" })
+		if not hidden then renderProposal(proposal, n) end
+		local decide = kit.el(proposal, "decide", "div", { class = "oc-decide" })
 		for _, d in DECISIONS do
 			kit.el(decide, d.disposition, "button", {
 				class = "oc-pill-btn " .. d.pill,
@@ -1158,15 +1250,19 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 
 	-- Decisions remain visible beside the worker control.
 	local noteClass, noteText = nil, nil
-	if needsDecision then
-		noteClass, noteText = "oc-row-end oc-pill oc-pill-warn", "Decision"
-	elseif pending > 0 and not isExpanded and not n.isClosed then
-		noteClass = "oc-row-end oc-row-note oc-row-note-warn"
-		noteText = pending == 1 and "1 decision" or string.format("%d decisions", pending)
-	elseif n.isClosed then
+	if n.isClosed then
 		-- marker and dimmed title already say it
-	elseif n.status == "paused" then
-		noteClass, noteText = "oc-row-end oc-row-note", "Paused"
+	elseif needsDecision then
+		noteClass = "oc-row-end oc-pill oc-pill-warn"
+		noteText = if n.status == "paused" then "Paused · Decision" elseif n.status == "blocked" then "Blocked" else "Decision"
+	elseif n.onHold then
+		noteClass, noteText = "oc-row-end oc-row-note oc-row-note-warn", if n.status == "paused" then "Paused" else "Waiting"
+	elseif not isExpanded and (pending > 0 or n.holdsBelow > 0) then
+		noteClass = "oc-row-end oc-row-note oc-row-note-warn"
+		local notes = {}
+		if pending > 0 then table.insert(notes, pending == 1 and "1 decision" or string.format("%d decisions", pending)) end
+		if n.holdsBelow > 0 then table.insert(notes, string.format("%d on hold", n.holdsBelow)) end
+		noteText = table.concat(notes, " · ")
 	end
 	if noteClass then
 		kit.el(row, "note", "span", {
@@ -1180,7 +1276,7 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 		})
 	end
 
-	if not hasWorker and not hasWorkersBelow and not hasRemote and not n.isClosed and not isProposed(n) then
+	if not hasWorker and not hasWorkersBelow and not hasRemote and not hasHelpers and not n.isClosed and not isProposed(n) then
 		kit.el(row, "qagent", "button", {
 			class = "oc-icon-btn oc-qagent",
 			svg = SVG_TERM,
@@ -1195,13 +1291,15 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 	end
 
 	-- Rolled-up workers can be checked, but their parent has no stage controls of its own.
-	if showWorkflow or hasWorkersBelow then
+	local hasProgress = not n.isClosed and (#n.stateOfPlay > 0 or n.decisionPrompt ~= "")
+	if showWorkflow or hasWorkersBelow or hasProgress then
 		local workflow = kit.el(branch, "workflow", "div", {
 			class = "oc-workflow" .. (if isExpanded then " oc-workflow-parent" else ""),
 		})
+		if hasProgress then renderProgress(workflow, n, true) end
 		if showWorkflow then
 			renderWorkflow(workflow, n, true)
-		else
+		elseif hasWorkersBelow then
 			renderSessionChecks(workflow, n.workersBelow, nil)
 		end
 	end
@@ -1354,19 +1452,36 @@ local function renderFocusCard(parent: any, n: any, ui: PaneUI)
 		})
 	end
 
-	-- 1-line Strategy / Goal prose
+	local asked = isProposed(n)
 	local goal = (n.strategy and n.strategy ~= "") and n.strategy or n.tactic
-	if goal and goal ~= "" then
+	if asked then
+		renderProposal(card, n)
+	elseif goal and goal ~= "" then
 		kit.el(card, "goal", "p", { class = "oc-card-goal", text = goal })
+	end
+
+	local progress = {}
+	if n.totalDescendants > 0 then
+		table.insert(progress, string.format("%d of %d sub-steps done", n.doneDescendants, n.totalDescendants))
+	end
+	if not n.isClosed then
+		if n.working > 0 then table.insert(progress, tostring(n.working) .. " working here") end
+		if n.workingBelow > 0 then table.insert(progress, tostring(n.workingBelow) .. " working below") end
+	end
+	if #progress > 0 then
+		kit.el(card, "summary", "div", { class = "oc-progress-summary", text = table.concat(progress, " · ") })
+	end
+	if not n.isClosed and #n.stateOfPlay > 0 then
+		renderProgress(kit.el(card, "progress", "div", {}), n, false)
 	end
 
 	-- Where the step's Tether chat runs, when that is another machine
 	if n.runningOn and n.runningOn ~= "" then
 		local where = kit.el(card, "where", "div", {})
-		kit.el(where, "on", "span", { class = "oc-pill oc-pill-muted", text = "Running on " .. n.runningOn })
+		kit.el(where, "on", "span", { class = "oc-pill oc-pill-muted", text = "Chat on " .. n.runningOn })
 	end
 
-	-- Decision callout OR Waiting below jump bar
+	-- The focused step and a descendant can both need attention.
 	if n.needsAttention and not n.isClosed then
 		local promptText = (n.decisionPrompt and n.decisionPrompt ~= "") and n.decisionPrompt
 			or (n.openBlocker and n.openBlocker ~= "") and n.openBlocker
@@ -1384,7 +1499,8 @@ local function renderFocusCard(parent: any, n: any, ui: PaneUI)
 				end,
 			},
 		})
-	elseif not n.isClosed and n.waitingBelowId and n.waitingBelowId ~= "" then
+	end
+	if not n.isClosed and n.waitingBelowId and n.waitingBelowId ~= "" then
 		local waitBar = kit.el(card, "wait-below", "button", {
 			class = "oc-wait-bar",
 			on = {
@@ -1393,7 +1509,10 @@ local function renderFocusCard(parent: any, n: any, ui: PaneUI)
 				end,
 			},
 		})
-		kit.el(waitBar, "lbl", "span", { class = "oc-wait-lbl", text = "Waiting below" })
+		kit.el(waitBar, "lbl", "span", {
+			class = "oc-wait-lbl",
+			text = if n.pendingDecisions > 0 then "Decision needed" else "On hold",
+		})
 		kit.el(waitBar, "ttl", "span", { class = "oc-wait-title", text = n.waitingBelowTitle or "" })
 		kit.el(waitBar, "go", "span", { class = "oc-wait-go", svg = SVG_ARROW_R })
 	end
@@ -1419,9 +1538,7 @@ local function renderFocusCard(parent: any, n: any, ui: PaneUI)
 	local actions = kit.el(card, "actions", "div", { class = "oc-actions" })
 	local isBusy = model and model.busyId == n.id
 
-	-- A proposal asks for an answer before anything else. One put off or turned down
-	-- can still be taken up from here.
-	local asked = isProposed(n)
+	-- A proposal put off or turned down can still be taken up from here.
 	if asked or (not n.isDone and (n.disposition == "deferred" or n.disposition == "rejected")) then
 		for _, d in DECISIONS do
 			if asked or d.disposition == "selected" then
@@ -1438,8 +1555,8 @@ local function renderFocusCard(parent: any, n: any, ui: PaneUI)
 		end
 	end
 
-	if not n.isClosed and (#n.workers > 0 or #n.helpers > 0 or #n.remote > 0) then
-		renderWorkers(actions, n.workers, nil, n.helpers, n.remote, nil)
+	if not n.isClosed and (#n.workers > 0 or #n.helpers > 0 or #n.remote > 0 or #n.linked > 0) then
+		renderWorkers(actions, n, false)
 	end
 	if (n.isClosed or #n.workers == 0) and n.disposition ~= "rejected" and not asked then
 		local primaryBtn = kit.el(actions, "agent", "button", {
@@ -1484,20 +1601,9 @@ local function renderFocusCard(parent: any, n: any, ui: PaneUI)
 		local det = kit.el(card, "details", "div", { class = "oc-details" })
 		local rows: { { k: string, v: string } } = {}
 		for _, row in n.stateOfPlay or {} do
-			table.insert(rows, row)
+			if not showProgress(n, row) then table.insert(rows, row) end
 		end
-		if n.tactic and n.tactic ~= "" and n.tactic ~= goal then
-			table.insert(rows, { k = "Approach", v = n.tactic })
-		end
-		if n.necessity and n.necessity ~= "" then
-			table.insert(rows, { k = "Why needed", v = n.necessity })
-		end
-		if n.parallelAssumption and n.parallelAssumption ~= "" then
-			table.insert(rows, { k = "Why this path", v = n.parallelAssumption })
-		end
-		if n.sufficiency and n.sufficiency ~= "" then
-			table.insert(rows, { k = "Done when", v = n.sufficiency })
-		end
+		local hasReasoning = asked or renderReasoning(det, n, goal)
 		if n.lastDecision and n.lastDecision ~= "" then
 			table.insert(rows, { k = "Last decision", v = n.lastDecision })
 		end
@@ -1512,7 +1618,7 @@ local function renderFocusCard(parent: any, n: any, ui: PaneUI)
 		end
 
 		local refs = model.refs or {}
-		if #rows == 0 and #refs == 0 then
+		if not hasReasoning and #rows == 0 and #refs == 0 then
 			kit.el(det, "empty", "p", {
 				class = "oc-details-empty",
 				text = "No reasoning recorded yet — open an agent to flesh out this step's Strategy & Tactic.",
@@ -1741,10 +1847,14 @@ local function renderTree(ui: PaneUI)
 		kit.el(newBtn, "ic", "span", { class = "oc-btn-ic", svg = SVG_PLUS })
 		kit.el(newBtn, "tx", "span", { text = "New" })
 
-		if model.peerLimits and model.peerLimits ~= "" then
+		if model.localOnly or model.localLimit ~= "" or model.peerLimits ~= "" then
+			local limits = {}
+			if model.localOnly then table.insert(limits, "Local workers only") end
+			if model.localLimit ~= "" then table.insert(limits, model.localLimit) end
+			if model.peerLimits ~= "" then table.insert(limits, model.peerLimits) end
 			kit.el(shell, "coverage", "div", {
 				class = "oc-coverage",
-				text = "Worker visibility · " .. model.peerLimits,
+				text = "Worker visibility · " .. table.concat(limits, " · "),
 				title = "Some agents may be missing. Only verified sessions are shown.",
 			})
 		end

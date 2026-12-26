@@ -50,6 +50,17 @@ test("a ready computer names the folder first, then gives the pack", () => {
 	expect(takenText("restore-a1", { folder: null, repos: [] }, "PACK")).not.toContain("null");
 });
 
+test("the receiver distinguishes a local checkout from a transferred revision", () => {
+	const receipt = takenText("audio-a1", {
+		folder: "/w/service",
+		repos: [{ name: "service", path: "/w/service" }, { name: "guest", path: "/w/guest" }],
+		unrecorded: ["guest"],
+	}, "PACK");
+	expect(receipt).toContain("No source revision for guest.");
+	expect(receipt).not.toContain("No source revision for service");
+	expect(receipt.endsWith("\nPACK")).toBe(true);
+});
+
 test("a slow fetch sends the agent to wait rather than to start", () => {
 	expect(waitingText("restore-a1")).toContain('call outcome_tree with action "wait_for_step"');
 });

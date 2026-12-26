@@ -97,6 +97,10 @@ git -C "$sandbox/src/app" push -q origin HEAD:main
 cli() { (cd "$sandbox/src/app" && python3 -B "$OUTCOMES_CLI" "$@"); }
 cli project init > /dev/null
 step=$(cli --json add 'Restore filters' --repo app:https://example.test/app.git | jq -er .outcome.id)
+# A remote launch needs a recorded revision available from the published branch.
+work=$(cli --json take "$step" | jq -er .folder)
+git -C "$work" push -q origin HEAD
+cli state "$step" --stands 'Ready to hand off' --next 'Restore filters' > /dev/null
 cli project push --publish > /dev/null
 export OUTCOMES_STORE=$(cli project where)
 
@@ -174,7 +178,7 @@ await says .pop 'On server — asking…'
 await says .pop 'On attic — No model provider is signed in there.'
 says .pop 'On server — asking…'
 text .pop | grep -qE 'agent.*Start .*agent.*On attic.*On server'
-await says .pop 'On cellar — Tether cannot reach it now.'
+await says .pop 'On cellar — Not connected to this Tether swarm.'
 ! says .pop 'On laptop'
 rm "$sandbox/hold"
 await says .pop 'On server · anthropic 67% left · 2 chats working'

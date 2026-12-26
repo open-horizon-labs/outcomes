@@ -149,6 +149,21 @@ def _clean_repos(repos: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
     return out
 
 
+def unrecorded_repos(node: Dict[str, Any]) -> List[str]:
+    """A repository binding identifies a project, not the code another machine will get."""
+    repos = node.get("repos")
+    if not repos or node.get("status") == "done":
+        return []
+    recorded = {item["repo"] for item in (node.get("stateOfPlay") or {}).get("work") or []
+                if item.get("repo") and item.get("commit")}
+    return [repo["name"] for repo in repos if repo["name"] not in recorded]
+
+
+def _unrecorded_code(node: Dict[str, Any]) -> str:
+    missing = ", ".join(f"`{name}`" for name in unrecorded_repos(node))
+    return f"**No recorded commit:** {missing}." if missing else ""
+
+
 def state_of_play_lines(state: Dict[str, Any]) -> List[str]:
     """A step's state of play as lines for a reader, in the context pack and on the command line."""
     lines = [f"- **Where it stands:** {state.get('stands', '')}", f"- **Next:** {state.get('next', '')}"]
@@ -521,12 +536,8 @@ class OutcomeStore:
 
     def read_pack(self, outcome_id: str) -> str:
         with self._lock:
-            node = self._read_node(outcome_id)
-            pack_path = self.root / "packs" / outcome_id / "general.md"
-            # A state of play says how old it is, which a stored copy cannot keep true.
-            if node.get("stateOfPlay") or not pack_path.is_file():
-                return self._render_pack_markdown(outcome_id)
-            return pack_path.read_text(encoding="utf-8")
+            # A child's assignment or blocker can change without a write to its parent.
+            return self._render_pack_markdown(outcome_id)
 
     # -- S&T validation & tree snapshot ----------------------------------------
 
@@ -1308,9 +1319,11 @@ class OutcomeStore:
             node.setdefault("notes", []).append(note_entry)
             if stance == "pause":
                 node["status"] = "paused"
+            elif answer:
+                # Answering a checkpoint is not permission to lift an independent pause.
+                if node.get("status") in ("blocked", "needs_judgment"):
+                    node["status"] = "active"
             elif stance in ("steer", "interrupt") and node.get("status") in ("paused", "needs_judgment"):
-                node["status"] = "active"
-            elif answer and node.get("status") == "blocked":
                 node["status"] = "active"
             node["updatedAt"] = now
 
@@ -1515,13 +1528,27 @@ class OutcomeStore:
 
         if node.get("stateOfPlay"):
             lines += ["", "## State of play", *state_of_play_lines(node["stateOfPlay"])]
+        if missing := _unrecorded_code(node):
+            lines.append(f"- {missing} Before resuming a handoff, confirm which revisions to use. "
+                         "The remote default may not include the source machine’s work.")
 
         if kids:
             lines.append("")
             lines.append(f"## Nested S&T Steps (Direct Children: {len(kids)})")
+            lines.append("Read `outcomes pack CHILD_ID` for each assignment, including its own children and code.")
             for k in kids:
-                t_preview = f" — T: {k['tactic']}" if k.get("tactic") else ""
-                lines.append(f"- L{len(chain) + 1} [{k['id']}] ({k.get('status')}) **{k['title']}**{t_preview}")
+                state = k.get("stateOfPlay") or {}
+                progress = ", ".join(filter(None, (k.get("status"), k.get("disposition"), k.get("ohStage"))))
+                lines.append(f"- L{len(chain) + 1} [{k['id']}] ({progress}) **{k['title']}**")
+                if k.get("tactic"):
+                    lines[-1] += f" — T: {k['tactic']}"
+                if k.get("status") != "done":
+                    if state.get("next"):
+                        lines.append(f"  - **Next:** {state['next']}")
+                    if state.get("blocker"):
+                        lines.append(f"  - **Waits on:** {state['blocker']}")
+                    if missing := _unrecorded_code(k):
+                        lines.append(f"  - {missing}")
 
         if own_groups:
             lines.append("")

@@ -1,6 +1,6 @@
 ---
 name: outcomes
-description: Put the work in this repository on the Outcomes Strategy & Tactics tree and keep it there while running the Open Horizons workflow (aim → problem → solution → execute → ship). Use when starting work in a repo that has no outcome step yet, when asked to set up or bind outcomes, when asked to flesh out, fill in, record or update the outcomes from the work in this session (also typed as /outcomes followed by a request), or whenever you run /aim, /problem-space, /problem-statement, /problem-weave, /solution-space, /execute, /ship, /dissent, /review or /salvage in a repo that is on the tree.
+description: Track work on the Outcomes Strategy & Tactics tree. Use for setup, binding, /outcomes, assigning helpers, reconciling the panel with live work across projects, updating the tree from a session, moving a step or swarm to another machine, or running /aim, /problem-space, /problem-statement, /problem-weave, /solution-space, /execute, /ship, /dissent, /review or /salvage in a repo on the tree.
 ---
 
 # /outcomes
@@ -12,9 +12,13 @@ write them, so the tree stays true while you work.
 
 ## The CLI
 
-Everything goes through one command. In a session opened from the Outcomes pane
-`OUTCOMES_CLI`, `OUTCOMES_STORE`, `OUTCOMES_ACTIVE_ID` and `OUTCOMES_PACK_PATH`
-are already set. Otherwise the CLI sits three directories above this skill.
+Use the installed `outcomes` command. If it is not on PATH, run
+`python3 "$OUTCOMES_CLI"` when set, otherwise resolve this skill's real
+directory before following `../../../cli/outcomes.py` (the skill may be a link).
+Put `--json` and `--store PATH` before the subcommand. In omp prefer
+`outcome_tree` (`list`, `detail`, `add`, `edit`, `bind`, `steer`, `stage`,
+`done`, `archive`) **only for the tree this conversation serves**. A shell
+`cd` does not move the tool or the pane to another project.
 
 ```sh
 outcomes() { python3 "${OUTCOMES_CLI:-<this skill's directory>/../../../cli/outcomes.py}" "$@"; }
@@ -27,13 +31,14 @@ outcomes extension loaded you also have the `outcome_tree` tool (`list`,
 ## Where the tree lives
 
 Each project keeps its outcomes in its own repository at `refs/outcomes/tree`,
-outside branches and tags. After cloning, use `outcomes project init` to fetch
-the tree explicitly. `outcomes project` says where the tree
-for the repository you are in is kept. Run inside such a repository, every
-`outcomes` command uses that project's tree. In a repository without a tree the
-commands stop and say so; never point them at another project's tree instead.
-Work in no repository goes to a private tree on this computer; when it is about
-one project, run the commands from that project's folder instead.
+outside branches and tags. After cloning, `outcomes project init` fetches or
+restores it; `outcomes project pull` updates an existing tree. Run project
+commands in the repository that owns the tree, not a second checkout named
+on a step. `outcomes project` describes that repository; `outcomes project where`
+prints the tree ordinary commands actually use. An explicit `--store` takes
+precedence over `OUTCOMES_STORE`, which can override even a change of directory.
+Without either, a bound worktree can select its step's tree; otherwise the
+repository needs its own tree. Outside repositories the default is private.
 
 Every change to a project's tree is also saved to a copy in `~/.outcomes/copies`.
 A warning that this copy is not up to date means the change was recorded but is
@@ -56,13 +61,19 @@ only in the repository: tell the user.
 ## 1. Is this repository on the tree?
 
 ```sh
-echo "${OUTCOMES_ACTIVE_ID:-}"          # set: this session is already bound, skip to step 3
-outcomes match-cwd "$PWD"               # prints a step id when this directory is a bound worktree
-outcomes --json list --fast             # every step; look for one whose repos name this repository
+TREE=$(cd "$PROJECT" && unset OUTCOMES_STORE && outcomes project where) || exit 1
+outcomes --store "$TREE" --json list --fast  # nodes, excluding archived; skips live checks
+outcomes --store "$TREE" pack STEP_ID        # confirm the strategy and ancestry
 ```
 
-Identify the repository with `git rev-parse --show-toplevel` and
-`git remote get-url origin`; its name is the last path component.
+Use the same `--store "$TREE"` for that project's step commands below.
+Do **not** carry that override into `take --origin` for another project:
+let its URL select the incoming tree. Repeat discovery for each independent
+tree. For an unassigned session,
+`outcomes match-cwd "$PWD"` can identify a bound worktree; otherwise match
+the work against the steps' strategies and repositories. Check the checkout
+root and origin, not just the folder name. A missing tree is not permission
+to write into the caller's project.
 
 ## 2. Put it on the tree
 
@@ -84,11 +95,12 @@ outcomes --json add "Short outcome title" \
   --repo "NAME:ORIGIN:primary:/absolute/path/to/checkout"
 ```
 
-Omit `--parent` for a top-level step. `--repo` repeats; later repos default to
-`reach` (read for context, not changed). The returned `outcome.id` is the step
-id used everywhere below.
+Omit `--parent` for a top-level step. A step can span repositories in one
+tree. Repeat `--repo` for every checkout it needs; later ones default to
+`reach` (context). **`edit --repo` replaces the list**, so keep all existing
+entries that still belong. The returned `outcome.id` is the step id below.
 
-Then bind the session so checkpoints and the stage follow it:
+Bind only the conversation taking responsibility for the step:
 
 - omp with the outcomes extension: bind it yourself with the `outcome_tree` tool
   (`action: bind`, `id: STEP_ID`); the status line then shows `outcome:STEP_ID`.
@@ -98,14 +110,16 @@ Then bind the session so checkpoints and the stage follow it:
   next action in its own chat, after any current turn, without starting work.
   Clicking a stage asks it to run that exact skill. **Next** (`/next`) asks
   for the following stage. `outcomes stage` only records progress.
-- Opening the step's agent from the Outcomes pane in Tern binds it for you and
-  works in a worktree at `~/.outcomes/worktrees/STEP_ID/NAME`.
+- To assign an existing tab from the CLI, check `outcomes --json agent-tabs STEP_ID`
+  and use `outcomes attach STEP_ID --pane-id PANE_ID` only for the intended agent.
+  Opening an agent from the pane can reuse an existing session. Check the
+  actual checkout; the default worktree is `~/.outcomes/worktrees/STEP_ID/NAME`.
 - For a worktree without opening an agent: `outcomes hydrate STEP_ID`.
 
 ## 3. Read the step before working
 
 ```sh
-cat "${OUTCOMES_PACK_PATH:-/dev/null}" 2>/dev/null || outcomes pack STEP_ID
+outcomes pack STEP_ID
 ```
 
 Where wm³ is installed, the pack also carries what was already decided about the
@@ -239,16 +253,17 @@ hold on the step before acting; no board reply releases it.
 | `/execute` | `execute` | decisions as they are made: `steer STEP_ID steer "…"`; nest a step when the work forks |
 | `/ship` | `ship` | `archive STEP_ID --status done` once it is delivered and checked: closing the step is the last act of shipping, not a question for the user |
 
-Mark a nested step `selected` as soon as it is chosen; nothing refuses it. Four
-things make the choice readable later, so add the ones you know: why it is
-necessary (`--necessity`), why this way (`--pa`), what would prove it wrong
-(`--invalidation`), and membership of a sufficiency group on its parent. What is
-missing is counted on the step as gaps; do not hold a decision back to fill them.
+Make each proposal understandable **before** the user decides. On the parent
+and each child, write the intended change (`--strategy`), why it is needed
+(`--necessity`), the approach (`--tactic`), why this approach (`--pa`) and
+what would make you reconsider (`--invalidation`). These appear above the
+decision buttons in Tern. Leave unknowns open rather than inventing evidence.
 
 ```sh
 outcomes sufficiency PARENT_ID GROUP_ID CHILD_ID [CHILD_ID …] \
   --claim "Together these cover the parent's strategy because …" \
   --mode all_required          # or alternatives, conditional
+# After the user chooses this child:
 outcomes promote CHILD_ID --disposition selected --group GROUP_ID
 ```
 
@@ -274,9 +289,15 @@ outcomes checkpoint STEP_ID --session-id "SESSION_ID" \
   --next "What you will do once it is answered"
 ```
 
-With autopilot on, a recorded question also stops the run. When the user has answered, say
-so in a checkpoint with no `--blocker`; that clears it and autopilot carries on after the
-next stage is recorded.
+Use the actual session ID, not a helper name or an inherited pane. A helper
+without its own session binding reports the question to the coordinator.
+A question stops autopilot. Once answered, record the decision with
+`outcomes steer STEP_ID steer "The user's answer" --answer`. This leaves a
+paused step paused. An ordinary `steer` resumes a paused step but does not
+clear a checkpoint question. A checkpoint without `--blocker`
+also clears it; use `--keep-blocker` for unrelated progress. A separate
+`state --blocker` travels with the step: update that statement too when
+resolved. Do not resume a paused step without authority.
 
 ## Which step the user means
 
@@ -288,10 +309,11 @@ pane. Find it before you act:
 outcomes showing            # prints: STEP_ID <tab> title <tab> state, stage
 ```
 
-It reads the Outcomes pane beside you (same tab, else same window). One line
-back: that is the step. Nothing or several lines back: say what you found and
-ask which step they mean, by title; do not guess. Without a pane, "this one"
-is the step this session is bound to, if any.
+Check `outcomes --json showing` for `where` and `steps`. It prefers the same
+tab, then the same window, and can find a pane elsewhere. Verify the pane's
+project and the single matching step before writing. If the pane is on a
+different tree, repeat there. If the choice is still ambiguous, ask by title.
+Only without a pane use the verified conversation binding.
 
 Then do what they asked and answer with the step's title, never the bare id,
 so they can see you took the right one, and say how to undo it:
@@ -312,15 +334,15 @@ context pack, which holds the path down to the step, what was decided, the notes
 left on it and its state of play. Checkpoints stay on the machine that wrote them,
 and a note is no substitute for the state of play.
 
-When the user says to keep going, continue, or pick this work up on another
-machine, find the step first: the bound step (`$OUTCOMES_ACTIVE_ID`), else
-`outcomes match-cwd "$PWD"`. Work travels only when it is committed and pushed
-and the tree is pushed: commit, push the branch, then leave the step so the next
-agent can start from it:
+For a continuation, verify the owning project and step (section 1), then
+reconcile workers (section 4). Before stopping unfinished work, leave the
+next agent the result, evidence and next action. To transfer code, first
+commit and push the intended work in each repository when authorized. If that
+is not possible, report what cannot travel; do not launch a replacement.
 
 ```sh
-outcomes steer STEP_ID steer "A decision made here, in the user's words"
-outcomes state STEP_ID --stands "Where the work stands" --next "The next action" [--blocker "What it waits on"]
+outcomes state STEP_ID    # read the existing statement and preserve unresolved holds
+outcomes state STEP_ID --stands "Where the work stands" --next "The next action"
 ```
 
 The state of play is published with the step: write it for a reader who was not
@@ -333,8 +355,9 @@ with each, or tell the user. `outcomes state STEP_ID` prints the current one.
 
 The tree reaches the other machine through the project's repository:
 `outcomes project push` here, under the rules in "Where the tree lives", and
-`outcomes project init` there. Then the user chooses the machine. Where Tether
-joins their machines, **Choose agent or machine…** in the step's menu in the
+`outcomes project init` or `outcomes project pull` there. Then the user
+chooses the machine. Where Tether joins their machines, **Choose agent or
+machine…** in the step's menu in the
 Outcomes pane (··· beside Open agent) lists the others, each with
 what Tether says about it now or why it cannot take the work; `outcomes machines`
 and `outcomes launch STEP_ID --on MACHINE` do the same from a terminal, so run
@@ -345,13 +368,17 @@ Tether, tell the user to open an agent on the step from the Outcomes pane on
 that machine. Opening it (or `outcomes launch`) first
 does what `outcomes take STEP_ID` does: it brings in the tree, clones a
 repository that is missing and puts the step's checkout at the recorded commit.
-When something is in the way it says what and opens nothing;
-`outcomes launch STEP_ID --anyway` starts regardless, with the problems at the
-top of the context pack. `outcomes take STEP_ID --origin URL` does the same
-without an agent from any folder, for the project whose repository is at URL.
+If preparation fails, resolve the reported problems. `--anyway` is a local
+launch override, never an option with `--on` or a way to resume held work.
+`outcomes --json take STEP_ID --origin URL` picks up the published assignment
+without an agent from any folder. Use the owning project's URL, not a code
+dependency's. Check `ok`, `store`, `folder`, `repos` and `unrecorded` before
+editing. A checkout can be `ahead`; reconcile extra commits rather than
+assuming it matches. Use the returned paths, not the chat's starting folder.
 
-If the context pack says this machine's code is not at the recorded commit, run
-`outcomes take STEP_ID` before changing anything.
+If the pack reports a revision mismatch, run `outcomes --json take STEP_ID --check`
+and resolve conflicts before `outcomes take STEP_ID`. If pickup is
+still fetching, follow the `wait_for_step` instruction. A refusal means stop.
 
 Do not copy the tree, the work or the conversation over by hand, and do not ask
 Tether to move the chat. Setting a machine up and signing it in are the user's.
@@ -367,9 +394,11 @@ The same request can reach you from the Outcomes pane (**Update tree** on a
 step, or `outcomes update STEP_ID`) without the user typing it. Treat
 it as if they had: change only the tree, then show them what you wrote.
 
-1. Find the step the session serves (section 1). With none bound, use the step
-   whose Strategy the work serves; ask only when nothing on the tree is related
-   (section 2).
+1. Use the requested step and its tree (section 1). Without an explicit target,
+   separate independent projects before writing. Reconcile assignments and
+   results (section 4); never move a conversation to make history look live.
+   With none bound, use the step whose Strategy the work serves; ask only
+   when nothing on the tree is related (section 2).
 2. Go through the whole conversation, summaries of its earlier parts included,
    and list the outcomes it pursued: what was meant to change, for whom. One
    step per outcome, not per task, commit or command; a long session usually
@@ -383,13 +412,14 @@ it as if they had: change only the tree, then show them what you wrote.
    outcomes --json add "Short outcome title" --parent PARENT_ID --strategy "…" --tactic "…"
    outcomes steer STEP_ID note "What shows it: the commit, the check that was run"
    outcomes archive STEP_ID --status done        # delivered and checked: it stays in the tree as done
-   outcomes stage STEP_ID execute                # still under way: its real stage
+   outcomes stage STEP_ID STAGE                  # only the stage actually reached
    outcomes steer STEP_ID pause "Why it stopped" # parked or dropped
    outcomes steer STEP_ID steer "A decision the user made, in their words"
    ```
 
    Mark a step done only for work the conversation shows was delivered and
-   checked. Say "not checked" in a note rather than rounding up.
+   checked. Say "not checked" in a note rather than rounding up. Preserve
+   holds: `steer` can reactivate a paused step, so use `note` for history.
 5. End by showing the user the part of the tree you wrote, as an indented list
    with each step's state, and say which placements or states you were unsure of.
 

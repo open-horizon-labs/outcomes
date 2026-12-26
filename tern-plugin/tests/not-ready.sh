@@ -90,11 +90,11 @@ if [[ -n ${OUTCOMES_SHOT_DIR:-} ]]; then
     cp "$(ctl shot refused | jq -er .png)" "$OUTCOMES_SHOT_DIR/"
 fi
 
-# The step's details say where the work stands.
+# The card says where the work stands; its details add the recorded code.
+says .oc-progress 'Filters restore'
+says .oc-progress 'Fix the price range'
 ctl click .oc-btn-subtle
 await shown .oc-details
-says .oc-kv 'Filters restore'
-says .oc-kv 'Fix the price range'
 says .oc-kv 'lib on outcome/'
 says .oc-kv "$commit"
 says .oc-kv 'just now'

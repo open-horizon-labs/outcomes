@@ -64,6 +64,9 @@ type OutcomeNode = {
 	necessity: string?,
 	parallelAssumption: string?,
 	sufficiency: string?,
+	invalidationSignal: string?,
+	sufficiencyGroup: string?,
+	sufficiencyGroups: { { id: string, coverageClaim: string?, knownGap: string? } }?,
 	decisionPrompt: string?,
 	ohStage: string?,
 	stage: string?,
@@ -102,6 +105,8 @@ type State = {
 	computerTree: boolean, -- remote worker reports are only collected for this computer's tree
 	loaded: boolean,
 	loading: boolean,
+	refreshSeq: number,
+	failedRevision: number?,
 	error: string?,
 	revision: number,
 	here: string,
@@ -146,11 +151,16 @@ type State = {
 	workersBelow: { [string]: { any } },
 	remote: { [string]: { any } },
 	remoteBelow: { [string]: { any } },
+	chatActivity: { [string]: any },
+	linked: { [string]: { any } },
+	linkedBelow: { [string]: { any } },
 	peerReports: { [string]: any },
 	peerLimits: string,
 	remoteDirty: boolean?,
 	paneKey: string,
 	helpers: { [string]: { any } },
+	helpersBelow: { [string]: { any } },
+	localLimit: string,
 	workersRaw: string?,
 	workersBusy: boolean?,
 	-- What Tether, GitHub and wm³ say, kept in memory only and asked again as it ages.
@@ -344,12 +354,8 @@ local function isClosed(n: OutcomeNode): boolean
 	return isDone(n) or n.disposition == "rejected"
 end
 
-local function isBuilding(n: OutcomeNode): boolean
-	return not isClosed(n)
-		and n.status ~= "paused"
-		and nodeStage(n) == "execute"
-		and n.disposition ~= "deferred"
-		and n.disposition ~= "candidate"
+local function hasHold(n: OutcomeNode): boolean
+	return n.status == "paused" or (n.stateOfPlay ~= nil and (n.stateOfPlay.blocker or "") ~= "")
 end
 
 local function needsAttention(n: OutcomeNode): boolean
@@ -358,6 +364,11 @@ local function needsAttention(n: OutcomeNode): boolean
 		or n.status == "needs_judgment"
 		or (n.decisionPrompt ~= nil and n.decisionPrompt ~= "")
 		or (cp.openBlocker ~= nil and cp.openBlocker ~= "")
+end
+
+local function isBuilding(n: OutcomeNode): boolean
+	return nodeStage(n) == "execute" and not isClosed(n) and not hasHold(n) and not needsAttention(n)
+		and n.disposition ~= "deferred" and n.disposition ~= "candidate"
 end
 
 local function nodeDecisionPrompt(n: OutcomeNode): string
@@ -418,32 +429,30 @@ local function getChildren(state: State, parentId: string?): { OutcomeNode }
 	return state.childrenByParent[key] or {}
 end
 
-local function findFirstDecision(state: State, rootId: string): OutcomeNode?
+-- Answering a checkpoint cannot clear a recorded hold. Count the two separately.
+local function waitingBelow(state: State, rootId: string): (number, number, OutcomeNode?)
+	local decisions, holds = 0, 0
+	local firstDecision, firstHold = nil :: OutcomeNode?, nil :: OutcomeNode?
 	for _, c in getChildren(state, rootId) do
 		if not isClosed(c) then
 			if needsAttention(c) then
-				return c
+				decisions += 1
+				firstDecision = firstDecision or c
+			elseif hasHold(c) then
+				holds += 1
+				firstHold = firstHold or c
 			end
-			local deeper = findFirstDecision(state, c.id)
-			if deeper then
-				return deeper
+			local d, h, nextWait = waitingBelow(state, c.id)
+			decisions += d
+			holds += h
+			if d > 0 then
+				firstDecision = firstDecision or nextWait
+			else
+				firstHold = firstHold or nextWait
 			end
 		end
 	end
-	return nil
-end
-
-local function countPendingDecisions(state: State, rootId: string): number
-	local total = 0
-	for _, c in getChildren(state, rootId) do
-		if not isClosed(c) then
-			if needsAttention(c) then
-				total += 1
-			end
-			total += countPendingDecisions(state, c.id)
-		end
-	end
-	return total
+	return decisions, holds, firstDecision or firstHold
 end
 
 local function countDescendants(state: State, rootId: string): (number, number, number)
@@ -469,7 +478,7 @@ local function workingCount(workers: { any }?): number
 	local count = 0
 	if workers then
 		for _, worker in workers do
-			if worker.working then
+			if worker.working == true then
 				count += 1
 			end
 		end
@@ -508,15 +517,49 @@ local function groupedBelow(state: State, byStep: { [string]: { any } }): { [str
 				return a.working == true
 			end
 			if a.slot ~= b.slot then return a.slot < b.slot end
-			return a.paneId < b.paneId
+			return (a.paneId or a.run) < (b.paneId or b.run)
 		end)
 	end
 	return below
 end
 
+local CHAT_TTL_MS = 10000
+
+-- Reuse the swarm read for "Serves no step". A chat reference is not a
+-- pane, a launch target, or another worker to add to the head count.
+local function rollUpChats(state: State)
+	local linked: { [string]: { any } } = {}
+	for _, node in state.nodes do
+		for _, ref in node.refs or {} do
+			local chat = state.chatActivity[ref]
+			if type(chat) == "table" and (chat.state == "working" or chat.state == "question")
+				and type(chat.where) == "string" and chat.where ~= "" then
+				local list = linked[node.id] or tern.json.array()
+				linked[node.id] = list
+				table.insert(list, {
+					ref = ref, where = chat.where, state = chat.state, run = node.id .. ":" .. ref,
+				})
+			end
+		end
+	end
+	state.linked = linked
+	state.linkedBelow = groupedBelow(state, linked)
+end
+
 local function rollUpWorkers(state: State)
 	state.workersBelow = groupedBelow(state, state.workers)
+	state.helpersBelow = groupedBelow(state, state.helpers)
 	state.remoteBelow = groupedBelow(state, state.remote)
+end
+
+local function activity(state: State, id: string): (number, number)
+	return workingCount(state.workers[id]) + workingCount(state.remote[id]) + workingCount(state.helpers[id]),
+		workingCount(state.workersBelow[id]) + workingCount(state.remoteBelow[id]) + workingCount(state.helpersBelow[id])
+end
+
+local function hasWorker(state: State, id: string): boolean
+	local workers = state.workers[id]
+	return workers ~= nil and #workers > 0
 end
 
 local function refreshRemote(state: State, cx: BlockCx)
@@ -588,6 +631,7 @@ local function buildAncestors(state: State, nodeId: string?): { any }
 	for i = 1, #chain - 1 do
 		local a = chain[i]
 		local stId = nodeStage(a)
+		local working, workingBelow = activity(state, a.id)
 		table.insert(out, {
 			id = a.id,
 			title = a.title,
@@ -596,8 +640,8 @@ local function buildAncestors(state: State, nodeId: string?): { any }
 			status = a.status or "active",
 			isClosed = isClosed(a),
 			isBuilding = isBuilding(a),
-			working = workingCount(state.workers[a.id]) + workingCount(state.remote[a.id]),
-			workingBelow = workingCount(state.workersBelow[a.id]) + workingCount(state.remoteBelow[a.id]),
+			working = working,
+			workingBelow = workingBelow,
 			depth = i - 1,
 		})
 	end
@@ -617,7 +661,7 @@ local function seedDefaults(state: State)
 	end
 end
 
-local function reconcileZoom(state: State, preferredZoomId: string?)
+local function reconcileZoom(state: State, preferredZoomId: string?, firstLoad: boolean)
 	seedDefaults(state)
 	if preferredZoomId and state.byId[preferredZoomId] then
 		state.zoomId = preferredZoomId
@@ -628,7 +672,7 @@ local function reconcileZoom(state: State, preferredZoomId: string?)
 	end
 	-- When there is a single top-level root, enter it automatically on first load
 	-- so you land directly on its Strategy/Tactic hierarchy without an extra click.
-	if not state.zoomId then
+	if firstLoad and not state.zoomId then
 		local roots = getChildren(state, nil)
 		if #roots == 1 then
 			state.zoomId = roots[1].id
@@ -691,18 +735,27 @@ end
 -- The step's state of play as rows for its details; empty when none is recorded.
 local function stateOfPlayRows(n: OutcomeNode): any
 	local rows = tern.json.array()
-	local s = n.stateOfPlay
-	if type(s) ~= "table" then
-		return rows
-	end
+	local s = n.stateOfPlay or {}
 	local function add(k: string, v: any)
 		if type(v) == "string" and v ~= "" then
 			table.insert(rows, { k = k, v = v })
 		end
 	end
+	if n.status == "paused" and n.notes then
+		for i = #n.notes, 1, -1 do
+			local note = n.notes[i]
+			if note.stance == "pause" then
+				add("Paused", note.text)
+				break
+			end
+		end
+	end
 	add("Stands", s.stands)
-	add("Next", s.next)
 	add("Waits on", s.blocker)
+	local cp = nodeCheckpoint(n)
+	local newerNext = (cp.nextStep or "") ~= "" and (cp.recordedAt or "") >= (s.at or "")
+	add("Next", if newerNext then cp.nextStep else s.next)
+	if not n.stateOfPlay then return rows end
 	local code = {}
 	for _, w in (if type(s.work) == "table" then s.work else {}) :: { any } do
 		local on = if type(w.branch) == "string" then " on " .. w.branch else ""
@@ -716,12 +769,22 @@ end
 local function serializeNode(state: State, n: OutcomeNode, includeChildren: boolean, depth: number): any
 	local kids = getChildren(state, n.id)
 	local totalDesc, doneDesc = countDescendants(state, n.id)
-	local pending = countPendingDecisions(state, n.id)
-	local waitNode = findFirstDecision(state, n.id)
+	local pending, held, waitNode = waitingBelow(state, n.id)
+	local working, workingBelow = activity(state, n.id)
 	local sess = n.session or {}
 	local cp = nodeCheckpoint(n)
 	local stId = nodeStage(n)
 	local isExp = state.expanded[n.id] == true
+	local parent = n.parentId and state.byId[n.parentId]
+	local coverage, gap = "", ""
+	if parent and n.sufficiencyGroup and n.sufficiencyGroup ~= "" then
+		for _, group in parent.sufficiencyGroups or {} do
+			if group.id == n.sufficiencyGroup then
+				coverage, gap = group.coverageClaim or "", group.knownGap or ""
+				break
+			end
+		end
+	end
 	local serializedKids = tern.json.array()
 	local hiddenDone = 0
 	if includeChildren then
@@ -771,6 +834,9 @@ local function serializeNode(state: State, n: OutcomeNode, includeChildren: bool
 		stateOfPlay = stateOfPlayRows(n),
 		parallelAssumption = n.parallelAssumption or "",
 		sufficiency = n.sufficiency or "",
+		invalidationSignal = n.invalidationSignal or "",
+		coverage = coverage,
+		coverageGap = gap,
 		decisionPrompt = nodeDecisionPrompt(n),
 		stageId = stId,
 		stageLabel = stageLabel(stId),
@@ -779,6 +845,8 @@ local function serializeNode(state: State, n: OutcomeNode, includeChildren: bool
 		preferredHost = n.preferredHost or "",
 		tetherPeer = n.tetherPeer or n.peer or "",
 		runningOn = runningOn(state, n),
+		linked = state.linked[n.id] or tern.json.array(),
+		linkedBelow = if not isExp then state.linkedBelow[n.id] or tern.json.array() else tern.json.array(),
 		requestNote = requestNote(n),
 		updateAsked = type(n.request) == "table" and n.request.kind == "update"
 			and (n.request.takenAt == nil or n.request.takenAt == ""),
@@ -786,25 +854,27 @@ local function serializeNode(state: State, n: OutcomeNode, includeChildren: bool
 		assignment = n.assignment,
 		autopilot = n.autopilot == true,
 		autopilotWait = n.autopilotWait or "",
-		hasLivePane = sess.hasLivePane == true,
+		hasLivePane = hasWorker(state, n.id),
 		hasExistingSession = sess.hasExisting == true,
 		isBuilding = isBuilding(n),
 		workers = state.workers[n.id] or tern.json.array(),
 		helpers = state.helpers[n.id] or tern.json.array(),
+		helpersBelow = if not isExp then state.helpersBelow[n.id] or tern.json.array() else tern.json.array(),
 		workersBelow = if not isExp then state.workersBelow[n.id] or tern.json.array() else tern.json.array(),
 		remote = state.remote[n.id] or tern.json.array(),
 		remoteBelow = if not isExp then state.remoteBelow[n.id] or tern.json.array() else tern.json.array(),
-		working = workingCount(state.workers[n.id]) + workingCount(state.remote[n.id]),
-		workingBelow = workingCount(state.workersBelow[n.id]) + workingCount(state.remoteBelow[n.id]),
+		working = working,
+		workingBelow = workingBelow,
 		sessionSummary = sess.summary or "",
 		lastDecision = cp.lastDecision or "",
 		openBlocker = cp.openBlocker or "",
-		nextStep = cp.nextStep or "",
 		directChildCount = #kids,
 		hiddenDone = hiddenDone,
 		totalDescendants = totalDesc,
 		doneDescendants = doneDesc,
 		pendingDecisions = pending,
+		holdsBelow = held,
+		onHold = hasHold(n),
 		waitingBelowId = waitNode and waitNode.id or "",
 		waitingBelowTitle = waitNode and waitNode.title or "",
 		expanded = isExp,
@@ -814,7 +884,6 @@ local function serializeNode(state: State, n: OutcomeNode, includeChildren: bool
 end
 
 -- How long what an owner said is used before it is asked again.
-local CHAT_TTL_MS = 10000
 local ISSUE_TTL_MS = 120000
 
 -- A JSON null or a missing field is "" to the pane.
@@ -956,6 +1025,8 @@ local function buildModel(state: State): any
 		tetherOnline = state.tetherOnline,
 		menuTick = state.menuTick,
 		peerLimits = state.peerLimits,
+		localLimit = state.localLimit,
+		localOnly = not state.computerTree,
 		copyProblem = state.copyProblem or "",
 		busyId = state.busyId or "",
 		refused = state.refused,
@@ -1024,7 +1095,7 @@ local function fetchWorkers(state: State, cx: BlockCx)
 		return
 	end
 	state.workersBusy = true
-	tern.process.run({ "python3", state.cliPath, "--store", state.storePath, "--json", "workers" }, nil, function(res)
+	tern.process.run({ "python3", state.cliPath, "--store", state.storePath, "--json", "workers" }, { timeout_ms = 5000 }, function(res)
 		state.workersBusy = false
 		if state.unmounted then
 			return
@@ -1034,10 +1105,16 @@ local function fetchWorkers(state: State, cx: BlockCx)
 			return
 		end
 		local ok, decoded = pcall(tern.json.decode, raw)
-		local workers = if ok and type(decoded) == "table" and type(decoded.workers) == "table" then decoded.workers else {}
+		local valid = ok and type(decoded) == "table" and type(decoded.workers) == "table"
 		state.workersRaw = raw
-		state.workers = workers
-		state.helpers = if ok and type(decoded) == "table" and type(decoded.helpers) == "table" then decoded.helpers else {}
+		state.workers = if valid then decoded.workers else {}
+		state.helpers = if valid and type(decoded.helpers) == "table" then decoded.helpers else {}
+		-- Older workers responses include sightings but no coverage. They
+		-- can't establish that a step with no sightings is really idle.
+		state.localLimit = if not valid or decoded.coverage == "unavailable" then "Local activity unavailable"
+			elseif decoded.coverage == "complete" then ""
+			elseif decoded.coverage == "partial" then "Local activity partial"
+			else "Local coverage unknown"
 		rollUpWorkers(state)
 		cx:render()
 	end)
@@ -1127,6 +1204,7 @@ local function fetchLoose(state: State, cx: BlockCx)
 		end
 		part.busy = true
 		local argv = { "python3", state.cliPath, "--store", state.storePath, "--json", "unaligned", "--only", kind }
+		if kind == "chat" then table.insert(argv, "--with-linked") end
 		tern.process.run(argv, { timeout_ms = READ_TIMEOUT_MS }, function(res)
 			part.busy = false
 			if state.unmounted then
@@ -1148,6 +1226,10 @@ local function fetchLoose(state: State, cx: BlockCx)
 			part.entries = {}
 			part.coverage = {}
 			part.note = nil
+			if kind == "chat" then
+				state.chatActivity = if good and type(decoded.linkedChats) == "table" then decoded.linkedChats else {}
+				rollUpChats(state)
+			end
 			if good then
 				for _, e in decoded[field] do
 					table.insert(part.entries, plainEntry(e))
@@ -1201,30 +1283,54 @@ local function startCountdown(state: State, cx: BlockCx, now: number)
 	tick()
 end
 
+local function readStoreRevision(storePath: string): number?
+	local ok, content = pcall(tern.fs.read, storePath .. "/.revision")
+	if not ok or type(content) ~= "string" then
+		return nil
+	end
+	local trimmed = string.gsub(content, "%s+", "")
+	return tonumber(trimmed)
+end
+
+local function loadFailed(state: State, cx: BlockCx, revision: number?, detail: string)
+	-- Tern statuses are single-line labels. Keep CLI diagnostics (including
+	-- tracebacks) in the panel, never in the status or a repeating toast.
+	state.failedRevision = revision
+	if state.error ~= detail then
+		state.error = detail
+		cx:status("error", { msg = "Could not load outcomes" })
+	end
+	cx:render()
+end
+
 -- Forward declaration
 local refresh: (state: State, cx: BlockCx, preferredZoomId: string?) -> ()
 
 refresh = function(state: State, cx: BlockCx, preferredZoomId: string?)
 	state.loading = true
+	state.refreshSeq += 1
+	local seq, zoomAtStart = state.refreshSeq, state.zoomId
+	-- Retry explicitly or on new data, not every 750 ms on the same error.
+	-- Sample before launch so an edit during a failed read still triggers a retry.
+	local revision = readStoreRevision(state.storePath)
 	tern.process.run(
 		{ "python3", state.cliPath, "--store", state.storePath, "--json", "list" },
 		nil,
 		function(res)
+			if state.unmounted or state.refreshSeq ~= seq then return end
 			state.loading = false
 			if res.status ~= 0 then
-				state.error = friendlyError(res.stderr, "Could not load outcomes")
-				cx:status("error", { msg = state.error })
-				cx:render()
+				loadFailed(state, cx, revision, friendlyError(res.stderr, "Could not load outcomes"))
 				return
 			end
 			local ok, decoded = pcall(tern.json.decode, res.stdout)
 			if not ok or type(decoded) ~= "table" then
-				state.error = "Invalid JSON from outcomes CLI"
-				cx:status("error", { msg = state.error })
-				cx:render()
+				loadFailed(state, cx, revision, "Invalid JSON from outcomes CLI")
 				return
 			end
+			local firstLoad = not state.loaded or #state.nodes == 0
 			state.error = nil
+			state.failedRevision = nil
 			state.loaded = true
 			state.revision = tonumber(decoded.revision) or 0
 			state.nodes = type(decoded.nodes) == "table" and decoded.nodes or {}
@@ -1235,7 +1341,9 @@ refresh = function(state: State, cx: BlockCx, preferredZoomId: string?)
 			state.copyProblem = type(decoded.copyProblem) == "string" and decoded.copyProblem or ""
 			rebuildIndex(state)
 			rollUpWorkers(state)
-			reconcileZoom(state, preferredZoomId)
+			rollUpChats(state)
+			-- A slow list response must never undo navigation or discard a new draft.
+			reconcileZoom(state, if state.zoomId == zoomAtStart then preferredZoomId else nil, firstLoad)
 			cx:status("idle", { msg = string.format("%d steps", #state.nodes) })
 			cx:render()
 			fetchStepTabs(state, cx)
@@ -1271,7 +1379,7 @@ local function launchSession(state: State, node: OutcomeNode, mode: "open" | "ne
 	end
 	state.busyId = node.id
 	-- An agent that is already there is only focused: nothing to get ready.
-	if mode == "new" or not (node.session and node.session.hasLivePane) then
+	if mode == "new" or not hasWorker(state, node.id) then
 		state.preparing[node.id] = node.title
 	end
 	cx:render()
@@ -1521,7 +1629,7 @@ local function offerAgentTabs(state: State, node: OutcomeNode, kind: "pick" | "m
 	end
 	local tabs = tern.json.array()
 	-- The menu of a step with an agent of its own has no use for another tab's.
-	local wantTabs = kind == "pick" or not (node.session and node.session.hasLivePane)
+	local wantTabs = kind == "pick" or not hasWorker(state, node.id)
 	local function answered()
 		answerAgentAsk(state, node, kind, tabs)
 		if kind == "pick" then
@@ -1935,7 +2043,7 @@ local function recordDecision(state: State, node: OutcomeNode, decision: string,
 			if res.status ~= 0 then
 				cx:toast("error", "Could not save decision", friendlyError(res.stderr, node.title))
 			else
-				cx:toast("info", "Decision saved", node.title)
+				cx:toast("info", if node.status == "paused" then "Decision saved · Still paused" else "Decision saved", node.title)
 			end
 			refresh(state, cx, state.zoomId)
 		end
@@ -2033,15 +2141,6 @@ local function linkRef(state: State, cx: BlockCx, id: string, ref: string)
 	end)
 end
 
-local function readStoreRevision(storePath: string): number?
-	local ok, content = pcall(tern.fs.read, storePath .. "/.revision")
-	if not ok or type(content) ~= "string" then
-		return nil
-	end
-	local trimmed = string.gsub(content, "%s+", "")
-	return tonumber(trimmed)
-end
-
 -- While a refusal is shown, look again: what has been sorted out is taken off, and with
 -- nothing left the banner goes.
 local function recheckRefused(state: State, cx: BlockCx)
@@ -2077,10 +2176,14 @@ local function scheduleWatcher(state: State, cx: BlockCx)
 			return
 		end
 		refreshRemote(state, cx)
+		if next(state.chatActivity) and tern.now() - state.loose.chat.at >= 2 * CHAT_TTL_MS then
+			state.chatActivity, state.linked, state.linkedBelow = {}, {}, {}
+			cx:render()
+		end
 		fetchSaid(state, cx)
 		fetchLoose(state, cx)
 		local diskRev = readStoreRevision(state.storePath)
-		if diskRev and diskRev ~= state.revision and not state.loading then
+		if diskRev and diskRev ~= state.revision and diskRev ~= state.failedRevision and not state.loading then
 			refresh(state, cx, state.zoomId)
 		end
 		state.tabsTick = ((state.tabsTick or 0) + 1) % 6
@@ -2148,6 +2251,7 @@ tern.block.define("tree", {
 			computerTree = false,
 			loaded = false,
 			loading = true,
+			refreshSeq = 0,
 			error = nil,
 			revision = -1,
 			here = "",
@@ -2173,10 +2277,15 @@ tern.block.define("tree", {
 			workersBelow = {},
 			remote = {},
 			remoteBelow = {},
+			chatActivity = {},
+			linked = {},
+			linkedBelow = {},
 			peerReports = {},
 			peerLimits = "",
 			paneKey = tostring(cx.pane),
 			helpers = {},
+			helpersBelow = {},
+			localLimit = "Checking local activity…",
 			agentChoice = nil,
 			choiceSeq = 0,
 			lastRetired = nil,
@@ -2294,7 +2403,7 @@ tern.block.define("tree", {
 		elseif action == "launch" then
 			local n = state.byId[val]
 			if n then
-				if n.session and n.session.hasLivePane then
+				if hasWorker(state, n.id) then
 					answerAgentAsk(state, n, "pick", tern.json.array())
 					launchSession(state, n, "auto", cx, windowKey)
 				else
@@ -2442,6 +2551,7 @@ tern.block.define("tree", {
 			if state.storePath == "" then
 				openStore(state, cx)
 			else
+				fetchWorkers(state, cx)
 				refresh(state, cx, state.zoomId)
 			end
 		end

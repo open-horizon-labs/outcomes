@@ -17,7 +17,8 @@ import json, pathlib, sys, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 home = pathlib.Path(sys.argv[1])
 def chat(cid, title):
-    return {"id": cid, "title": title, "state": "working", "peer": "laptop", "kind": "blank", "archived": None}
+    state = (home / "state").read_text().strip() if (home / "state").exists() else "working"
+    return {"id": cid, "title": title, "state": state, "peer": "laptop", "kind": "blank", "archived": None}
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if (home / "down").exists():
@@ -101,6 +102,8 @@ until_text .oc-loose-head 'Serves no step' 'chats not known' '1 issue'
 rm "$sandbox/down"
 ctl wait 11000 >/dev/null
 until_text .oc-ref 'Fixing the wake crash' 'working on laptop'
+until_text .oc-linked-chat 'laptop · Working'
+ctl tree .oc-linked-chat | jq -e '.nodes|length==1' >/dev/null
 until_text .oc-loose-head '1 chat' '1 issue'
 ctl tree .oc-loose-row | jq -e '.nodes|length==0' >/dev/null   # collapsed until asked
 ctl click .oc-loose-head >/dev/null
@@ -116,6 +119,17 @@ until_text .oc-loose-head '0 chats' '1 issue'
 ctl tree .oc-loose-chat | jq -e '.nodes|length==0' >/dev/null
 cli detail "$step" | jq -e '.outcome.refs | index("chat:333333333333")' >/dev/null
 until_text .oc-ref 'Loose chat'
+echo question > "$sandbox/state"
+ctl wait 11000 >/dev/null
+until_text .oc-linked-chat 'laptop · Needs you'
+echo ended > "$sandbox/state"
+ctl wait 11000 >/dev/null
+until_text .oc-ref 'ended on laptop'
+for _ in {1..40}; do
+    [[ -z $(text .oc-linked-chat) ]] && break
+    ctl wait 100 >/dev/null
+done
+ctl tree .oc-linked-chat | jq -e '.nodes|length==0' >/dev/null
 # A list read long ago is not shown as how things are now.
 touch "$sandbox/down"
 ctl click .oc-seg-map >/dev/null
