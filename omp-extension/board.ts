@@ -20,6 +20,39 @@ export function boardVisible(message: BoardMessage, step: string, worker: string
 	return message.toWorker === undefined || message.toWorker === worker;
 }
 
+interface BoardRequest {
+	id?: string;
+	text?: string;
+	to?: string;
+	toWorker?: string;
+	replyTo?: string;
+	ttl?: string;
+}
+
+// Some model adapters fill every unused string with "". Keep the CLI strict:
+// an empty destination on a post must never silently become a broadcast.
+export function boardRequest(step: string, request: BoardRequest) {
+	const { id, text, to, toWorker, replyTo, ttl } = request;
+	if (!step || (id && id !== step)) {
+		return { error: "The board uses your bound step. Bind first, then use to for the destination, not id." };
+	}
+	if (!text) {
+		if (to || toWorker || replyTo || ttl) return { error: "Supply text to post or reply." };
+		return { post: false, args: [] };
+	}
+	if (to && replyTo) return { error: "Choose either to or replyTo." };
+	if (toWorker && (!to || to === "*")) return { error: "Use toWorker with an exact destination step." };
+	if (!to && !replyTo && (to !== undefined || replyTo !== undefined || toWorker !== undefined)) {
+		return { error: "Specify to, replyTo, or to: \"*\" for the whole local tree." };
+	}
+	const args = [`--post=${text}`];
+	if (to && to !== "*") args.push(`--to=${to}`);
+	if (toWorker) args.push(`--to-worker=${toWorker}`);
+	if (replyTo) args.push(`--reply-to=${replyTo}`);
+	if (ttl) args.push(`--ttl=${ttl}`);
+	return { post: true, args };
+}
+
 interface Binding {
 	seen: Set<string>;
 	version?: string;

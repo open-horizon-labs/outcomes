@@ -2,7 +2,24 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { BoardInbox, boardVisible, type BoardMessage } from "./board";
+import { BoardInbox, boardRequest, boardVisible, type BoardMessage } from "./board";
+
+test("model-padded fields keep a reply linked to the intended decision and a read read-only", () => {
+	const empty = { id: "", text: "", to: "", toWorker: "", ttl: "", replyTo: "" };
+	expect(boardRequest("review", empty)).toEqual({ post: false, args: [] });
+	expect(boardRequest("review", { ...empty, text: "Hold", replyTo: "v2" }))
+		.toEqual({ post: true, args: ["--post=Hold", "--reply-to=v2"] });
+	expect(boardRequest("review", { ...empty, text: "Stop", to: "build", toWorker: "current" }).args)
+		.toEqual(["--post=Stop", "--to=build", "--to-worker=current"]);
+});
+
+test("empty or conflicting destinations do not widen a pinned post to the entire board", () => {
+	for (const fields of [{ to: "" }, { replyTo: "" }, { toWorker: "run:r" }, { to: "*", toWorker: "run:r" },
+		{ to: "one", replyTo: "old" }, { id: "other", to: "one" }]) {
+		expect(boardRequest("review", { ...fields, text: "Hold" }).error).toBeTruthy();
+	}
+	expect(boardRequest("review", { text: "FYI", to: "*" }).args).toEqual(["--post=FYI"]);
+});
 
 let store: string;
 beforeEach(() => {
