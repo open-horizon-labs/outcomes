@@ -385,7 +385,7 @@ class OutcomeCoreTests(unittest.TestCase):
 
         # Session registry + live pane vs saved session resolution
         sreg = SessionRegistry(self.root / "sessions.json")
-        sreg.record("step-1", pane_id="999001", cwd="/tmp/step-1")
+        sreg.record("step-1", pane_id="999001", session_id=real_sid, cwd="/tmp/step-1")
         live_panes = {
             "999001": {
                 "paneId": "999001",
@@ -527,6 +527,7 @@ class OutcomeCoreTests(unittest.TestCase):
         def snapshot() -> Dict[str, bool]:
             result = json.loads(subprocess.check_output(["python3", str(cli), "--json", "workers"], env=env))
             self.assertNotIn(step, result["workers"])
+            self.assertNotIn("deleted", result["helpers"])
             return {h["run"]: h["working"] for h in result["helpers"].get(step, [])}
 
         observation = dict(step=step, store=str(self.store.root.resolve()), name="Builder", pid=os.getpid())
@@ -534,8 +535,11 @@ class OutcomeCoreTests(unittest.TestCase):
         old.write_text(json.dumps(observation))
         new.write_text(json.dumps(observation))
         (directory / "other.json").write_text(json.dumps(dict(observation, store="/another/tree")))
+        (directory / "missing.json").write_text(json.dumps(dict(observation, step="deleted")))
         (directory / "partial.json").write_text("{")
         self.assertEqual(snapshot(), {"old": True, "new": True})
+        text = subprocess.check_output(["python3", str(cli), "workers"], env=env, text=True)
+        self.assertIn(f"{step}\thelper:Builder\tworking", text)
         old.unlink()
         self.assertEqual(snapshot(), {"new": True})
         # A stalled observer still has a live process; PID presence alone is not activity.
@@ -647,14 +651,38 @@ class OutcomeCoreTests(unittest.TestCase):
         self.assertEqual(observe(scope)["coverage"], "unavailable")
         self.assertFalse(fake.with_name("commands").exists())
 
+    def test_board_pins_the_active_sibling_and_rejects_an_idle_or_reassigned_tab(self) -> None:
+        fake = self._fake_tern()
+        a = self.store.create_outcome("Coordinator")["outcome"]["id"]
+        b = self.store.create_outcome("Receiver")["outcome"]["id"]
+        registry = SessionRegistry(self.root / "board-sessions.json")
+        for pid in (101, 102):
+            registry.record(b, pane_id=str(pid), session_id=self._pane_session_id(pid), store=self.store.root)
+        env = dict(os.environ, OUTCOMES_STORE=str(self.store.root), OUTCOMES_SESSIONS=str(registry.path),
+                   TERN_BIN=str(fake), TERN_WINDOW_KEY="")
+        cli = Path(__file__).resolve().parents[1] / "cli" / "outcomes.py"
+
+        def post(target: str):
+            return subprocess.run(["python3", str(cli), "--json", "board", a, "--post", "Use v2", "--to", b,
+                                   "--to-worker", target], env=env, capture_output=True, text=True)
+
+        sent = post("current")
+        self.assertEqual(sent.returncode, 0, sent.stderr)
+        identity = "session:" + self._pane_session_id(102)
+        self.assertEqual(json.loads(sent.stdout)["message"]["toWorker"], identity)
+        self.assertIn("No matching worker", post("session:" + self._pane_session_id(101)).stderr)
+        registry.record(a, pane_id="102", session_id=self._pane_session_id(102), exclusive=True, store=self.store.root)
+        self.assertIn("No matching worker", post(identity).stderr)
+        self.assertFalse(fake.with_name("commands").exists())
+
     def test_worker_activity_and_focus_follow_the_exact_bound_conversation(self) -> None:
         fake = self._fake_tern()
         a = self.store.create_outcome("Worker A")["outcome"]["id"]
         b = self.store.create_outcome("Worker B")["outcome"]["id"]
         registry = SessionRegistry(self.root / "worker-sessions.json")
         for pid in (101, 102, 105, 106, 201):
-            registry.record(a, pane_id=str(pid), session_id=self._pane_session_id(pid))
-        registry.record(b, pane_id="104", session_id=self._pane_session_id(999))
+            registry.record(a, pane_id=str(pid), session_id=self._pane_session_id(pid), store=self.store.root)
+        registry.record(b, pane_id="104", session_id=self._pane_session_id(999), store=self.store.root)
         cli = Path(__file__).resolve().parents[1] / "cli" / "outcomes.py"
         env = {k: v for k, v in os.environ.items() if k not in ("TERN_PANE", "TERN_WINDOW_KEY")}
         env.update(OUTCOMES_STORE=str(self.store.root), OUTCOMES_SESSIONS=str(registry.path), TERN_BIN=str(fake))
@@ -699,7 +727,7 @@ class OutcomeCoreTests(unittest.TestCase):
                 self.assertEqual(self.store.get_node(a)["ohStage"], stage)
                 self.assertFalse(self.store.get_node(a).get("adversarialChecks"))
 
-        registry.record(b, pane_id="102", session_id=self._pane_session_id(102), exclusive=True)
+        registry.record(b, pane_id="102", session_id=self._pane_session_id(102), exclusive=True, store=self.store.root)
         for oid, pid, sid in ((a, 102, 102), (b, 102, 999), (a, 105, 105), (a, 106, 106)):
             refused = run("adversarial", oid, "review", "--worker", str(pid), self._pane_session_id(sid))
             self.assertNotEqual(refused.returncode, 0)
@@ -732,7 +760,97 @@ class OutcomeCoreTests(unittest.TestCase):
             ["deferred", "selected", "selected", "candidate"],
         )
 
-    def test_an_agent_that_starts_building_a_step_is_bound_to_it(self) -> None:
+    def test_a_tagged_step_resolves_across_projects_only_when_unambiguous(self) -> None:
+        home = self.root / ".outcomes"
+        other = OutcomeStore(home / "projects" / "other")
+        step = other.create_outcome("Build elsewhere")["outcome"]["id"]
+        (home / "store").symlink_to(other.root)
+        env = dict(os.environ, HOME=str(self.root), OUTCOMES_STORE=str(self.store.root))
+        cli = Path(__file__).resolve().parents[1] / "cli" / "outcomes.py"
+
+        def match(oid: str) -> dict:
+            return json.loads(subprocess.check_output(["python3", str(cli), "--json", "match-step", oid], env=env))
+
+        self.assertEqual(match(step), {"outcomeId": step, "store": str(other.root)})
+        self.assertFalse((home / "sessions.json").exists())
+        self.assertEqual(match("missing"), {"outcomeId": None, "store": ""})
+        self.assertEqual(match("../nodes/" + step), {"outcomeId": None, "store": ""})
+        self.store.create_outcome("Duplicate", outcome_id=step)
+        self.assertEqual(match(step), {"outcomeId": None, "store": ""})
+
+    def test_live_workers_survive_saved_history_and_another_trees_same_id(self) -> None:
+        registry = SessionRegistry(self.root / "sessions.json")
+        step = "shared-step"
+        registry.record(step, pane_id="1", session_id="active", store=self.store.root)
+        for n in range(12):
+            registry.record(step, session_id=f"past-{n}", store=self.store.root)
+        registry.record(step, pane_id="2", session_id="other", store=self.root / "other")
+        self.assertEqual(registry.conversation_step("1"), (step, str(self.store.root)))
+        self.assertEqual(registry.conversation_step("2"), (step, str(self.root / "other")))
+
+    def test_worker_actions_require_this_tree_and_live_session_even_on_a_shared_id(self) -> None:
+        fake = self._fake_tern()
+        other = OutcomeStore(self.root / "other")
+        step = self.store.create_outcome("Shared ID")["outcome"]["id"]
+        other.create_outcome("Different work", outcome_id=step)
+        registry = SessionRegistry(self.root / "sessions.json")
+        sid = self._pane_session_id(102)
+        registry.record(step, pane_id="102", session_id=sid, store=other.root, exclusive=True)
+        registry.record(step, pane_id="101", session_id=self._pane_session_id(999), store=self.store.root)
+        registry.record(step, pane_id="104", session_id=self._pane_session_id(104))  # old, unscoped
+        cli = Path(__file__).resolve().parents[1] / "cli" / "outcomes.py"
+        env = dict(os.environ, OUTCOMES_SESSIONS=str(registry.path), TERN_BIN=str(fake), TERN_WINDOW_KEY="")
+
+        def run(store: OutcomeStore, *args: str, ok: bool = True) -> Any:
+            result = subprocess.run(["python3", str(cli), "--store", str(store.root), "--json", *args],
+                                    env=env, text=True, capture_output=True)
+            self.assertEqual(result.returncode == 0, ok, result.stderr or result.stdout)
+            return json.loads(result.stdout) if ok else result.stderr
+
+        self.assertEqual(run(self.store, "workers")["workers"], {})
+        self.assertFalse(run(self.store, "agent-tabs", step)["hasLivePane"])
+        self.assertEqual(run(other, "workers")["workers"][step][0]["paneId"], "102")
+        self.assertIn("closed or changed", run(self.store, "focus-worker", step, "102", sid, ok=False))
+        self.assertIn("No agent", run(self.store, "next", step, ok=False))
+        self.assertFalse(fake.with_name("commands").exists())
+        run(self.store, "checkpoint", step, "--pane-id", "102", "--session-id", sid)
+        self.assertEqual(run(self.store, "match-pane", "102")["store"], str(other.root))
+        run(self.store, "attach", step, "--pane-id", "102")
+        self.assertEqual(run(other, "workers")["workers"], {})
+        self.assertEqual(run(self.store, "workers")["workers"][step][0]["sessionId"], sid)
+
+    def test_local_worker_inspection_distinguishes_unknown_from_idle(self) -> None:
+        fake = self._fake_tern()
+        step = self.store.create_outcome("Inspect me")["outcome"]["id"]
+        reg = SessionRegistry(self.root / "sessions.json")
+        reg.record(step, pane_id="102", session_id=self._pane_session_id(102), store=self.store.root)
+        cli = Path(__file__).resolve().parents[1] / "cli" / "outcomes.py"
+        env = dict(os.environ, OUTCOMES_STORE=str(self.store.root), OUTCOMES_SESSIONS=str(reg.path),
+                   TERN_BIN=str(fake), TERN_WINDOW_KEY="")
+
+        def report() -> dict:
+            return json.loads(subprocess.check_output(["python3", str(cli), "--json", "workers"], env=env))
+
+        self.assertEqual(report()["coverage"], "complete")
+        saved = reg.path.read_bytes()
+        reg.path.write_text("not JSON")
+        self.assertEqual(report()["coverage"], "unavailable")
+        reg.path.write_bytes(saved)
+        first = fake.with_name("inspect-first.json")
+        data = json.loads(first.read_text())
+        del next(p for p in data["panes"] if p["pane"] == 102)["working"]
+        first.write_text(json.dumps(data))
+        unknown = report()
+        self.assertEqual(unknown["coverage"], "partial")
+        self.assertIsNone(unknown["workers"][step][0]["working"])
+        fake.with_name("inspect-2.json").unlink()
+        data["panes"] = []
+        first.write_text(json.dumps(data))
+        self.assertEqual(report()["coverage"], "partial")
+        first.unlink()
+        self.assertEqual(report()["coverage"], "unavailable")
+
+    def test_recording_build_progress_does_not_transfer_the_coordinators_tab(self) -> None:
         fake = self._fake_tern()
         step = self.store.create_outcome("Build me")["outcome"]["id"]
         registry = SessionRegistry(self.root / "bound.json")
@@ -745,11 +863,14 @@ class OutcomeCoreTests(unittest.TestCase):
                                   capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stderr)
 
-        stage("aim", "101")
-        stage("execute", "105")  # a shell, not an agent
-        self.assertEqual(registry.pane_owners(), {})
         stage("execute", "101")
-        self.assertEqual(registry.pane_owners(), {"101": step})
+        self.assertEqual(registry.pane_owners(), {})
+        parent = self.store.create_outcome("Coordinator")["outcome"]["id"]
+        registry.record(parent, pane_id="101", session_id=self._pane_session_id(101), store=self.store.root)
+        stage("aim", "101")
+        stage("execute", "101")
+        self.assertEqual(self.store.get_node(step)["ohStage"], "execute")
+        self.assertEqual(registry.pane_owners(), {"101": parent})
         self.assertNotIn("assignment", self.store.get_node(step))
 
     def test_window_agent_tabs_from_tern_inspect(self) -> None:
@@ -836,7 +957,7 @@ class OutcomeCoreTests(unittest.TestCase):
         hidden = self.store.create_outcome("Under abandoned", parent_id=rejected)["outcome"]["id"]
         sreg = SessionRegistry(self.root / "sessions.json")
         for step, pid in ((deep, 301), (zoomed, 302), (sibling, 303), (hidden, 304)):
-            sreg.record(step, pane_id=str(pid), session_id=self._pane_session_id(pid), cwd="/tmp")
+            sreg.record(step, pane_id=str(pid), session_id=self._pane_session_id(pid), cwd="/tmp", store=self.store.root)
         # 305 is not recorded at all.
 
         cli_path = Path(__file__).resolve().parents[1] / "cli" / "outcomes.py"
@@ -884,7 +1005,6 @@ class OutcomeCoreTests(unittest.TestCase):
                 session_entries=sreg.for_outcome("step-a"),
                 checkpoints=[{"sessionId": sid, "cwd": str(worktree)}],
                 live_panes=live_panes,
-                worktree_paths=[worktree],
                 pane_owners=sreg.pane_owners(),
             )
             st_b = resolve_session_state(
@@ -936,6 +1056,10 @@ class OutcomeCoreTests(unittest.TestCase):
         self.assertIn("No agent", cli("autopilot", step_a, "play", ok=False))
         self.assertFalse(self.store.get_node(step_a).get("autopilot"))
         self.assertEqual(self.store.get_node(step_a)["ohStage"], "aim")
+        # A helper can be first to register, before its parent was ever bound.
+        result = cli("session-record", step_a, "--pane-id", "102", "--session-id", self._pane_session_id(999))
+        self.assertFalse(result["recorded"])
+        self.assertIsNone(cli("match-pane", "102")["outcomeId"])
         # A passive registration does not mean this agent has received an assignment.
         cli("session-record", step_a, "--pane-id", "102", "--session-id", self._pane_session_id(102))
         attached = cli("attach", step_a, "--pane-id", "102")

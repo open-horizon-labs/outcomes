@@ -9,11 +9,17 @@ import socket
 import subprocess
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from functools import wraps
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .copies import is_checkout_of
 from .store import plain_name
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - host lacks POSIX advisory locks
+    fcntl = None
 
 _SESSION_FILE_ID_RE = re.compile(r"_([0-9a-fA-F-]{8,})\.jsonl$")
 # Icon-font glyphs omp puts in front of a title; a menu drawn in another font shows them as boxes.
@@ -145,29 +151,44 @@ def is_omp_plugin_linked(
         return False
 
 
+def _registry_write(change):
+    """Different projects and processes update one file; atomic rename alone loses writes."""
+    @wraps(change)
+    def locked(self, *args, **kwargs):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if fcntl is None:
+            return change(self, *args, **kwargs)
+        with self.path.with_name(self.path.name + ".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            return change(self, *args, **kwargs)
+    return locked
+
+
 class SessionRegistry:
     """Host-local registry mapping outcome IDs to live Tern panes, omp session IDs, and Tether chats."""
 
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path).expanduser().resolve()
-        self.path.parent.mkdir(parents=True, exist_ok=True)
 
     def _load(self) -> Dict[str, Any]:
-        if not self.path.is_file():
-            return {"sessions": {}}
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
-            if isinstance(data, dict) and isinstance(data.get("sessions"), dict):
-                return data
+        except FileNotFoundError:
             return {"sessions": {}}
-        except (OSError, ValueError):
-            return {"sessions": {}}
+        except (OSError, ValueError) as exc:
+            raise HydrationError("Could not read the session registry.") from exc
+        if not (isinstance(data, dict) and isinstance(data.get("sessions"), dict)
+                and all(isinstance(entries, list) and all(isinstance(e, dict) for e in entries)
+                        for entries in data["sessions"].values())):
+            raise HydrationError("Invalid session registry.")
+        return data
 
     def _save(self, data: Dict[str, Any]) -> None:
         tmp = self.path.with_suffix(f".tmp.{os.getpid()}")
         tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         os.replace(tmp, self.path)
 
+    @_registry_write
     def record(
         self,
         outcome_id: str,
@@ -189,17 +210,20 @@ class SessionRegistry:
         """
         data = self._load()
         sessions: Dict[str, Any] = data.setdefault("sessions", {})
-        entries: List[Dict[str, Any]] = list(sessions.get(outcome_id) or [])
         now = _utc_now()
         host = host_id or default_host_id()
         pane_str = str(pane_id).strip() if pane_id is not None and str(pane_id).strip() else None
         sid_str = str(session_id).strip() if session_id is not None and str(session_id).strip() else None
         chat_str = str(tether_chat_id).strip() if tether_chat_id is not None and str(tether_chat_id).strip() else None
 
+        root = str(store.resolve()) if store is not None else None
         if exclusive and (pane_str or sid_str):
-            for other_id in [k for k in sessions if k != outcome_id]:
+            for other_id in list(sessions):
                 kept: List[Dict[str, Any]] = []
                 for e in sessions[other_id] or []:
+                    if other_id == outcome_id and e.get("store") == root:
+                        kept.append(e)
+                        continue
                     if pane_str and e.get("paneId") == pane_str:
                         e = {**e, "paneId": None}
                     if sid_str and e.get("sessionId") == sid_str:
@@ -211,8 +235,11 @@ class SessionRegistry:
                 else:
                     del sessions[other_id]
 
+        entries = sessions.get(outcome_id) or []
         match_idx: Optional[int] = None
         for idx, e in enumerate(entries):
+            if e.get("store") != root:
+                continue
             if pane_str and e.get("paneId") == pane_str:
                 match_idx = idx
                 break
@@ -249,19 +276,33 @@ class SessionRegistry:
                 "updatedAt": now,
             }
 
-        if pane_str and store is not None:
-            entry["store"] = str(store.resolve())
+        if root is not None:
+            entry["store"] = root
+        if pane_str and root is not None:
             entry["windowKey"] = window_key if window_key is not None else os.environ.get("TERN_WINDOW_KEY", "")
         entries.insert(0, entry)
-        sessions[outcome_id] = entries[:10]
+        # Limit saved history, never live assignments or an unrelated tree's entries.
+        history = 0
+        kept = []
+        for e in entries:
+            if e.get("store") == root and not e.get("paneId"):
+                history += 1
+                if history > 10:
+                    continue
+            kept.append(e)
+        sessions[outcome_id] = kept
         self._save(data)
         return entry
 
-    def pane_owners(self, sessions: Optional[Dict[str, List[Dict[str, Any]]]] = None) -> Dict[str, str]:
+    def pane_owners(
+        self, sessions: Optional[Dict[str, List[Dict[str, Any]]]] = None,
+        *, store: Optional[Path] = None, panes: Optional[Dict[str, Dict[str, Any]]] = None,
+    ) -> Dict[str, str]:
         """Pane id -> the step it is recorded on (`sessions`: an `all()` already read).
 
         Registries written before panes were exclusive can name a pane twice; the
-        entry updated last wins.
+        entry updated last wins. A tab claimed elsewhere or no longer running
+        that conversation is reserved ("") but is not this tree's worker.
         """
         owners: Dict[str, str] = {}
         stamps: Dict[str, str] = {}
@@ -272,7 +313,12 @@ class SessionRegistry:
                     continue
                 stamp = str(e.get("updatedAt") or "")
                 if str(pid) not in owners or stamp > stamps[str(pid)]:
-                    owners[str(pid)] = oid
+                    ours = store is None or e.get("store") == str(store)
+                    if panes is not None:
+                        pane = panes.get(str(pid))
+                        ours = ours and bool(pane and pane["live"] and pane.get("sessionId")
+                                             and pane["sessionId"] == e.get("sessionId"))
+                    owners[str(pid)] = oid if ours else ""
                     stamps[str(pid)] = stamp
         return owners
 
@@ -289,6 +335,7 @@ class SessionRegistry:
             here = next((f for f in found if f[2].get("sessionId") == session_id), None)
         return (here[1], str(here[2].get("store") or "")) if here else (None, "")
 
+    @_registry_write
     def release_pane(self, pane_id: str, session_id: str) -> None:
         """Another conversation runs in this tab now: earlier ones keep their step, not the tab."""
         data = self._load()
@@ -301,13 +348,12 @@ class SessionRegistry:
         if changed:
             self._save(data)
 
-    def for_outcome(self, outcome_id: str) -> List[Dict[str, Any]]:
-        data = self._load()
-        return list(data.get("sessions", {}).get(outcome_id) or [])
+    def for_outcome(self, outcome_id: str, *, store: Optional[Path] = None) -> List[Dict[str, Any]]:
+        entries = self._load().get("sessions", {}).get(outcome_id) or []
+        return [e for e in entries if store is None or e.get("store") == str(store)]
 
     def all(self) -> Dict[str, List[Dict[str, Any]]]:
-        data = self._load()
-        return {k: list(v) for k, v in (data.get("sessions") or {}).items() if isinstance(v, list)}
+        return self._load()["sessions"]
 
 
 def _parse_tern_inspect_payload(data: Dict[str, Any], panes: Dict[str, Dict[str, Any]], window_key: Optional[str]) -> None:
@@ -325,7 +371,7 @@ def _parse_tern_inspect_payload(data: Dict[str, Any], panes: Dict[str, Dict[str,
             "cwd": str(p.get("cwd") or ""),
             "exited": p.get("exited"),
             "live": p.get("exited") is None,
-            "working": bool(p.get("working", False)),
+            "working": p.get("working") if isinstance(p.get("working"), bool) else None,
             "quietMs": p.get("quiet_ms"),
             "ompSessionFile": omp_file or None,
             "sessionId": m.group(1) if m else None,
@@ -345,7 +391,7 @@ def _parse_tern_inspect_payload(data: Dict[str, Any], panes: Dict[str, Dict[str,
                         "cwd": str(blk.get("cwd") or ""),
                         "exited": blk.get("exited"),
                         "live": bool(blk.get("live", blk.get("exited") is None)),
-                        "working": False,
+                        "working": None,
                         "quietMs": None,
                         "ompSessionFile": None,
                         "sessionId": None,
@@ -436,7 +482,7 @@ def window_agent_tabs(
             "paneId": p["paneId"],
             "title": p.get("tabName") or _PRIVATE_USE_RE.sub("", p.get("title") or "").strip(),
             "tab": p.get("tabNumber"),
-            "working": bool(p.get("working")),
+            "working": p.get("working"),
             "onScreen": bool(p.get("onScreen")),
             "sessionId": p["sessionId"],
             "cwd": p.get("cwd") or "",
@@ -498,13 +544,20 @@ def inspect_tern_window(tbin: str, win_key: Optional[str], timeout: float) -> Op
 
 def inspect_tern_panes(tern_bin: Optional[str] = None, timeout: float = 1.5) -> Dict[str, Dict[str, Any]]:
     """Query `tern inspect --json` across all connected windows and return pane_id -> metadata."""
+    return inspect_tern_activity(tern_bin, timeout)[0]
+
+
+def inspect_tern_activity(
+    tern_bin: Optional[str] = None, timeout: float = 1.5,
+) -> Tuple[Dict[str, Dict[str, Any]], str]:
+    """Distinguish an inspected empty window from an unreachable one."""
     tbin = tern_bin or resolve_tern_bin()
     if not tbin:
-        return {}
+        return {}, "unavailable"
 
     first = inspect_tern_window(tbin, None, timeout)
-    if not first:
-        return {}
+    if not first or not isinstance(first.get("panes"), list):
+        return {}, "unavailable"
 
     panes: Dict[str, Dict[str, Any]] = {}
     # Without TERN_WINDOW_KEY (run by the Tern daemon) `tern inspect` reads the
@@ -525,12 +578,15 @@ def inspect_tern_panes(tern_bin: Optional[str] = None, timeout: float = 1.5) -> 
             seen.add(w)
             extra_windows.append(w)
 
+    coverage = "complete"
     for w in extra_windows:
         wdata = inspect_tern_window(tbin, w, timeout)
-        if wdata:
+        if wdata and isinstance(wdata.get("panes"), list):
             _parse_tern_inspect_payload(wdata, panes, w)
+        else:
+            coverage = "partial"
 
-    return panes
+    return panes, coverage
 
 
 _UUID_RE = None
@@ -577,7 +633,6 @@ def resolve_session_state(
     session_entries: List[Dict[str, Any]],
     checkpoints: List[Dict[str, Any]],
     live_panes: Dict[str, Dict[str, Any]],
-    worktree_paths: Optional[List[Path]] = None,
     tether_chats: Optional[List[Dict[str, Any]]] = None,
     pane_owners: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
@@ -607,13 +662,13 @@ def resolve_session_state(
 
     for entry in session_entries:
         pid = entry.get("paneId")
-        if pid and str(pid) in live_panes and live_panes[str(pid)].get("live"):
-            pinfo = live_panes[str(pid)]
+        pinfo = live_panes.get(str(pid)) if pid and str(pid) not in elsewhere else None
+        if pinfo and pinfo.get("live") and pinfo.get("sessionId") and pinfo["sessionId"] == entry.get("sessionId"):
             if live_pane_id is None:
                 live_pane_id = str(pid)
                 live_pane_title = pinfo.get("title") or None
                 live_window_key = pinfo.get("windowKey")
-                working = bool(pinfo.get("working", False))
+                working = pinfo.get("working")
             if not saved_session_id and _is_resumable_session_id(pinfo.get("sessionId")):
                 saved_session_id = pinfo.get("sessionId")
             if not saved_cwd and pinfo.get("cwd"):
@@ -627,28 +682,8 @@ def resolve_session_state(
         if not peer and entry.get("peer"):
             peer = str(entry["peer"])
 
-    # Also match live panes running directly inside an outcome-isolated worktree
-    if live_pane_id is None and worktree_paths:
-        wt_resolved = [p.expanduser().resolve() for p in worktree_paths]
-        for pid, pinfo in live_panes.items():
-            if pid in elsewhere or not pinfo.get("live") or not pinfo.get("cwd"):
-                continue
-            try:
-                pcwd = Path(pinfo["cwd"]).expanduser().resolve()
-            except OSError:
-                continue
-            if any(pcwd == wt or wt in pcwd.parents for wt in wt_resolved):
-                live_pane_id = pid
-                live_pane_title = pinfo.get("title") or None
-                live_window_key = pinfo.get("windowKey")
-                working = bool(pinfo.get("working", False))
-                if not saved_session_id and _is_resumable_session_id(pinfo.get("sessionId")):
-                    saved_session_id = pinfo.get("sessionId")
-                if not saved_cwd:
-                    saved_cwd = pinfo.get("cwd")
-                break
-
-    # Fall back to checkpoints for resumable sessionId / cwd
+    # A cwd can outlive a binding or belong to a shell. Only resume a saved
+    # conversation from a checkpoint, never claim a live tab by its directory.
     for cp in reversed(checkpoints or []):
         if not saved_session_id and resumable(cp.get("sessionId")):
             saved_session_id = str(cp["sessionId"]).strip()

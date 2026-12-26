@@ -359,7 +359,7 @@ export function renderOutcomeResult(
 	const expanded = Boolean(options?.expanded);
 	const details = result.details;
 
-	if (!details) {
+	if (!details || (details.ok && details.action === "board")) {
 		const raw = extractText(result);
 		if (!raw) return undefined;
 		const lines = raw.split("\n");

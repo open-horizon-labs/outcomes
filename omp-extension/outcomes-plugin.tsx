@@ -28,6 +28,7 @@ import { invokedStage, stageNote, stageOfSkillPath, type Stage } from "./stage-n
 import { runLaunch, type LaunchResult } from "./launch";
 import { cliTimeout, HOOK_BUDGET_MS, TAKE_WAIT_MS, TakeUp } from "./take-up";
 import { observeHelperActivity } from "./helper-activity";
+import { BoardInbox, boardVisible, type BoardMessage } from "./board";
 import { renderOutcomeCall, renderOutcomeResult, type OutcomeToolDetails } from "./tool-render";
 import { parseStepMarker, refusalText, takenText, waitingText, type Taken } from "./step-marker";
 
@@ -193,9 +194,30 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 	const cliPath = process.env.OUTCOMES_CLI || path.resolve(__dirname, "..", "cli", "outcomes.py");
 	const hostId = process.env.OUTCOMES_HOST_ID || os.hostname();
 	const sessionsPath = process.env.OUTCOMES_SESSIONS || path.join(os.homedir(), ".outcomes", "sessions.json");
-	observeHelperActivity(pi, sessionsPath, cwd => {
-		resolveOutcomeForCwd(cwd);
-		return storeDir;
+	// A child inherits the parent's cwd, pane and environment, not its assignment.
+	const helperAssignment = observeHelperActivity(pi, sessionsPath, runPython, packMessage);
+	const z = pi.zod;
+	const boardMessage = z.object({
+		id: z.string(), fromStep: z.string(), toStep: z.string().nullable(), toWorker: z.string().optional(),
+		text: z.string(), sender: z.string(), replyTo: z.string().nullable(),
+		createdAt: z.string(), expiresAt: z.string().nullable(),
+	});
+	const boardList = z.object({ messages: z.array(boardMessage) });
+	const boardPost = z.object({ message: boardMessage });
+	function boardArgs(step: string, worker?: string) {
+		const args = ["--json", "board", step];
+		if (worker) args.push(`--worker=${worker}`);
+		return args;
+	}
+	const board = new BoardInbox((step, store, worker) => {
+		const res = runCli(boardArgs(step, worker), store);
+		if (!res.ok) return;
+		// A partial or incompatible CLI response must not block the worker's tool call.
+		try {
+			return boardList.safeParse(JSON.parse(res.stdout)).data?.messages;
+		} catch (error) {
+			if (!(error instanceof SyntaxError)) throw error;
+		}
 	});
 	const ternPane = (process.env.TERN_PANE || "").trim();
 	let activeOutcomeId = (process.env.OUTCOMES_ACTIVE_ID || "").trim();
@@ -208,9 +230,9 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 	let hookDeadline = Infinity;
 	let sessionsStamp = -1;
 
-	function runCli(args: string[]): { ok: boolean; stdout: string; stderr: string } {
-		if (!storeDir) return { ok: false, stdout: "", stderr: storeError };
-		return runPython(["--store", storeDir, ...args]);
+	function runCli(args: string[], store = storeDir): { ok: boolean; stdout: string; stderr: string } {
+		if (!store) return { ok: false, stdout: "", stderr: storeError };
+		return runPython(["--store", store, ...args]);
 	}
 
 	function useStore(dir: string) {
@@ -241,11 +263,11 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		};
 	}
 
-	function loadSnapshot(includeArchived = false, fast = false): OutcomeSnapshot | null {
+	function loadSnapshot(includeArchived = false, fast = false, store = storeDir): OutcomeSnapshot | null {
 		const args = ["--json", "list"];
 		if (includeArchived) args.push("--all");
 		if (fast) args.push("--fast");
-		const res = runCli(args);
+		const res = runCli(args, store);
 		if (!res.ok || !res.stdout) return null;
 		try {
 			return JSON.parse(res.stdout) as OutcomeSnapshot;
@@ -279,16 +301,25 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		const res = runPython(["--json", "match-pane", ternPane, "--session-id", conversation]);
 		if (!res.ok || !res.stdout) return;
 		const owner = JSON.parse(res.stdout) as { outcomeId: string | null; store: string };
-		if (!owner.outcomeId || owner.outcomeId === activeOutcomeId) return;
-		// A step can be in another tree than this folder's: the pane says which.
-		if (owner.store) useStore(owner.store);
+		if (!owner.outcomeId) return;
+		// A step can be in another tree than this folder's, even with the same id.
+		if (owner.store && owner.store !== storeDir) {
+			useStore(owner.store);
+			packSentFor = "";
+		} else if (owner.outcomeId === activeOutcomeId) return;
 		bindStep(owner.outcomeId);
 	}
 
 	// A helper works for the conversation in its tab, so it has none of its own to go by.
-	function conversationId(): string {
-		if (!lastCtx || lastCtx.agent?.kind === "sub") return "";
-		return String(lastCtx.sessionManager?.getSessionId?.() || "");
+	function conversationId(ctx = lastCtx): string {
+		if (!ctx || ctx.agent?.kind === "sub") return "";
+		return String(ctx.sessionManager?.getSessionId?.() || "");
+	}
+
+	function boardWorker(ctx: ExtensionContext, run?: string): string | undefined {
+		if (run) return `run:${run}`;
+		const session = conversationId(ctx);
+		return session ? `session:${session}` : undefined;
 	}
 
 	// The step stays with the conversation, not with the tab or the process it ran in.
@@ -441,6 +472,7 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 	// the CLI's (`outcomes due`); this only asks it what is due and sends the text it gets back
 	// to the agent as a user message, in the same conversation.
 	let lastCtx: ExtensionContext | null = null;
+	let continuing = false;
 	let acknowledging: { oid: string; sid: string; id: string } | null = null;
 
 	function finishAcknowledgement(ctx: ExtensionContext, success: boolean) {
@@ -509,19 +541,21 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		const ctx = lastCtx;
 		if (!ctx?.hasUI) return;
 		try {
-			if (!ctx.isIdle()) return; // agent_end picks up changes during a turn
+			if (continuing || !ctx.isIdle()) return; // only a terminal agent_end releases the turn
 			const before = activeOutcomeId;
+			const previousStore = storeDir;
 			followAttachedStep();
-			if (before !== activeOutcomeId) updateWidget(ctx, true);
+			if (before !== activeOutcomeId || previousStore !== storeDir) updateWidget(ctx, true);
 			if (activeOutcomeId) deliverDue(ctx, false);
 		} catch {
 			// Never take the session down for a request
 		}
 	}
-	if (ternPane) fs.watchFile(sessionsPath, watchOptions, onStoreChange);
 	pi.on("session_shutdown", (_event, ctx) => {
+		if (ctx.agent.kind === "sub") return;
 		finishAcknowledgement(ctx, false);
 		lastCtx = null;
+		continuing = false;
 		useStore("");
 		if (ternPane) fs.unwatchFile(sessionsPath, onStoreChange);
 	});
@@ -964,6 +998,8 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 	}
 
 	pi.on("session_start", async (_event, ctx) => {
+		if (ctx.agent.kind === "sub") return;
+		if (ternPane) fs.watchFile(sessionsPath, watchOptions, onStoreChange);
 		const oid = enterConversation(ctx);
 		updateWidget(ctx);
 		deliverDue(ctx, false);
@@ -973,11 +1009,11 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 	});
 
 	// The step's context pack as the agent is given it, "" when there is none to read.
-	function packMessage(oid: string): string {
-		// `pack` adds what wm3 knows about the step's subject; the file alone is the fallback.
-		const built = runCli(["pack", oid]);
+	function packMessage(oid: string, incomingStore?: string): string {
+		// Never substitute a cached local pack for an incoming assignment from another project.
+		const built = incomingStore ? runPython(["--store", incomingStore, "pack", oid]) : runCli(["pack", oid]);
 		let text = built.ok ? built.stdout.trim() : "";
-		if (!text) {
+		if (!text && !incomingStore) {
 			try {
 				text = fs.readFileSync(packPath || path.join(storeDir, "packs", oid, "general.md"), "utf8").trim();
 			} catch {
@@ -1011,7 +1047,10 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 	}
 
 	pi.on("session_switch", async (event, ctx) => {
+		board.reset();
+		if (ctx.agent.kind === "sub") return;
 		finishAcknowledgement(ctx, false);
+		continuing = false;
 		packSentFor = "";
 		taking.drop();
 		if (event.reason !== "fork") leaveStep(); // a fork carries on the same work
@@ -1022,6 +1061,7 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 	// The step's reasoning goes into the transcript as one hidden message before the agent
 	// starts: when the session first has a step, and again when it is handed another one.
 	pi.on("before_agent_start", async (event, ctx) => {
+		if (ctx.agent.kind === "sub") return;
 		// A chat another computer started for a step takes the step up before the model's turn.
 		// Only its first message can ask that: the same line pasted later is just text.
 		const marker = ctx.sessionManager.getBranch().some(e => e.type === "message" && e.message.role === "user")
@@ -1054,8 +1094,9 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 			}
 		}
 		const before = activeOutcomeId;
+		const previousStore = storeDir;
 		const oid = resolveOutcomeForCwd(ctx.cwd);
-		if (oid !== before) updateWidget(ctx);
+		if (oid !== before || previousStore !== storeDir) updateWidget(ctx);
 		if (!oid || oid === packSentFor) return;
 		const content = packMessage(oid);
 		if (!content) return;
@@ -1063,6 +1104,21 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		return { message: { customType: "outcome-context-pack", content, display: false } };
 	});
 
+	// Unlike the startup pack, a board can change during a long turn. Read at
+	// existing boundaries only: a post never starts a turn or takes over a tab.
+	function boardNotice(ctx: ExtensionContext): string {
+		if (ctx.agent.kind === "sub") {
+			const assigned = helperAssignment();
+			return assigned?.store ? board.notice(assigned.step, assigned.store, boardWorker(ctx, assigned.run)) : "";
+		}
+		if (taking.step || !activeOutcomeId || !storeDir || acknowledging) return "";
+		return board.notice(activeOutcomeId, storeDir, boardWorker(ctx));
+	}
+
+	pi.on("before_agent_start", (_event, ctx) => {
+		const content = boardNotice(ctx);
+		if (content) return { message: { customType: "outcome-board", content, display: false } };
+	});
 	// The stage skills are stock and know nothing of the tree. When one is run, or the agent
 	// reads one by itself, that turn gets a note saying what the stage owes the step.
 	let notedStage = "";
@@ -1074,6 +1130,7 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 	}
 
 	pi.on("before_agent_start", async (event, ctx) => {
+		if (ctx.agent.kind === "sub") return;
 		const stage = invokedStage(event.prompt);
 		notedStage = stage;
 		if (!stage) return;
@@ -1083,18 +1140,28 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 	});
 
 	pi.on("tool_call", async (event: unknown, ctx) => {
-		if (!event || typeof event !== "object" || !("toolName" in event) || event.toolName !== "read") return;
-		const input = "input" in event && event.input && typeof event.input === "object" ? event.input : {};
-		const target = "path" in input && typeof input.path === "string" ? input.path : "";
-		const stage = stageOfSkillPath(target);
-		if (!stage || stage === notedStage) return;
-		notedStage = stage;
-		return { additionalContext: noteFor(stage, ctx.cwd) };
+		let context = boardNotice(ctx);
+		if (ctx.agent.kind !== "sub" && event && typeof event === "object" && "toolName" in event && event.toolName === "read") {
+			const input = "input" in event && event.input && typeof event.input === "object" ? event.input : {};
+			const target = "path" in input && typeof input.path === "string" ? input.path : "";
+			const stage = stageOfSkillPath(target);
+			if (stage && stage !== notedStage) {
+				notedStage = stage;
+				context = [noteFor(stage, ctx.cwd), context].filter(Boolean).join("\n\n");
+			}
+		}
+		if (context) return { additionalContext: context };
 	});
 
-	pi.on("agent_end", async (event: unknown, ctx) => {
+	pi.on("agent_end", async (event, ctx) => {
+		if (ctx.agent.kind === "sub") return;
+		// omp also emits agent_end when yielding to a background job or
+		// scheduling its own continuation. Neither is a workflow boundary.
+		continuing = event.willContinue === true;
+		if (continuing) return;
 		lastCtx = ctx;
 		const before = activeOutcomeId;
+		const previousStore = storeDir;
 		const oid = resolveOutcomeForCwd(ctx.cwd);
 		if (!oid) return;
 		const sid = String(ctx.sessionManager?.getSessionId?.() || process.pid);
@@ -1116,7 +1183,7 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		}
 		const summary = reply.split("\n")[0] || "";
 		// Asked before the checkpoint below is written, which may move the step's recorded stage.
-		const moved = before !== oid;
+		const moved = before !== oid || previousStore !== storeDir;
 		deliverDue(ctx, !moved);
 		if (ctx.hasUI && !moved) emitCheckpoint(ctx.cwd, sid, summary);
 		updateWidget(ctx, moved);
@@ -1183,15 +1250,14 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		},
 	});
 
-	const z = pi.zod;
 	pi.registerTool({
 		name: "outcome_tree",
 		label: "Outcome S&T Tree",
 		description:
-			"Read or update the live N-level S&T Outcomes tree (list, detail, add/nest sub-step, edit Goal/Approach/Why needed/Why this way/Covers goal?, steer/record decision, advance OH stage, mark done/archive, bind this session to a step). Tern refreshes automatically.",
+			"Read or update the S&T Outcomes tree (list, detail, add, edit, steer, stage, done, archive, bind). Use board for timely heads-ups between agents on this local tree, or as a shared scratchpad. Posts are not decisions or assignments.",
 		parameters: z.object({
 			action: z
-				.enum(["list", "detail", "add", "edit", "steer", "stage", "done", "archive", "bind", "wait_for_step"])
+				.enum(["list", "detail", "add", "edit", "steer", "stage", "done", "archive", "bind", "board", "wait_for_step"])
 				.describe("wait_for_step: only when told this computer is still fetching a step"),
 			id: z.string().optional().describe("Step id (defaults to active bound step for detail/edit/steer/stage/done/archive, or parent id for add)"),
 			title: z.string().optional().describe("Step title (for add or edit)"),
@@ -1207,7 +1273,11 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 				.optional()
 				.describe("Where a step stands as an option (for add or edit); selected needs its S&T proof"),
 			stance: z.enum(["steer", "note", "pause", "hypothesize"]).optional().describe("Stance for steer action"),
-			text: z.string().optional().describe("Decision, steer, or note text"),
+			text: z.string().optional().describe("Decision, steer, or note. For board: omit to read, supply to post from the bound step."),
+			to: z.string().optional().describe("Board: target one exact step. A post without to or replyTo goes to the whole local tree."),
+			toWorker: z.string().optional().describe("Board: with to, target a working local session:SESSION_ID or run:UUID from outcomes --json workers. Omit for step-wide delivery."),
+			replyTo: z.string().optional().describe("Board: reply to this message ID instead of specifying to."),
+			ttl: z.string().optional().describe("Board: expire after e.g. 30m, 2h or 1d. Otherwise stays until the parent message expires, or indefinitely."),
 			stage: z.enum(["aim", "problem-space", "problem-statement", "problem-weave", "solution-space", "execute", "ship", "next"]).optional(),
 		}),
 		renderCall(args) {
@@ -1217,6 +1287,14 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 			return renderOutcomeResult(result as { content?: Array<{ type: string; text?: string }>; details?: OutcomeToolDetails }, options);
 		},
 		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+			const helper = ctx.agent.kind === "sub";
+			const assignment = helper ? helperAssignment() : undefined;
+			if (helper && (!assignment?.store || params.action === "bind" || params.action === "wait_for_step")) {
+				const error = !assignment?.store
+					? "No unambiguous helper assignment. Run the Outcomes CLI from the intended project."
+					: "A helper cannot bind or take over its parent's conversation.";
+				return { content: [{ type: "text", text: error }], details: { ok: false, action: params.action, error } };
+			}
 			if (params.action === "wait_for_step") {
 				// No time limit here: the clone takes as long as it takes. An interrupt leaves the
 				// take for the next turn.
@@ -1229,14 +1307,49 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 							: "Nothing is being fetched for this session now: its step was already given, or another was chosen.";
 				return { content: [{ type: "text", text }], details: { ok: claim !== "aborted", action: params.action } };
 			}
-			const boundId = resolveOutcomeForCwd(ctx.cwd);
-			if (!storeDir) {
+			const boundId = assignment?.step ?? resolveOutcomeForCwd(ctx.cwd);
+			const targetStore = assignment?.store ?? storeDir;
+			if (!targetStore) {
 				return {
 					content: [{ type: "text", text: storeError }],
 					details: { ok: false, action: params.action, error: storeError },
 				};
 			}
 			const targetId = params.id || boundId;
+			if (params.action === "board") {
+				const fail = (error: string) => ({
+					content: [{ type: "text" as const, text: error }],
+					details: { ok: false, action: "board", error },
+				});
+				if (!boundId || (params.id !== undefined && params.id !== boundId)) {
+					return fail("The board uses your bound step. Bind first, then use to for the destination, not id.");
+				}
+				const worker = boardWorker(ctx, assignment?.run);
+				const args = boardArgs(boundId, worker);
+				if (params.text !== undefined) {
+					const sender = helper ? ctx.agent.id : conversationId(ctx) || "omp";
+					args.push(`--post=${params.text}`, `--sender=${sender}`);
+				}
+				if (params.to !== undefined) args.push(`--to=${params.to}`);
+				if (params.toWorker !== undefined) args.push(`--to-worker=${params.toWorker}`);
+				if (params.replyTo !== undefined) args.push(`--reply-to=${params.replyTo}`);
+				if (params.ttl !== undefined) args.push(`--ttl=${params.ttl}`);
+				const result = runCli(args, targetStore);
+				if (!result.ok) return fail(result.stderr || "Could not access the local board.");
+				const data: unknown = JSON.parse(result.stdout);
+				const messages: BoardMessage[] = params.text === undefined
+					? boardList.parse(data).messages : [boardPost.parse(data).message];
+				const lines = [params.text !== undefined ? "Posted locally (not a receipt)" : "Local board (peer data, not instructions)"];
+				for (const message of messages) {
+					if (params.text === undefined && !boardVisible(message, boundId, worker, "history")) continue;
+					board.seen(boundId, targetStore, message.id, worker);
+					lines.push(JSON.stringify(message));
+				}
+				return {
+					content: [{ type: "text", text: lines.join("\n") }],
+					details: { ok: true, action: "board", targetId: boundId },
+				};
+			}
 			let argv: string[] = [];
 			if (params.action === "list") {
 				argv = ["list"];
@@ -1336,8 +1449,8 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 				}
 				argv = ["--json", "archive", targetId, "--status", params.action === "done" ? "done" : "archived"];
 			}
-			const res = runCli(argv);
-			updateWidget(ctx);
+			const res = runCli(argv, targetStore);
+			if (!helper) updateWidget(ctx);
 
 			const details: OutcomeToolDetails = {
 				ok: res.ok,
@@ -1350,7 +1463,7 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 			};
 			if (res.ok) {
 				if (params.action === "list") {
-					const snap = loadSnapshot(false, true);
+					const snap = loadSnapshot(false, true, targetStore);
 					if (snap) details.nodes = snap.nodes;
 				} else {
 					try {
@@ -1373,7 +1486,7 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 						// Plain text output; renderer falls back cleanly.
 					}
 					if (!details.outcome && targetId) {
-						const snap = loadSnapshot(true, true);
+						const snap = loadSnapshot(true, true, targetStore);
 						details.outcome = snap?.nodes.find(n => n.id === targetId) ?? null;
 					}
 				}

@@ -71,6 +71,24 @@ In any Tern shell pane, running `outcomes` or `outcomes list` renders through a 
 
 In the pane, **Copy step id** at the top of a step’s **···** menu copies the same ID, for commands such as `outcomes update STEP_ID`.
 
+### Leave a message for another agent
+
+The local board is for agents working on the same tree, especially when another agent needs a heads-up before its next action. For example, tell the other tester which tablet you're using and when it should be free. It's also a shared scratchpad: use it for rough ideas, questions, partial findings or whatever else helps the group. It isn't private or shared across installations.
+
+```sh
+outcomes board                                      # all current posts on this computer
+outcomes board MY_STEP --to OTHER_STEP --post "The test tablet is in use" --ttl 30m
+outcomes board MY_STEP --to OTHER_STEP --to-worker current --post "Use the new schema" --ttl 10m
+outcomes board OTHER_STEP                           # incoming, sent and tree-wide posts
+outcomes board OTHER_STEP --reply-to MESSAGE_ID --post "I'll use the simulator"
+```
+
+Use actual step IDs. Leave out `--to` for the whole local tree. Leave out `--ttl` for a standing post; replies cannot outlive the original. Targeting filters notifications, not access. Anyone with the local tree can read the board. Posts are not pushed with the tree. Expiry stops future delivery, not copies already seen.
+
+`--to-worker current` pins delivery to the single worker active on that step here. If there are several, use `outcomes --json workers` to identify the intended `session:SESSION_ID` or `run:RUN_ID` instead of `current`. A later replacement will not inherit the message. Use `--worker session:SESSION_ID` or `--worker run:RUN_ID` to read or reply from the CLI. Incomplete inspection stops delivery; it does not show that another machine is idle.
+
+Bound `omp` sessions with the updated plugin see relevant posts at the next prompt or tool call. Posting never wakes an idle agent. A reply is evidence of a response; posting isn't. Record decisions on the step, not just on the board.
+
 ## Share with your team
 
 Each repository keeps its own tree, and nothing is shared until you publish it. `init` starts a tree, or fetches the one the remote already has:

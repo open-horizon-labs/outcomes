@@ -226,12 +226,15 @@ class OutcomeStore:
     `expected_revision` (CAS), write partitioned files, and commit to Git.
     """
 
-    def __init__(self, root: str | Path, git_commit: bool = True) -> None:
+    def __init__(self, root: str | Path, git_commit: bool = True, *, initialize: bool = True) -> None:
         self.root = Path(root).expanduser().resolve()
         self.git_commit = git_commit
         self._lock = threading.RLock()
-        self._init_repo()
-        self.upgrade()
+        if initialize:
+            self._init_repo()
+            self.upgrade()
+        elif not (self.root / ".revision").is_file():
+            raise OutcomeError("No existing Outcomes tree at this location.")
 
     def upgrade(self) -> None:
         """Bring steps written by an older release to the current shape (see `refs.complete`)."""

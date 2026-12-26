@@ -40,6 +40,7 @@ from outcomes_core.hydration import (  # noqa: E402
     default_workspace_dir,
     dirty_worktrees_for_outcome,
     group_tabs_by_repo,
+    inspect_tern_activity,
     is_omp_plugin_linked,
 )
 from outcomes_core import flow  # noqa: E402
@@ -59,7 +60,7 @@ from outcomes_core.project import start as start_project  # noqa: E402
 from outcomes_core.tether_client import (  # noqa: E402
     ASK_FOR_TETHER, GET_TETHER, NOT_SET_UP, WHY_TETHER, local_peer_name, tether_enabled,
 )
-from outcomes_core.store import OH_ADVERSARIAL_KINDS, OH_STAGE_ORDER, ValidationError, age_of, state_of_play_lines  # noqa: E402
+from outcomes_core.store import OH_ADVERSARIAL_KINDS, OH_STAGE_ORDER, ValidationError, _ID_RE, age_of, state_of_play_lines  # noqa: E402
 
 
 def machine_store_dir() -> Path:
@@ -171,6 +172,36 @@ def _project_cmd(args: argparse.Namespace) -> int:
                                    replace_history=getattr(args, "replace_history", False))
     print(f"{action}: {status} - {detail}")
     return 0
+
+
+def _match_step(step: str, preferred: Optional[str]) -> str:
+    """A helper's cwd and inherited pane need not belong to its assignment.
+    Only an unambiguous local step is evidence. Do not open or initialize a tree.
+    """
+    if not _ID_RE.fullmatch(step):
+        return ""
+    machine = machine_store_dir()
+    roots = [machine, private_store_dir(), *(machine.parent / "projects").glob("*")]
+    named = preferred or os.environ.get("OUTCOMES_STORE")
+    if named:
+        roots.append(Path(named).expanduser())
+    found = ""
+    for root in roots:
+        node = root / "nodes" / f"{step}.json"
+        if not node.is_file() or not (root / ".revision").is_file():
+            continue
+        path = str(root.resolve())
+        if found:
+            if path != found:
+                return ""
+            continue
+        try:
+            if json.loads(node.read_bytes())["id"] != step:
+                return ""
+        except (OSError, KeyError, TypeError, ValueError):
+            return ""
+        found = path
+    return found
 
 
 def default_registry_path() -> Path:
@@ -494,11 +525,10 @@ def _prepare_launch(
     checkpoints = store.list_checkpoints(outcome_id, limit=8)
     session_state = resolve_session_state(
         outcome_id,
-        session_entries=sess_reg.for_outcome(outcome_id),
+        session_entries=sess_reg.for_outcome(outcome_id, store=store.root),
         checkpoints=checkpoints,
         live_panes=live_panes,
-        worktree_paths=wt_reg.outcome_paths(outcome_id),
-        pane_owners=sess_reg.pane_owners(),
+        pane_owners=sess_reg.pane_owners(store=store.root, panes=live_panes),
     )
 
     omp_bin = resolve_omp_bin()
@@ -747,7 +777,7 @@ def _launch_omp(
         print(json.dumps(payload))
         return 0
 
-    sess_reg.record(outcome_id, session_id=info.get("sessionId"), cwd=info["cwd"])
+    sess_reg.record(outcome_id, session_id=info.get("sessionId"), cwd=info["cwd"], store=store.root)
     return subprocess.call(info["cmd"], cwd=info["cwd"], env={**os.environ, **info["env"]})
 
 
@@ -758,33 +788,35 @@ def _pane_session_matches(registry: SessionRegistry, pane: str, session: str) ->
         return True
     sessions = registry.all()
     owner = registry.pane_owners(sessions).get(pane)
-    if not owner:
-        return True
-    recorded = next((e.get("sessionId") for e in sessions[owner] if e.get("paneId") == pane), None)
-    if not recorded or recorded == session:
+    recorded = next((e.get("sessionId") for e in sessions.get(owner, []) if e.get("paneId") == pane), None)
+    if recorded == session:
         return True
     live = inspect_tern_panes().get(pane)
+    # During startup Tern may not have the new session file yet. Never let
+    # an inherited pane id supersede a known conversation, even on first bind.
+    if not recorded and (not live or not live.get("sessionId")):
+        return True
     return bool(live and live["live"] and live.get("sessionId") == session)
 
 
-def _worker_owners(panes: Dict[str, Dict[str, Any]]) -> Dict[str, str]:
-    """Only a live, registered pane still running the registered conversation is a worker."""
-    registry = SessionRegistry(default_sessions_path())
-    sessions = registry.all()
-    owners = registry.pane_owners(sessions)
-    return {
-        pane_id: owner
-        for pane_id, owner in owners.items()
-        if (pane := panes.get(pane_id)) and pane["live"] and (sid := pane.get("sessionId"))
-        and any(e.get("paneId") == pane_id and e.get("sessionId") == sid for e in sessions[owner])
-    }
+def _worker_owners(root: Path, panes: Dict[str, Dict[str, Any]]) -> Dict[str, str]:
+    """Only a live pane running the conversation registered in this tree is a worker."""
+    owners = SessionRegistry(default_sessions_path()).pane_owners(store=root, panes=panes)
+    return {pid: oid for pid, oid in owners.items()
+            if oid and _ID_RE.fullmatch(oid) and (root / "nodes" / f"{oid}.json").is_file()}
 
 
-def _workers() -> Dict[str, List[Dict[str, Any]]]:
-    panes = inspect_tern_panes()
+def _workers(root: Path) -> Dict[str, Any]:
+    panes, coverage = inspect_tern_activity()
     workers: Dict[str, List[Dict[str, Any]]] = {}
-    for pane_id, owner in sorted(_worker_owners(panes).items()):
+    try:
+        owners = _worker_owners(root, panes)
+    except HydrationError:
+        coverage, owners = "unavailable", {}
+    for pane_id, owner in sorted(owners.items()):
         p = panes[pane_id]
+        if p["working"] is None:
+            coverage = "partial"
         workers.setdefault(owner, []).append({
             "outcomeId": owner,
             "paneId": pane_id,
@@ -794,25 +826,25 @@ def _workers() -> Dict[str, List[Dict[str, Any]]]:
             "windowKey": p.get("windowKey") or "",
             "working": p["working"],
         })
-    return workers
+    return {"coverage": coverage, "workers": workers, "helpers": _helper_activity(root)}
 
 
-def _helper_activity(store: OutcomeStore) -> Dict[str, List[Dict[str, Any]]]:
+def _helper_activity(root: Path) -> Dict[str, List[Dict[str, Any]]]:
     """Local child turns, never session bindings. A missed stop must not stay green."""
     directory = Path(str(default_sessions_path()) + ".helpers")
     helpers: Dict[str, List[Dict[str, Any]]] = {}
     if not directory.is_dir():
         return helpers
-    root = str(store.root.resolve())
     now = time.time()
     for file in sorted(directory.glob("*.json")):
         try:
             age = now - file.stat().st_mtime
             record = json.loads(file.read_text(encoding="utf-8"))
-            if not isinstance(record, dict) or record.get("store") != root:
+            if not isinstance(record, dict) or record.get("store") != str(root):
                 continue
             step, name, pid = record.get("step"), record.get("name"), record.get("pid")
-            if not isinstance(step, str) or not isinstance(name, str) or not isinstance(pid, int) or pid <= 0:
+            if (not isinstance(step, str) or not _ID_RE.fullmatch(step) or not (root / "nodes" / f"{step}.json").is_file()
+                    or not isinstance(name, str) or not name.strip() or type(pid) is not int or pid <= 0):
                 continue
             # The child refreshes every 1.5s. Loss of the observer is not proof of completion.
             working = 0 <= age < 5
@@ -830,18 +862,18 @@ def _helper_activity(store: OutcomeStore) -> Dict[str, List[Dict[str, Any]]]:
     return helpers
 
 
-def _live_worker(outcome_id: str, pane_id: str, session_id: str) -> Dict[str, Any]:
+def _live_worker(root: Path, outcome_id: str, pane_id: str, session_id: str) -> Dict[str, Any]:
     panes = inspect_tern_panes()
-    if _worker_owners(panes).get(pane_id) != outcome_id or panes[pane_id]["sessionId"] != session_id:
+    if _worker_owners(root, panes).get(pane_id) != outcome_id or panes[pane_id]["sessionId"] != session_id:
         raise OutcomeError("That agent closed or changed steps. Pick a worker that is still open.")
     return panes[pane_id]
 
 
-def _focus_worker(outcome_id: str, pane_id: str, session_id: str) -> None:
+def _focus_worker(root: Path, outcome_id: str, pane_id: str, session_id: str) -> None:
     tern_bin = resolve_tern_bin()
     if not tern_bin:
         raise OutcomeError("Tern is unavailable.")
-    pane = _live_worker(outcome_id, pane_id, session_id)
+    pane = _live_worker(root, outcome_id, pane_id, session_id)
     cmd = [tern_bin, "focus", *_tern_window_args(pane.get("windowKey")), pane_id]
     res = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if res.returncode != 0:
@@ -859,7 +891,7 @@ def _step_tabs(store: OutcomeStore, outcome_id: str, window_key: Optional[str]) 
             if d["disposition"] != "rejected" and d["parentId"] in titles:
                 titles[d["id"]] = str(d.get("title") or d["id"])
     panes = inspect_tern_panes()
-    owners = _worker_owners(panes)
+    owners = _worker_owners(store.root, panes)
     win = os.environ.get("TERN_WINDOW_KEY", "") if window_key is None else window_key
     tabs = []
     for t in window_agent_tabs(panes, win, owners):
@@ -884,14 +916,13 @@ def _agent_tabs(store: OutcomeStore, outcome_id: str, window_key: Optional[str])
     of its own, and the agent tabs open in the window that asked."""
     node = store.get_node(outcome_id)
     sess_reg = SessionRegistry(default_sessions_path())
-    owners = sess_reg.pane_owners()
     live_panes = inspect_tern_panes()
+    owners = sess_reg.pane_owners(store=store.root, panes=live_panes)
     state = resolve_session_state(
         outcome_id,
-        session_entries=sess_reg.for_outcome(outcome_id),
+        session_entries=sess_reg.for_outcome(outcome_id, store=store.root),
         checkpoints=store.list_checkpoints(outcome_id, limit=8),
         live_panes=live_panes,
-        worktree_paths=WorktreeRegistry(default_registry_path()).outcome_paths(outcome_id),
         pane_owners=owners,
     )
     # Run by the Tern daemon there is no TERN_WINDOW_KEY: tern then means the first window ("").
@@ -907,7 +938,7 @@ def _agent_tabs(store: OutcomeStore, outcome_id: str, window_key: Optional[str])
     }
 
 
-def _attach_agent_tab(store: OutcomeStore, outcome_id: str, pane_id: str, *, acknowledge: bool) -> Dict[str, Any]:
+def _attach_agent_tab(store: OutcomeStore, outcome_id: str, pane_id: str) -> Dict[str, Any]:
     """Hand an agent tab that is already open to a step, taking it from the step it served.
 
     Nothing is typed into the tab, so a turn in progress is left alone: the session
@@ -922,7 +953,7 @@ def _attach_agent_tab(store: OutcomeStore, outcome_id: str, pane_id: str, *, ack
     if not pane or not pane.get("live"):
         raise OutcomeError("That tab is closed. Choose another tab or start a new agent.")
     sess_reg = SessionRegistry(default_sessions_path())
-    owners = sess_reg.pane_owners()
+    owners = sess_reg.pane_owners(store=store.root, panes=panes)
     tab = next(
         (t for t in window_agent_tabs(panes, pane.get("windowKey") or "", owners) if t["paneId"] == pane_id),
         None,
@@ -933,16 +964,15 @@ def _attach_agent_tab(store: OutcomeStore, outcome_id: str, pane_id: str, *, ack
     with store.exclusive():
         assignment = store.get_node(outcome_id).get("assignment") or {}
         same_assignment = (
-            not moved_from and assignment.get("paneId") == pane_id
+            tab["outcomeId"] == outcome_id and assignment.get("paneId") == pane_id
             and (assignment.get("takenBy") or assignment.get("sessionId")) == tab["sessionId"]
             and not assignment.get("failedAt") and not assignment.get("unconfirmedAt")
         )
         sess_reg.record(outcome_id, pane_id=pane_id, session_id=tab["sessionId"], cwd=tab["cwd"],
                         exclusive=True, store=store.root, window_key=pane.get("windowKey"))
-        # An agent recording its own Build stage is not a user assigning work.
         if moved_from and _step_title(store, moved_from):
             store.cancel_assignment(moved_from, pane_id=pane_id)
-        if acknowledge and not same_assignment:
+        if not same_assignment:
             store.request_assignment(outcome_id, pane_id=pane_id, session_id=tab["sessionId"])
     return {
         "outcomeId": outcome_id,
@@ -962,10 +992,8 @@ def _enrich_snapshot(
     *,
     fast: bool = False,
 ) -> Dict[str, Any]:
-    wt_reg = WorktreeRegistry(default_registry_path())
     sess_reg = SessionRegistry(default_sessions_path())
     all_sessions = sess_reg.all()
-    pane_owners = sess_reg.pane_owners(all_sessions)
 
     skip_tern = fast or os.environ.get("OUTCOMES_SKIP_TERN", "").strip() in ("1", "true", "yes")
     skip_tether = (
@@ -975,6 +1003,7 @@ def _enrich_snapshot(
     )
 
     live_panes = {} if skip_tern else inspect_tern_panes(timeout=1.0)
+    pane_owners = sess_reg.pane_owners(all_sessions, store=store.root, panes=live_panes)
     tether_st = (
         {"online": False, "url": "", "here": local_peer_name(), "chats": [], "error": None}
         if skip_tether
@@ -987,10 +1016,9 @@ def _enrich_snapshot(
         cps = store.list_checkpoints(oid, limit=5)
         sess_state = resolve_session_state(
             oid,
-            session_entries=all_sessions.get(oid, []),
+            session_entries=[e for e in all_sessions.get(oid, []) if e.get("store") == str(store.root)],
             checkpoints=cps,
             live_panes=live_panes,
-            worktree_paths=wt_reg.outcome_paths(oid),
             tether_chats=tether_st.get("chats"),
             pane_owners=pane_owners,
         )
@@ -1008,20 +1036,20 @@ def _enrich_snapshot(
 def _step_agent(store: OutcomeStore, outcome_id: str) -> Dict[str, Any]:
     """The agent working on a step now, as `resolve_session_state` sees it through Tern."""
     sess_reg = SessionRegistry(default_sessions_path())
+    panes = inspect_tern_panes()
     return resolve_session_state(
         outcome_id,
-        session_entries=sess_reg.for_outcome(outcome_id),
+        session_entries=sess_reg.for_outcome(outcome_id, store=store.root),
         checkpoints=[],
-        live_panes=inspect_tern_panes(),
-        worktree_paths=WorktreeRegistry(default_registry_path()).outcome_paths(outcome_id),
-        pane_owners=sess_reg.pane_owners(),
+        live_panes=panes,
+        pane_owners=sess_reg.pane_owners(store=store.root, panes=panes),
     )
 
 
-def _stage_target(node: Dict[str, Any]) -> Tuple[str, str]:
+def _stage_target(store: OutcomeStore, node: Dict[str, Any]) -> Tuple[str, str]:
     """Use the selected conversation, not a shell or the first worker that polls."""
     panes = inspect_tern_panes()
-    owners = _worker_owners(panes)
+    owners = _worker_owners(store.root, panes)
     assignment = node.get("assignment") or {}
     selected = assignment.get("paneId")
     if selected and owners.get(selected) == node["id"]:
@@ -1051,7 +1079,7 @@ def _ask_cmd(store: OutcomeStore, args: argparse.Namespace) -> int:
     if args.cmd == "next":
         if node["status"] in ("done", "archived") or node["disposition"] in ("candidate", "deferred", "rejected"):
             raise OutcomeError("Open or accept this step before asking an agent to run a stage.")
-        pane, session = (args.pane_id, args.session_id) if args.here else _stage_target(node)
+        pane, session = (args.pane_id, args.session_id) if args.here else _stage_target(store, node)
         res = flow.request_next(store, args.id, source=args.source, stage=args.stage, pane_id=pane, session_id=session,
                                 autopilot=False if args.source == "tern" and args.stage else None)
         if not res["requested"]:
@@ -1084,7 +1112,7 @@ def _wrap_up_close(store: OutcomeStore, node: Dict[str, Any], as_json: bool) -> 
     outcome_id = node["id"]
     dirty = dirty_worktrees_for_outcome(WorktreeRegistry(default_registry_path()), outcome_id)
     agent = _step_agent(store, outcome_id)
-    ok, reason = flow.may_close_tab(node, dirty, working=bool(agent["working"]))
+    ok, reason = flow.may_close_tab(node, dirty, working=agent["working"] is not False)
     out: Dict[str, Any] = {
         "outcomeId": outcome_id, "title": node["title"], "closed": False, "reason": reason,
         "dirty": dirty, "final": False,
@@ -1198,6 +1226,48 @@ def _run_unaligned(store: OutcomeStore, args: argparse.Namespace) -> int:
     if missing:
         lines += ["Not everything was read:", *missing]
     print("\n".join(lines) or "Every chat and open issue that was found is pointed at by a step.")
+    return 0
+
+
+def _board_entry(message: dict) -> str:
+    source = message["fromStep"]
+    if message["sender"]:
+        source += f" ({message['sender']})"
+    header = f"{message['createdAt']}  {source} → {message['toStep'] or 'whole tree'}  [{message['id']}]"
+    if message.get("toWorker"):
+        header += f"  for {message['toWorker']}"
+    if message["replyTo"]:
+        header += f"  reply to {message['replyTo']}"
+    if message["expiresAt"]:
+        header += f"  expires {message['expiresAt']}"
+    return header + "\n  " + message["text"].replace("\n", "\n  ")
+
+
+def _run_board(args: argparse.Namespace) -> int:
+    from outcomes_core import board
+
+    try:
+        store = OutcomeStore(args.store, initialize=False)
+        if args.post is None:
+            if any(value is not None for value in (args.to, args.to_worker, args.reply_to, args.ttl, args.sender)):
+                raise ValidationError("--to, --to-worker, --reply-to, --ttl and --sender require --post.")
+            messages = board.read(store, args.id, worker=args.worker)
+            print(json.dumps({"messages": messages}) if args.json else
+                  "\n\n".join(map(_board_entry, messages)) or "No current messages.")
+        else:
+            if args.id is None:
+                raise ValidationError("Give the sending step ID before --post.")
+            target = None
+            if args.to_worker is not None:
+                if not args.to:
+                    raise ValidationError("--to-worker needs --to STEP.")
+                target = board.recipient(_workers(store.root.resolve()), args.to, args.to_worker)
+            message = board.post(store, args.id, args.post, to=args.to, reply_to=args.reply_to,
+                                 ttl=args.ttl, sender=args.sender, worker=args.worker, to_worker=target)
+            print(json.dumps({"message": message}) if args.json else _board_entry(message))
+    except (OutcomeError, OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -1446,7 +1516,21 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_stabs.add_argument("id")
     p_stabs.add_argument("--window", dest="window_key", default=None, help='Tern window key to look in ("" is the first window)')
 
-    sub.add_parser("workers", help="Show live registered workers and whether they are working")
+    p_board = sub.add_parser("board", help="Give agents on this local tree a heads-up or use the shared scratchpad")
+    p_board.add_argument("id", nargs="?", metavar="STEP_ID", help="Read messages to or from this step and tree-wide posts, or post from it")
+    p_board.add_argument("--post", metavar="TEXT", help="Post to the whole tree unless addressed")
+    address = p_board.add_mutually_exclusive_group()
+    address.add_argument("--to", metavar="STEP", help="Address one exact step")
+    address.add_argument("--reply-to", metavar="MESSAGE_ID", help="Reply to its sender step, no later expiry than the original")
+    p_board.add_argument("--ttl", metavar="DURATION", help="Expire after e.g. 30s, 10m, 2h or 1d (default: no expiry)")
+    p_board.add_argument("--sender", metavar="LABEL", help="Optional attribution, not a verified identity")
+    p_board.add_argument("--to-worker", metavar="TARGET",
+                         help="With --to, pin to the sole current local worker (current), session:ID or run:ID")
+    p_board.add_argument("--worker", metavar="IDENTITY", help="Read or reply as session:ID or run:ID on this step")
+
+    sub.add_parser("workers", help="Show this tree's live agent tabs and delegated helpers")
+    match = sub.add_parser("match-step", help="Find a tagged helper's unique local tree without changing it")
+    match.add_argument("id")
     sub.add_parser("worker-scope", help="Identify the shared tree for a read-only worker check")
     sub.add_parser("worker-observation", help="Check this host's registered workers for a scope on stdin")
     p_worker = sub.add_parser("focus-worker", help="Focus an exact existing worker without moving or starting it")
@@ -1476,6 +1560,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     _add_machine_parsers(sub, p_launch)
 
     args = parser.parse_args(argv)
+    if args.cmd == "match-step":
+        tree = _match_step(args.id, args.store)
+        print(json.dumps({"outcomeId": args.id if tree else None, "store": tree}) if args.json else tree)
+        return 0
     if args.cmd == "machines":
         return _machines_cmd(args)  # about computers, not about any tree
     if args.cmd == "take" and args.origin:
@@ -1497,6 +1585,23 @@ def main(argv: Optional[List[str]] = None) -> int:
         # A pane whose folder has no tree. "" would otherwise mean the current directory.
         print("error: This folder has no outcomes tree.", file=sys.stderr)
         return 1
+    if args.cmd == "board":
+        return _run_board(args)
+    if args.cmd == "workers":
+        report = _workers(Path(args.store).expanduser().resolve())
+        if args.json:
+            print(json.dumps(report))
+        else:
+            for oid, bound in report["workers"].items():
+                for worker in bound:
+                    state = {True: "working", False: "open", None: "unknown"}[worker["working"]]
+                    print(f"{oid}\t{worker['paneId']}\t{state}")
+            for oid, helpers in report["helpers"].items():
+                for helper in helpers:
+                    print(f"{oid}\thelper:{helper['name']}\t{'working' if helper['working'] else 'unknown'}")
+            if report["coverage"] != "complete":
+                print(f"Worker inspection: {report['coverage']}", file=sys.stderr)
+        return 0
     # Observation must not initialize a missing store or registry.
     if args.cmd in ("worker-scope", "worker-observation"):
         from outcomes_core.observation import observe_workers, worker_scope
@@ -1657,7 +1762,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 surface=args.surface,
             )
             # A checkpoint never moves a tab between steps; only binding or attaching does.
-            if sess_reg.pane_owners().get(args.pane_id, args.id) == args.id:
+            if sess_reg.pane_owners(store=store.root).get(args.pane_id, args.id) == args.id:
                 sess_reg.record(
                     args.id,
                     pane_id=args.pane_id or None,
@@ -1697,7 +1802,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0
 
         if args.cmd == "record":
-            folders = [e.get("cwd") for e in SessionRegistry(default_sessions_path()).for_outcome(args.id)]
+            folders = [e.get("cwd") for e in SessionRegistry(default_sessions_path()).for_outcome(args.id, store=store.root)]
             folders += WorktreeRegistry(default_registry_path()).outcome_paths(args.id)
             markdown = step_record.render_record(store, args.id, step_record.session_note_files(folders))
             earlier = earlier_decisions(store, args.id, hint=False)
@@ -1779,21 +1884,12 @@ def main(argv: Optional[List[str]] = None) -> int:
                 args.stage,
                 expected_revision=args.expected_revision,
             )
-            # An agent that starts building a step is working on it: bind its tab, so the
-            # tree marks the step and the session's checkpoints go there.
-            agent_pane = os.environ.get("TERN_PANE", "").strip()
-            bound = None
-            if res["ohStage"] == "execute" and agent_pane:
-                try:
-                    bound = _attach_agent_tab(store, args.id, agent_pane, acknowledge=False)
-                except OutcomeError:
-                    pass  # a shell, or Tern cannot be read: the stage is set all the same
+            # A coordinator can advance several delegated steps from one tab.
+            # Only an explicit assignment or binding transfers that conversation.
             if args.json:
                 print(json.dumps(res, indent=2))
             else:
                 print(f"{args.id} -> stage:{res['ohStage']} (rev {res['revision']})")
-                if bound:
-                    print(f"This agent now works on {bound['title']}")
             return 0
 
         if args.cmd in ("next", "wrap-up", "update"):
@@ -1802,7 +1898,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.cmd == "autopilot":
             if args.state == "play":
                 with store.exclusive():
-                    pane, session = _stage_target(store.get_node(args.id))
+                    pane, session = _stage_target(store, store.get_node(args.id))
                     run = flow.play(store, args.id, pane_id=pane, session_id=session)
                 said = f"Autopilot on. Queued {flow.stage_words(run['stage'])}."
                 print(json.dumps({**run, "autopilot": True, "message": said}) if args.json else said)
@@ -1827,8 +1923,8 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         if args.cmd == "due":
             store.get_node(args.id)
-            owner = sess_reg.pane_owners().get(args.pane_id.strip()) if args.pane_id else None
-            if owner and owner != args.id:
+            owner = sess_reg.pane_owners(store=store.root).get(args.pane_id.strip()) if args.pane_id else None
+            if owner is not None and owner != args.id:
                 res = {"due": False}
             else:
                 res = flow.due(store, args.id, turn_end=args.turn_end, taken_by=args.session_id,
@@ -1861,7 +1957,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                                       "paneId": pane, "sessionId": session}))
                     return 0
                 with store.exclusive():
-                    _live_worker(args.id, pane, session)
+                    _live_worker(store.root, args.id, pane, session)
                     queued = store.request_run(args.id, kind=args.kind, text=text, source="tern",
                                                pane_id=pane, session_id=session, autopilot=False)
                 said = f"Queued {args.kind} in the selected session."
@@ -1947,19 +2043,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps(res, indent=2) if args.json else f"{args.status} {args.id} (rev {res['revision']})")
             return 0
 
-        if args.cmd == "workers":
-            workers = _workers()
-            if args.json:
-                print(json.dumps({"workers": workers, "helpers": _helper_activity(store)}))
-            else:
-                for oid, bound in workers.items():
-                    for worker in bound:
-                        print(f"{oid}\t{worker['paneId']}\t{'working' if worker['working'] else 'open'}")
-            return 0
-
         if args.cmd == "focus-worker":
             store.get_node(args.id)
-            _focus_worker(args.id, args.pane_id, args.session_id)
+            _focus_worker(store.root, args.id, args.pane_id, args.session_id)
             return 0
 
         if args.cmd == "step-tabs":
@@ -1986,7 +2072,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0
 
         if args.cmd == "attach":
-            payload = _attach_agent_tab(store, args.id, args.pane_id.strip(), acknowledge=True)
+            payload = _attach_agent_tab(store, args.id, args.pane_id.strip())
             print(
                 json.dumps(payload, indent=2)
                 if args.json
