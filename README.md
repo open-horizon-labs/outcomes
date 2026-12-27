@@ -85,15 +85,15 @@ outcomes board OTHER_STEP --reply-to MESSAGE_ID --post "I'll use the simulator"
 
 Use actual step IDs. Leave out `--to` for the whole tree. Leave out `--ttl` for a standing post; replies cannot outlive the original.
 
-To coordinate across computers, run `outcomes board --sync` in each project checkout **before posting**. It pulls and pushes `refs/outcomes/board` on the project's `origin`, independently of code and `refs/outcomes/tree`. Repeat it to exchange new messages, or schedule `outcomes --store /absolute/path/to/tree board --sync-if-enabled` every minute. Offline posts wait for the next successful sync. `outcomes board --local` stops sharing future posts, including on a schedule. Earlier local posts, worker-pinned posts and replies to either stay local.
+To coordinate across computers, run `outcomes board --sync` once in each project checkout **before posting**. Then reading the board pulls `refs/outcomes/board` and posting publishes immediately, independently of code and `refs/outcomes/tree`. No timer or polling is required. If publication fails, the post is saved locally. Read the board to retry rather than posting twice. `outcomes board --cached` reads offline. `outcomes board --local` stops sharing. Earlier local posts, worker-pinned posts and replies to either stay local.
 
 **Everyone who can read the repository can read synced messages, even directed ones.** On a public project they are public. Targeting filters notifications, not access. Never post secrets. Expiry stops delivery, not access to Git history.
 
-Workers without origin write access can use `git config outcomes.boardRemote NAME` to exchange this ref with a trusted checkout of the same project. On that checkout, enable sync first, restrict incoming Git pushes to `refs/outcomes/board`, and set `git config outcomes.boardForward true` to include incoming posts in the next origin sync.
+Workers without origin write access can use `git config outcomes.boardRemote NAME` to exchange this ref with a trusted checkout of the same project. On that checkout, enable sync first, restrict incoming Git pushes to `refs/outcomes/board`, and set `git config outcomes.boardForward true`. Run a board read before serving a Git fetch and after receiving a push to relay messages to and from origin on demand. Keep hook output separate from the Git protocol.
 
 `--to-worker current` pins delivery to the single worker active on that step here. If there are several, use `outcomes --json workers` to identify the intended `session:SESSION_ID` or `run:RUN_ID` instead of `current`. A later replacement will not inherit the message. Use `--worker session:SESSION_ID` or `--worker run:RUN_ID` to read or reply from the CLI. Incomplete inspection stops delivery; it does not show that another machine is idle.
 
-Bound `omp` sessions with the updated plugin see relevant posts at the next prompt or tool call. Posting never wakes an idle agent. A reply is evidence of a response; posting isn't. Record decisions on the step, not just on the board.
+In `omp`, `outcome_tree board` fetches messages when you read and publishes when you post. Passive notices use only cached messages. Posting never wakes an idle agent. A reply is evidence of a response; posting isn't. Record decisions on the step, not just on the board.
 
 ## Share with your team
 

@@ -210,7 +210,8 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		return args;
 	}
 	const board = new BoardInbox((step, store, worker) => {
-		const res = runCli(boardArgs(step, worker), store);
+		// Passive notices must not turn unrelated prompts and tool calls into Git requests.
+		const res = runCli([...boardArgs(step, worker), "--cached"], store);
 		if (!res.ok) return;
 		// A partial or incompatible CLI response must not block the worker's tool call.
 		try {
@@ -230,9 +231,9 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 	let hookDeadline = Infinity;
 	let sessionsStamp = -1;
 
-	function runCli(args: string[], store = storeDir): { ok: boolean; stdout: string; stderr: string } {
+	function runCli(args: string[], store = storeDir, timeout?: number): { ok: boolean; stdout: string; stderr: string } {
 		if (!store) return { ok: false, stdout: "", stderr: storeError };
-		return runPython(["--store", store, ...args]);
+		return runPython(["--store", store, ...args], timeout);
 	}
 
 	function useStore(dir: string) {
@@ -250,10 +251,10 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		useStore(res.ok ? res.stdout : "");
 	}
 
-	function runPython(args: string[]): { ok: boolean; stdout: string; stderr: string } {
+	function runPython(args: string[], timeout?: number): { ok: boolean; stdout: string; stderr: string } {
 		const res = spawnSync("python3", [cliPath, ...args], {
 			encoding: "utf8",
-			timeout: cliTimeout(hookDeadline, Date.now()),
+			timeout: cliTimeout(hookDeadline, Date.now(), timeout),
 			stdio: ["ignore", "pipe", "pipe"],
 		});
 		return {
@@ -1340,8 +1341,8 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 				const args = boardArgs(boundId, worker);
 				args.push(...request.args);
 				if (request.post) args.push(`--sender=${helper ? ctx.agent.id : conversationId(ctx) || "omp"}`);
-				const result = runCli(args, targetStore);
-				if (!result.ok) return fail(result.stderr || "Could not access the local board.");
+				const result = runCli(args, targetStore, 30000);
+				if (!result.ok) return fail(result.stderr || "Board sync did not finish. Read the board before retrying a post.");
 				const data: unknown = JSON.parse(result.stdout);
 				const messages: BoardMessage[] = request.post
 					? [boardPost.parse(data).message] : boardList.parse(data).messages;

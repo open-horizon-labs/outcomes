@@ -95,12 +95,13 @@ def _exchange(repo: Path, remote: str, outgoing: list[dict], *, forward: bool) -
     raise OutcomeError("The board kept changing. New posts are still queued; sync again.")
 
 
-def exchange(store: OutcomeStore, *, local: bool = False, scheduled: bool = False) -> dict:
+def exchange(store: OutcomeStore, *, enable: bool = False, local: bool = False) -> dict:
+    """Ordinary reads and posts exchange data only after explicit opt-in."""
     path = board._path(store)
     repo = store.root
     with store.exclusive():
         messages, sync = board._load(path, board._now())
-        if local or (scheduled and sync is None):
+        if local or (not enable and sync is None):
             if sync is not None:
                 board._save(path, messages)
             return {"enabled": False, "shared": 0}

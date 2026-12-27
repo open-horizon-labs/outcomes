@@ -154,14 +154,19 @@ def _save(path: Path, messages: list[dict], sync: dict | None = None) -> None:
         Path(tmp.name).unlink(missing_ok=True)
 
 
-def read(store: OutcomeStore, step: str | None = None, *, worker: str | None = None) -> list[dict]:
+def read(store: OutcomeStore, step: str | None = None, *, worker: str | None = None,
+         cached: bool = False) -> list[dict]:
     if worker is not None:
         _worker(worker)
         if step is None:
             raise ValidationError("Give the reading step ID with --worker.")
     if step is not None:
         _step(store, step)
-    return _load(_path(store), _now(), step, worker)[0]
+    path = _path(store)
+    if not cached and path.exists():
+        from .board_sync import exchange
+        exchange(store)
+    return _load(path, _now(), step, worker)[0]
 
 
 def post(store: OutcomeStore, step: str, text: str, *, to: str | None = None,
@@ -199,8 +204,16 @@ def post(store: OutcomeStore, step: str, text: str, *, to: str | None = None,
         if to_worker is not None:
             message["toWorker"] = to_worker
         # An explicit allowlist keeps pre-sync posts and their entire threads local.
-        if sync is not None and not to_worker and (reply_to is None or reply_to in sync["ids"]):
+        publish = sync is not None and not to_worker and (reply_to is None or reply_to in sync["ids"])
+        if publish:
             sync["ids"].append(message["id"])
         messages.append(message)
         _save(path, messages, sync)
-        return message
+    if publish:
+        from .board_sync import exchange
+        try:
+            exchange(store)
+        except (OutcomeError, OSError) as exc:
+            raise OutcomeError(f"Post {message['id']} saved locally; publication not confirmed. "
+                               f"Read the board to retry without reposting. {exc}") from exc
+    return message
