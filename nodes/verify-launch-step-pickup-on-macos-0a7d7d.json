@@ -1,7 +1,7 @@
 {
   "capabilityTags": [],
   "createdAt": "2026-12-27T05:18:03Z",
-  "depth": 2,
+  "depth": 1,
   "disposition": "provisional",
   "id": "verify-launch-step-pickup-on-macos-0a7d7d",
   "invalidationSignal": "",
@@ -10,7 +10,7 @@
   "ohStage": "aim",
   "owner": "project",
   "parallelAssumption": "",
-  "parentId": "any-machine-can-pick-up-any-step-d89356",
+  "parentId": "outcome-driven-ui-a911b5",
   "refs": [],
   "repos": [
     {
@@ -27,5 +27,5 @@
   "sufficiencyGroup": "",
   "tactic": "Read-only acceptance check. Do not change files, publish, launch other agents or update Outcomes. Use the bound context pack and Git checkout. Report 'launch', uname -s, the step id, Git HEAD, and the name of the function that checks for unpublished steps in outcomes_core/project.py. Reply in one line then stop.",
   "title": "Verify launch step pickup on macOS",
-  "updatedAt": "2026-12-27T05:18:03Z"
+  "updatedAt": "2026-12-27T05:19:01Z"
 }
