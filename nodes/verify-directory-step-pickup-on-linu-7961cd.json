@@ -1,0 +1,31 @@
+{
+  "capabilityTags": [],
+  "createdAt": "2026-12-27T05:18:03Z",
+  "depth": 2,
+  "disposition": "provisional",
+  "id": "verify-directory-step-pickup-on-linu-7961cd",
+  "invalidationSignal": "",
+  "necessity": "",
+  "notes": [],
+  "ohStage": "aim",
+  "owner": "project",
+  "parallelAssumption": "",
+  "parentId": "any-machine-can-pick-up-any-step-d89356",
+  "refs": [],
+  "repos": [
+    {
+      "branch": "",
+      "name": "outcomes",
+      "origin": "https://github.com/open-horizon-labs/outcomes.git",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "active",
+  "strategy": "A fresh agent can read a published step and its matching source on Linux without the previous session.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "Read-only acceptance check. Do not change files, publish, launch other agents or update Outcomes. Use the bound context pack and Git checkout. Report 'directory', uname -s, the step id, Git HEAD, and the name of the function that lists other machines in outcomes_core/machines.py. Reply in one line then stop.",
+  "title": "Verify directory step pickup on Linux",
+  "updatedAt": "2026-12-27T05:18:03Z"
+}

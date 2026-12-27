@@ -1,0 +1,31 @@
+{
+  "capabilityTags": [],
+  "createdAt": "2026-12-27T05:18:03Z",
+  "depth": 2,
+  "disposition": "provisional",
+  "id": "verify-launch-step-pickup-on-macos-0a7d7d",
+  "invalidationSignal": "",
+  "necessity": "",
+  "notes": [],
+  "ohStage": "aim",
+  "owner": "project",
+  "parallelAssumption": "",
+  "parentId": "any-machine-can-pick-up-any-step-d89356",
+  "refs": [],
+  "repos": [
+    {
+      "branch": "",
+      "name": "outcomes",
+      "origin": "https://github.com/open-horizon-labs/outcomes.git",
+      "role": "primary"
+    }
+  ],
+  "reviewTrigger": "",
+  "status": "active",
+  "strategy": "A fresh agent can read a published step and its matching source on macOS without the previous session.",
+  "sufficiency": "",
+  "sufficiencyGroup": "",
+  "tactic": "Read-only acceptance check. Do not change files, publish, launch other agents or update Outcomes. Use the bound context pack and Git checkout. Report 'launch', uname -s, the step id, Git HEAD, and the name of the function that checks for unpublished steps in outcomes_core/project.py. Reply in one line then stop.",
+  "title": "Verify launch step pickup on macOS",
+  "updatedAt": "2026-12-27T05:18:03Z"
+}
