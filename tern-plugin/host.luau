@@ -1488,6 +1488,9 @@ local function fitness(m: any): string
 	if m.canTake ~= true then
 		return tostring(m.reason)
 	end
+	if m.workerVia then
+		return "work only · " .. m.model .. " via " .. m.workerVia
+	end
 	local parts = {}
 	if type(m.signedIn) == "table" then
 		for _, provider in m.signedIn do

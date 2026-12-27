@@ -127,6 +127,80 @@ def swarm(first: Member, *others: Any) -> None:
         {"name": m.name, "address": "127.0.0.1", "port": m.port} for m in (first, *others)]}
 
 
+DEFAULT_MODEL = "openai-codex/gpt-6.3-astra"
+
+
+def directory(case: unittest.TestCase, root: Path, peer: str) -> Member:
+    hub = Member(case, peer)
+    hub.answers["/workers"] = {"peer": peer, "workers": {"worker": DEFAULT_MODEL}}
+    hub.responses["/inspect"] = (200, {"worker": "worker", "model": DEFAULT_MODEL, "ttl": 30})
+    hub.responses["/take"] = (200, {"worker": "worker", "model": DEFAULT_MODEL, "chat": "012345abcdef"})
+    (root / "worker-directory.json").write_text(json.dumps({"peer": peer, "port": hub.port}))
+    return hub
+
+
+class Workers(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.local = Member(self, "laptop")
+        self.peer = Member(self, "peer")
+        swarm(self.local, self.peer)
+        self.hub = directory(self, Path(tmp.name), "peer")
+        env = mock.patch.dict(os.environ, WMMM_TETHER=self.local.url, TETHER_ROOT=tmp.name)
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_names_no_probe_and_ready_worker_is_not_a_local_login(self) -> None:
+        self.hub.answers["/workers"]["workers"]["peer"] = DEFAULT_MODEL
+        self.assertEqual(machines.other_names(), ["peer", "worker"])
+        self.assertEqual(self.hub.requests, [("GET", "/workers")])
+        records = {m["name"]: m for m in machines.machines()}
+        self.assertNotIn("workerVia", records["peer"])
+        worker = records["worker"]
+        self.assertTrue(worker["canTake"])
+        self.assertEqual((worker["signedIn"], worker["remaining"], worker["model"]), (None, {}, DEFAULT_MODEL))
+        self.assertEqual([sent for _, sent in self.hub.posted], [{"worker": "worker", "model": DEFAULT_MODEL}])
+
+    def test_no_directory_without_live_peer_or_matching_identity(self) -> None:
+        swarm(self.local)
+        self.local.answers["/control"] = {"host": "laptop", "sync": [{"peer": "peer"}]}
+        self.assertEqual(machines.other_names(), ["peer"])
+        self.assertFalse(machines.machine("worker")["canTake"])
+        self.assertFalse(self.hub.requests)
+        swarm(self.local, self.peer)
+        self.hub.answers["/workers"]["peer"] = "other"
+        self.assertEqual(machines.other_names(), ["peer"])
+        self.assertTrue(machines.machine("peer")["canTake"])
+
+    def test_expiry_counts_the_full_round_trip(self) -> None:
+        self.hub.responses["/inspect"] = (200, {"worker": "worker", "model": DEFAULT_MODEL, "ttl": 1})
+        clock = mock.Mock()
+        clock.monotonic.return_value = 20
+        original = machines.TetherClient.worker_request
+
+        def delayed(client, path, data=None):
+            answer = original(client, path, data)
+            if path == "/inspect":
+                clock.monotonic.return_value += 1
+            return answer
+
+        with mock.patch.object(machines, "time", clock), mock.patch.object(machines.TetherClient, "worker_request", delayed):
+            self.assertFalse(machines.machine("worker")["canTake"])
+
+    def test_no_stale_or_mismatched_proof_and_explicit_model_can_recover(self) -> None:
+        _, proof = self.hub.responses["/inspect"]
+        for bad in ({"worker": "other"}, {"model": "other/id"}, {"ttl": 0}, {"ttl": True}, {"ttl": 31}):
+            self.hub.responses["/inspect"] = (200, {**proof, **bad})
+            self.assertFalse(machines.machine("worker")["canTake"], bad)
+        self.hub.responses["/inspect"] = (403, {})
+        failed = machines.machine("worker")
+        self.assertFalse(failed["canTake"])
+        self.hub.responses["/inspect"] = (200, {**proof, "model": "other/id"})
+        self.assertTrue(machines.for_model(failed, "other/id")["canTake"])
+        self.assertFalse(self.local.posted)
+
+
 class Listing(unittest.TestCase):
     def ask(self, first: Member) -> Dict[str, Dict[str, Any]]:
         with mock.patch.dict(os.environ, {"WMMM_TETHER": first.url}):
@@ -603,6 +677,51 @@ class LaunchOn(unittest.TestCase):
         self.assertEqual((code, said["started"], said["chat"]), (3, None, "0a1b2c3d4e5f"), said)
         self.assertEqual(sum("text" in body for _, body in self.server.posted), 1)
         self.assertFalse(self.refs())
+
+    def worker_directory(self) -> Member:
+        self.leave()
+        self.one.env["TETHER_ROOT"] = str(self.root)
+        return directory(self, self.root, "server")
+
+    def test_worker_receives_only_step_origin_and_exact_choice(self) -> None:
+        hub = self.worker_directory()
+        code, said = self.launch("worker")
+        self.assertEqual((code, said["started"], said["chat"]), (0, True, "012345abcdef"), said)
+        self.assertIn(DEFAULT_MODEL, said["note"])
+        self.assertEqual(self.refs(), ["chat:012345abcdef"])
+        choice = {"worker": "worker", "model": DEFAULT_MODEL}
+        self.assertEqual([sent for _, sent in hub.posted], [choice, {**choice, "step": self.step, "origin": APP}])
+        self.assertFalse(self.server.posted or self.laptop.posted)
+
+    def test_worker_explicit_model_and_no_retry_or_ref_on_bad_receipt(self) -> None:
+        hub = self.worker_directory()
+        choice = {"worker": "worker", "model": "other/id"}
+        hub.responses["/inspect"] = (200, {**choice, "ttl": 20})
+        for status, reply, started in [(403, {}, False), (502, {}, None), (302, {}, None),
+                                       (200, {**choice, "chat": "bad"}, None),
+                                       (200, {**choice, "model": DEFAULT_MODEL, "chat": "012345abcdef"}, None)]:
+            hub.responses["/take"] = (status, reply)
+            hub.requests.clear()
+            code, said = self.launch("worker", "--model", "other/id")
+            self.assertEqual((code, said["started"]), (3, started), said)
+            self.assertEqual(hub.requests, [("GET", "/workers"), ("POST", "/inspect"), ("POST", "/take")])
+        self.assertEqual(self.refs(), [])
+
+    def test_worker_pause_during_inspection_stops_handoff(self) -> None:
+        hub = self.worker_directory()
+        case = self
+
+        class Pause(dict):
+            def __getitem__(self, path):
+                if path == "/inspect":
+                    case.one.ok("edit", case.step, "--status", "paused", cwd=case.app)
+                return super().__getitem__(path)
+
+        hub.responses = Pause(hub.responses)
+        code, said = self.launch("worker")
+        self.assertEqual((code, said["started"]), (3, False), said)
+        self.assertIn("paused", " ".join(said["problems"]))
+        self.assertNotIn(("POST", "/take"), hub.requests)
 
     def test_a_good_start_posts_once_to_that_computer_and_points_the_step_at_the_chat(self) -> None:
         self.leave()

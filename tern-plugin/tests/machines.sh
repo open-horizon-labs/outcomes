@@ -27,7 +27,11 @@ def member(name):
             self.send_response(200)
             self.send_header("Content-Length", str(len(raw)))
             self.end_headers()
-            self.wfile.write(raw)
+            try:
+                self.wfile.write(raw)
+            except BrokenPipeError:
+                if self.path != "/chats":
+                    raise  # the initial silent discovery can outlast its client
         def do_GET(self):
             with (home / "asked").open("a") as out:
                 out.write(name + " " + self.path + "\n")
@@ -38,6 +42,7 @@ def member(name):
             state = "missing" if name == "attic" else "local"
             self.reply({
                 "/chats": {"chats": chats, "swarm": swarm},
+                "/workers": {"peer": name, "workers": {"builder": "provider/verified"}},
                 # `server` alone keeps copies with `cellar`, which is off.
                 "/control": {"host": name, "sync": [{"peer": "cellar"}] if name == "server" else []},
                 "/accounts": {"peer": name, "accounts": [{"provider": "anthropic", "state": state}]},
@@ -46,6 +51,8 @@ def member(name):
             }.get(self.path, {"accounts": []}))
         def do_POST(self):
             body = self.rfile.read(int(self.headers["Content-Length"]))
+            if self.path == "/inspect":
+                return self.reply({**json.loads(body), "ttl": 30})
             with (home / "posted").open("a") as out:
                 out.write(name + " " + body.decode() + "\n")
             chats.append({"id": "0a1b2c3d4e5f", "title": "Restoring filters", "state": "working",
@@ -60,6 +67,9 @@ def member(name):
 servers = [member(name) for name in ("laptop", "server", "attic")]
 for extra in servers[1:]:
     threading.Thread(target=extra.serve_forever, daemon=True).start()
+directory = home / ".local/share/wm3-hive"
+directory.mkdir(parents=True, exist_ok=True)
+(directory / "worker-directory.json").write_text(json.dumps({"peer": "server", "port": servers[1].server_address[1]}))
 (home / "port.new").write_text(str(servers[0].server_address[1]))
 (home / "port.new").rename(home / "port")
 servers[0].serve_forever()
@@ -78,7 +88,8 @@ cat > "$OUTCOMES_CLI" <<PY
 import os, sys
 with open("$sandbox/cli.log", "a") as log:
     log.write(" ".join(sys.argv[1:]) + "\\n")
-os.environ.update(WMMM_TETHER="$WMMM_TETHER", no_proxy="127.0.0.1", GIT_CONFIG_GLOBAL="$GIT_CONFIG_GLOBAL",
+os.environ.update(WMMM_TETHER="$WMMM_TETHER", TETHER_ROOT="$sandbox/.local/share/wm3-hive",
+                  no_proxy="127.0.0.1", GIT_CONFIG_GLOBAL="$GIT_CONFIG_GLOBAL",
                   OUTCOMES_REPOS_ROOT="$OUTCOMES_REPOS_ROOT", OUTCOMES_WORKTREES="$OUTCOMES_WORKTREES",
                   OUTCOMES_REGISTRY="$OUTCOMES_REGISTRY")
 if "--on" in sys.argv and os.path.exists("$sandbox/break"):
@@ -127,13 +138,20 @@ await() {
         sleep 0.1
     done
     echo "Timed out waiting for: $*" >&2
+    text .pop >&2
+    tail -12 "$sandbox/cli.log" >&2
     return 1
 }
-text() { ctl tree "$1" | jq -r '[.nodes[].text // empty] | join(" | ")'; }
+text() {
+    local selector=$1
+    # Tern truncates the parent node's combined text on longer machine menus.
+    if [[ $selector == .pop ]]; then selector='.pop button.mi'; fi
+    ctl tree "$selector" | jq -r '[.nodes[].text // empty] | join(" | ")'
+}
 says() { text "$1" | grep -qF "$2"; }
 # The step's menu, then the second menu its agents and machines are in.
 # A menu just put away or replaced is still fading: the one with this row must be the only one up.
-only_menu_with() { ctl tree .pop | jq -e --arg text "$1" '.count == 1 and (.nodes[0].text | contains($text))' > /dev/null; }
+only_menu_with() { ctl tree .pop | jq -e '.count == 1' > /dev/null && says .pop "$1"; }
 pick() {
     local row
     await only_menu_with "$1"
@@ -161,6 +179,7 @@ shown() { ctl tree "$1" | jq -e '.count > 0' > /dev/null; }
 # Open agent: an agent starts here, with every Tether silent, and none is asked about.
 ctl click .oc-btn-primary > /dev/null
 await test -s "$sandbox/opened"
+await says .toast 'Started'
 ! shown .pop
 ! grep -qE '(^| )machines( |$)' "$sandbox/cli.log"
 ! grep -qE '/accounts|/restart|/usage' "$sandbox/asked"
@@ -178,9 +197,10 @@ await says .pop 'On server — asking…'
 await says .pop 'On attic — No model provider is signed in there.'
 says .pop 'On server — asking…'
 text .pop | grep -qE 'agent.*Start .*agent.*On attic.*On server'
-await says .pop 'On cellar — Not connected to this Tether swarm.'
 ! says .pop 'On laptop'
 rm "$sandbox/hold"
+await says .pop 'On cellar — Not connected to this Tether swarm.'
+await says .pop 'On builder · work only · provider/verified via server'
 await says .pop 'On server · anthropic 67% left · 2 chats working'
 [[ ! -e $sandbox/posted ]]
 if [[ -n ${OUTCOMES_SHOT_DIR:-} ]]; then

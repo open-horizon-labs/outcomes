@@ -139,6 +139,12 @@ A refusal can leave an
 empty chat. If delivery is uncertain, inspect the reported chat before retrying.
 Omit `--model` to use the machine's default.
 
+A **work only** row is a scoped Tether worker, not a replica of your workspace.
+It shows the verified model and the swarm member that checked the worker's
+gateway grant and remaining quota. Only the published project URL, step ID
+and model choice are sent. The worker starts a fresh agent; it needs its own
+Git access to the project. If the directory is offline these rows disappear.
+
 **A whole swarm.** Ask the coordinating agent to “continue this swarm on
 MACHINE”. It records each assignment on its step, checks that all the work
 can travel, and starts one coordinator through Tether. The new coordinator

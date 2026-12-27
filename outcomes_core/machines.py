@@ -9,6 +9,9 @@ which takes the step up from the published tree.
 
 from __future__ import annotations
 
+import json
+import os
+import re
 import threading
 import time
 from functools import partial
@@ -65,11 +68,73 @@ def _get(url: str, path: str, timeout: float) -> Optional[Dict[str, Any]]:
     return data if isinstance(data, dict) and data else None
 
 
-def _ask(urls: Dict[str, str], paths: tuple, deadline: float) -> Dict[str, Facts]:
-    """What each computer answers to each path."""
+def _directory(urls: Dict[str, str], deadline: float) -> Dict[str, Dict[str, Any]]:
+    """Only a live swarm address and a locally chosen port can receive work."""
+    root = Path(os.environ.get("TETHER_ROOT") or Path.home() / ".local/share/wm3-hive")
+    try:
+        config = json.loads((root / "worker-directory.json").read_text())
+        peer, port = config["peer"], config["port"]
+        address = urlsplit(urls[peer])
+        host = address.hostname
+        if (type(port) is not int or not 1 <= port <= 65535 or not host or not address.port
+                or member_url(host, address.port).lower() != urls[peer].lower()):
+            return {}
+    except (KeyError, OSError, TypeError, ValueError, RecursionError):
+        return {}
+    url = member_url(host, port)
+
+    def discover() -> Dict[str, Any]:
+        try:
+            return TetherClient(url, timeout=LIST_TIMEOUT).worker_request("/workers")
+        except TetherError:
+            return {}
+
+    reply = _by(min(deadline, time.monotonic() + LIST_TIMEOUT), {peer: discover})[peer] or {}
+    workers = reply.get("workers")
+    if reply.get("peer") != peer or not isinstance(workers, dict) or len(workers) > 64:
+        return {}
+    return {name: {**_record(name, url, here=False, why="Gateway access and quota not verified."),
+                   "workerVia": peer, "model": model}
+            for name, model in workers.items()
+            if name not in urls and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", name)
+            and isinstance(model, str) and re.fullmatch(r"[^/\s]+/\S+", model)}
+
+
+def _inspect(worker: Dict[str, Any], timeout: float) -> Optional[float]:
+    """Return the conservative local expiry, counting the whole round trip against TTL."""
+    request = {"worker": worker["name"], "model": worker["model"]}
+    client = TetherClient(member_url(worker["address"], worker["port"]), timeout=timeout)
+    start = time.monotonic()
+    try:
+        reply = client.worker_request("/inspect", request)
+    except TetherError:
+        return None
+    ttl = reply.get("ttl")
+    if (type(ttl) is int and 0 < ttl <= 30 and reply.get("worker") == request["worker"]
+            and reply.get("model") == request["model"]):
+        return start + ttl
+    return None
+
+
+def _checked(worker: Dict[str, Any], expires: Optional[float]) -> Dict[str, Any]:
+    ready = expires is not None and expires > time.monotonic()
+    return {**worker, "reachable": ready, "canTake": ready,
+            "reason": "" if ready else "Tether could not verify gateway access and quota for this model."}
+
+
+def _ask(urls: Dict[str, str], paths: tuple, deadline: float,
+         workers: Optional[Dict[str, Dict[str, Any]]] = None) -> Dict[str, Facts]:
+    """Ask native members and check any work-only offers under one shared deadline."""
     limit = max(0.1, deadline - time.monotonic())
-    said = _by(deadline, {(name, path): partial(_get, url, path, limit)
-                          for name, url in urls.items() for path in paths})
+    asks: Dict[Hashable, Callable[[], Any]] = {
+        (name, path): partial(_get, url, path, limit) for name, url in urls.items() for path in paths
+    }
+    if workers:
+        asks.update({name: partial(_inspect, worker, limit) for name, worker in workers.items()})
+    said = _by(deadline, asks)
+    if workers:
+        for name, worker in workers.items():
+            workers[name] = _checked(worker, said[name])
     return {name: {path: said[name, path] for path in paths} for name in urls}
 
 
@@ -144,37 +209,48 @@ def _swarm_listed(url: str, deadline: float) -> Optional[Dict[str, str]]:
     return None if listed is None else swarm_members(listed)
 
 
-def _survey(paths: tuple, deadline: float) -> Optional[Tuple[str, str, Dict[str, str], Dict[str, Facts], List[str]]]:
+def _survey(paths: tuple, deadline: float, *, probe: bool = False,
+            listed: Optional[Tuple[str, Dict[str, str]]] = None
+            ) -> Optional[Tuple[str, str, Dict[str, str], Dict[str, Facts], List[str], Dict[str, Dict[str, Any]]]]:
     """The one reading of who is enrolled: this computer's name and Tether address, the
     computers connected now, what each answers to `paths`, and those enrolled that are not
-    connected. None when the Tether here does not answer."""
-    first = TetherClient().base_url
-    urls = _swarm_listed(first, deadline)
-    if urls is None:
-        return None
+    connected, plus separate work-only members. None when the Tether here does not answer."""
+    if listed is None:
+        first = TetherClient().base_url
+        urls = _swarm_listed(first, deadline)
+        if urls is None:
+            return None
+    else:
+        first, urls = listed
     alone = not urls
-    asked = {"": first} if alone else urls
-    answers = _ask(asked, paths, deadline)
-    here = next((name for name, url in asked.items() if url == first and name), None)
-    if here is None:  # no swarm, or this Tether is reached by another address than it knows it by
-        own = answers[""] if alone else _ask({"": first}, ("/control",), deadline)[""]
+    workers = _directory(urls, deadline) if urls else {}
+    here = next((name for name, url in urls.items() if url == first and name), None)
+    # Resolve an alias before waiting for worker proofs, so nothing ages them after the survey.
+    if here is None and not alone:
+        own = _ask({"": first}, ("/control",), min(deadline, time.monotonic() + LIST_TIMEOUT))[""]
+    answers = _ask(urls or {"": first}, paths, deadline, workers if probe else None)
+    if here is None:
+        if alone:
+            own = answers[""]
         here = str((own.get("/accounts") or {}).get("peer") or (own.get("/control") or {}).get("host")
                    or local_peer_name())
         if alone:
             urls, answers = {here: first}, {here: own}
     off = not_connected((sync_peers(facts["/control"]) for facts in answers.values()), urls)
-    return here, first, urls, answers, [name for name in off if name != here]
+    for name in [here, *off]:
+        workers.pop(name, None)
+    return here, first, urls, answers, [name for name in off if name != here], workers
 
 
 def other_names() -> List[str]:
-    """The owner's other computers, asked nothing but who they keep copies with."""
+    """Enrolled peers and work-only members, without running model or quota checks."""
     if not tether_enabled():
         return []
     found = _survey(("/control",), time.monotonic() + LIST_DEADLINE)
     if not found:
         return []
-    here, _, urls, _, off = found
-    return sorted({*urls, *off} - {here})
+    here, _, urls, _, off, workers = found
+    return sorted({*urls, *off, *workers} - {here})
 
 
 def _without_tether(name: str, *, here: bool) -> Dict[str, Any]:
@@ -182,32 +258,44 @@ def _without_tether(name: str, *, here: bool) -> Dict[str, Any]:
     return {**_record(name, "", here=here, why=NOT_SET_UP), "help": GET_TETHER}
 
 
-def machine(name: str) -> Dict[str, Any]:
+def machine(name: str, model: Optional[str] = None) -> Dict[str, Any]:
+    computer = _named(name)
+    if model is not None:
+        return for_model(computer, model)
+    return for_model(computer, computer["model"]) if "workerVia" in computer else computer
+
+
+def _named(name: str) -> Dict[str, Any]:
     """One of the other computers, and what it says now."""
     if not tether_enabled():
         return _without_tether(name, here=False)
     deadline = time.monotonic() + LIST_DEADLINE
-    urls = _swarm_listed(TetherClient().base_url, deadline)
+    first = TetherClient().base_url
+    urls = _swarm_listed(first, deadline)
     if urls is None:
         return _record(name, "", here=False, why="Tether on this computer did not answer.")
     url = urls.get(name)
     if not url:
+        found = _survey(("/control",), deadline, listed=(first, urls)) if urls else None
+        if found and name in found[-1]:
+            return found[-1][name]
         return _record(name, "", here=False, why=_NOT_CONNECTED)
     return _record(name, url, here=False, facts=_ask({name: url}, _PATHS, deadline)[name])
 
 
-def machines() -> List[Dict[str, Any]]:
+def machines(*, probe_workers: bool = True) -> List[Dict[str, Any]]:
     """Every enrolled computer with what it says now, this one first. Without a swarm, or
     without Tether here, this computer alone, its `reason` saying why it is alone."""
     if not tether_enabled():
         return [_without_tether(local_peer_name(), here=True)]
-    found = _survey(_PATHS, time.monotonic() + LIST_DEADLINE)
+    found = _survey(_PATHS, time.monotonic() + LIST_DEADLINE, probe=probe_workers)
     if not found:
         url = TetherClient().base_url
         return [_record(local_peer_name(), url, here=True, why=f"Tether on this computer did not answer at {url}.")]
-    here, first, urls, answers, off = found
+    here, first, urls, answers, off, workers = found
     records = [_record(name, url, here=name == here, facts=answers[name]) for name, url in urls.items()]
     records += [_record(name, "", here=False, why=_NOT_CONNECTED) for name in off]
+    records.extend(workers.values())
     if len(records) == 1 and urls == {here: first}:
         alone = "Tether here knows of no other computer: no swarm is set up."
         records[0]["reason"] = f"{records[0]['reason']} {alone}".strip()
@@ -228,6 +316,11 @@ def for_model(computer: Dict[str, Any], model: str) -> Dict[str, Any]:
     provider, _, model_id = model.partition("/")
     if not provider or not model_id or any(c.isspace() for c in model):
         reason = "Use --model PROVIDER/ID with the exact Tether provider and model id."
+    elif "workerVia" in computer:
+        worker = {**computer, "model": model}
+        # Tern allows ten seconds for discovery plus this exact-name check.
+        expires = _by(time.monotonic() + 6, {"worker": partial(_inspect, worker, 6)})["worker"]
+        return _checked(worker, expires)
     elif computer["canTake"]:
         try:
             _require_route(computer["name"], provider, model_id)
@@ -309,12 +402,15 @@ def launch_on(store: OutcomeStore, step_id: str, machine: str, *, registry: Work
     if problems:
         return result(problems)
 
-    listed = machines()
+    listed = machines(probe_workers=False)
     chosen = next((m for m in listed if m["name"] == machine), None)
     if not chosen:
         alone = f" {listed[0]['reason']}" if len(listed) == 1 and listed[0]["reason"] else ""
         return result([f"Tether lists no computer called {machine}. It lists {', '.join(m['name'] for m in listed)}."
                        f"{alone}"])
+    worker = "workerVia" in chosen
+    if worker and model is None:
+        model = chosen["model"]
     if model is not None:
         chosen = for_model(chosen, model)
     if not chosen["canTake"]:
@@ -326,11 +422,11 @@ def launch_on(store: OutcomeStore, step_id: str, machine: str, *, registry: Work
     # receiving extension acts on is the last line.
     text = f"{title}: {TAKE_UP}\n[outcome:{step_id} {origin}]"
     url = member_url(chosen["address"], chosen["port"] or 80)
-    before = _chats(url, machine)
+    before = None if worker else _chats(url, machine)
     where, note, failed = machine, "", ""
     client = TetherClient(url, timeout=START_TIMEOUT)
     chat = None
-    if model is not None:
+    if not worker and model is not None:
         if before is None:
             return result([f"Cannot verify which chats already exist on {machine}. No step was sent."])
         try:
@@ -347,7 +443,24 @@ def launch_on(store: OutcomeStore, step_id: str, machine: str, *, registry: Work
     if changed := unpublished_steps(store, step_id, revision):
         return result([f"Assignment changed while preparing the agent: {', '.join(changed)}. "
                        "Check the context packs before retrying. No step was sent."], chat)
-    if chat is not None:
+    if worker:
+        request = {"worker": machine, "model": chosen["model"], "step": step_id, "origin": origin}
+
+        def take() -> Any:
+            try:
+                return client.worker_request("/take", request)
+            except TetherError as exc:
+                return exc
+
+        receipt = _by(time.monotonic() + START_TIMEOUT, {"take": take})["take"]
+        if isinstance(receipt, TetherError) and receipt.started is False:
+            return result([f"{machine} {receipt}"])
+        if (not isinstance(receipt, dict) or receipt.get("worker") != machine or receipt.get("model") != model
+                or not isinstance(receipt.get("chat"), str) or not refs._CHAT_ID.fullmatch(receipt["chat"])):
+            return result([f"Tether did not confirm the handoff. Check {machine} before retrying."], started=None)
+        chat = receipt["chat"]
+        note = f"Tether confirmed {model} on {machine} via {chosen['workerVia']}."
+    elif chat is not None:
         try:
             reply = client.post_json(f"/chats/{chat}/say", {"text": text})
         except TetherError as exc:

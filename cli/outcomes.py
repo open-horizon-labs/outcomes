@@ -460,6 +460,9 @@ def _machine_line(machine: Dict[str, Any]) -> str:
             f"can take {work}." if machine["canTake"] else f"cannot take {work}."]
     if machine["reason"]:
         said.append(machine["reason"])
+    if "workerVia" in machine:
+        said.append(f"Work-only via {machine['workerVia']}.")
+        return " ".join(said)
     if machine["reachable"]:
         signed, left = machine["signedIn"], machine["remaining"]
         if signed is None:
@@ -483,9 +486,7 @@ def _machines_cmd(args: argparse.Namespace) -> int:
         names = machines.other_names()
         print(json.dumps(names) if args.json else "\n".join(names))
         return 0
-    listed = [machines.machine(args.name)] if args.name else machines.machines()
-    if args.model is not None:
-        listed = [machines.for_model(listed[0], args.model)]
+    listed = [machines.machine(args.name, args.model)] if args.name else machines.machines()
     if args.json:
         print(json.dumps(listed, indent=2))
     else:

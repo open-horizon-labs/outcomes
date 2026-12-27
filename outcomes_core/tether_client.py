@@ -153,6 +153,28 @@ class TetherClient:
             raise TetherError(f"{unknown}.", started=None)
         return reply
 
+    def worker_request(self, path: str, data: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+        """One direct request to the configured directory. No proxies, redirects or retries."""
+        conn = http.client.HTTPConnection(self.base_url.removeprefix("http://"), timeout=self.timeout)
+        try:
+            body = None if data is None else json.dumps(data).encode()
+            conn.request("GET" if data is None else "POST", path, body, {"Content-Type": "application/json"})
+            with conn.getresponse() as response:
+                if 400 <= response.status < 500:
+                    raise TetherError(f"refused {path} (HTTP {response.status}).")
+                if response.status != 200:
+                    raise TetherError(f"did not confirm {path} (HTTP {response.status}).", started=None)
+                raw = response.read(65537)
+                if len(raw) <= 65536:
+                    reply = json.loads(raw)
+                    if isinstance(reply, dict):
+                        return reply
+        except (OSError, ValueError, http.client.HTTPException, RecursionError) as exc:
+            raise TetherError(f"did not confirm {path}.", started=None) from exc
+        finally:
+            conn.close()
+        raise TetherError(f"did not confirm {path}.", started=None)
+
     def status(self, *, timeout: Optional[float] = None) -> Dict[str, Any]:
         """Non-throwing snapshot of Tether reachability and the chats it holds."""
         try:
