@@ -1277,7 +1277,16 @@ def _run_board(args: argparse.Namespace) -> int:
 
     try:
         store = OutcomeStore(args.store, initialize=False)
-        if args.post is None:
+        if args.sync or args.sync_if_enabled or args.local:
+            from outcomes_core.board_sync import exchange
+            if any(value is not None for value in (args.id, args.worker, args.post, args.to, args.to_worker,
+                                                    args.reply_to, args.ttl, args.sender)):
+                raise ValidationError("Sync the whole board separately from reading or posting.")
+            result = exchange(store, local=args.local, scheduled=args.sync_if_enabled)
+            print(json.dumps(result) if args.json else
+                  f"Project board: {result['shared']} current shared messages." if result["enabled"] else
+                  "Local board only.")
+        elif args.post is None:
             if any(value is not None for value in (args.to, args.to_worker, args.reply_to, args.ttl, args.sender)):
                 raise ValidationError("--to, --to-worker, --reply-to, --ttl and --sender require --post.")
             messages = board.read(store, args.id, worker=args.worker)
@@ -1546,7 +1555,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_stabs.add_argument("id")
     p_stabs.add_argument("--window", dest="window_key", default=None, help='Tern window key to look in ("" is the first window)')
 
-    p_board = sub.add_parser("board", help="Give agents on this local tree a heads-up or use the shared scratchpad")
+    p_board = sub.add_parser("board", help="Read, post or sync messages on this project's board")
+    mode = p_board.add_mutually_exclusive_group()
+    mode.add_argument("--sync", action="store_true", help="Sync refs/outcomes/board and opt in future posts to the project's Git audience")
+    mode.add_argument("--sync-if-enabled", action="store_true", help="Scheduled sync; do nothing on local-only boards")
+    mode.add_argument("--local", action="store_true", help="Stop sharing new messages; does not erase Git history")
     p_board.add_argument("id", nargs="?", metavar="STEP_ID", help="Read messages to or from this step and tree-wide posts, or post from it")
     p_board.add_argument("--post", metavar="TEXT", help="Post to the whole tree unless addressed")
     address = p_board.add_mutually_exclusive_group()

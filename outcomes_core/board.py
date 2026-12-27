@@ -1,4 +1,4 @@
-"""Local coordination only. Messages never enter the tree or request work on a step."""
+"""Board messages never enter the outcomes tree or request work on a step."""
 from __future__ import annotations
 
 import json
@@ -113,10 +113,15 @@ def _validate_record(message: dict) -> None:
             raise ValueError
 
 
-def _load(path: Path, now: datetime, step: str | None = None, worker: str | None = None) -> list[dict]:
+def _load(path: Path, now: datetime, step: str | None = None, worker: str | None = None) -> tuple[list[dict], dict | None]:
     try:
         with path.open(encoding="utf-8") as stream:
-            messages = json.load(stream)["messages"]
+            data = json.load(stream)
+        messages = data["messages"]
+        sync = data.get("sync")
+        if sync is not None and (not isinstance(sync["remote"], str) or not isinstance(sync["ids"], list)
+                                 or not all(isinstance(key, str) for key in sync["ids"])):
+            raise ValueError
         if not isinstance(messages, list):
             raise ValueError
         current = _stamp(now)
@@ -125,19 +130,25 @@ def _load(path: Path, now: datetime, step: str | None = None, worker: str | None
             _validate_record(message)
             if (message["expiresAt"] is None or message["expiresAt"] > current) and _visible(message, step, worker):
                 result.append(message)
-        return result
+        if sync is not None:
+            live = {m["id"] for m in result}
+            sync["ids"] = [key for key in sync["ids"] if key in live]
+        return result, sync
     except FileNotFoundError:
-        return []
+        return [], None
     except (KeyError, TypeError, ValueError, ValidationError) as exc:
         raise OutcomeError("Invalid local message board; no messages were changed.") from exc
 
 
-def _save(path: Path, messages: list[dict]) -> None:
+def _save(path: Path, messages: list[dict], sync: dict | None = None) -> None:
     # Owner-only permissions from creation, including while a replacement is in flight.
     tmp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
     try:
         with tmp:
-            json.dump({"messages": messages}, tmp)
+            data = {"messages": messages}
+            if sync is not None:
+                data["sync"] = sync
+            json.dump(data, tmp)
         Path(tmp.name).replace(path)
     finally:
         Path(tmp.name).unlink(missing_ok=True)
@@ -150,7 +161,7 @@ def read(store: OutcomeStore, step: str | None = None, *, worker: str | None = N
             raise ValidationError("Give the reading step ID with --worker.")
     if step is not None:
         _step(store, step)
-    return _load(_path(store), _now(), step, worker)
+    return _load(_path(store), _now(), step, worker)[0]
 
 
 def post(store: OutcomeStore, step: str, text: str, *, to: str | None = None,
@@ -170,7 +181,7 @@ def post(store: OutcomeStore, step: str, text: str, *, to: str | None = None,
         _step(store, step)
         now = _now()
         expires = _expiry(now, ttl)
-        messages = _load(path, now)
+        messages, sync = _load(path, now)
         if reply_to is not None:
             parent = next((m for m in messages if m["id"] == reply_to and _visible(m, step, worker)), None)
             if parent is None:
@@ -187,6 +198,9 @@ def post(store: OutcomeStore, step: str, text: str, *, to: str | None = None,
         }
         if to_worker is not None:
             message["toWorker"] = to_worker
+        # An explicit allowlist keeps pre-sync posts and their entire threads local.
+        if sync is not None and not to_worker and (reply_to is None or reply_to in sync["ids"]):
+            sync["ids"].append(message["id"])
         messages.append(message)
-        _save(path, messages)
+        _save(path, messages, sync)
         return message

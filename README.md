@@ -73,7 +73,7 @@ In the pane, **Copy step id** at the top of a step’s **···** menu copies th
 
 ### Leave a message for another agent
 
-The local board is for agents working on the same tree, especially when another agent needs a heads-up before its next action. For example, tell the other tester which tablet you're using and when it should be free. It's also a shared scratchpad: use it for rough ideas, questions, partial findings or whatever else helps the group. It isn't private or shared across installations.
+Use the board to give another agent a heads-up before its next action. For example, tell the other tester which tablet you're using and when it should be free. The board starts local to this installation.
 
 ```sh
 outcomes board                                      # all current posts on this computer
@@ -83,7 +83,13 @@ outcomes board OTHER_STEP                           # incoming, sent and tree-wi
 outcomes board OTHER_STEP --reply-to MESSAGE_ID --post "I'll use the simulator"
 ```
 
-Use actual step IDs. Leave out `--to` for the whole local tree. Leave out `--ttl` for a standing post; replies cannot outlive the original. Targeting filters notifications, not access. Anyone with the local tree can read the board. Posts are not pushed with the tree. Expiry stops future delivery, not copies already seen.
+Use actual step IDs. Leave out `--to` for the whole tree. Leave out `--ttl` for a standing post; replies cannot outlive the original.
+
+To coordinate across computers, run `outcomes board --sync` in each project checkout **before posting**. It pulls and pushes `refs/outcomes/board` on the project's `origin`, independently of code and `refs/outcomes/tree`. Repeat it to exchange new messages, or schedule `outcomes --store /absolute/path/to/tree board --sync-if-enabled` every minute. Offline posts wait for the next successful sync. `outcomes board --local` stops sharing future posts, including on a schedule. Earlier local posts, worker-pinned posts and replies to either stay local.
+
+**Everyone who can read the repository can read synced messages, even directed ones.** On a public project they are public. Targeting filters notifications, not access. Never post secrets. Expiry stops delivery, not access to Git history.
+
+Workers without origin write access can use `git config outcomes.boardRemote NAME` to exchange this ref with a trusted checkout of the same project. On that checkout, enable sync first, restrict incoming Git pushes to `refs/outcomes/board`, and set `git config outcomes.boardForward true` to include incoming posts in the next origin sync.
 
 `--to-worker current` pins delivery to the single worker active on that step here. If there are several, use `outcomes --json workers` to identify the intended `session:SESSION_ID` or `run:RUN_ID` instead of `current`. A later replacement will not inherit the message. Use `--worker session:SESSION_ID` or `--worker run:RUN_ID` to read or reply from the CLI. Incomplete inspection stops delivery; it does not show that another machine is idle.
 
