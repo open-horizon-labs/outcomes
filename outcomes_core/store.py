@@ -1186,6 +1186,20 @@ class OutcomeStore:
             self._write_node(outcome_id, node, f"outcome: take request {outcome_id}", current_rev)
             return dict(req)
 
+    def withdraw_request(self, outcome_id: str, request_id: str, prior: Dict[str, Any]) -> None:
+        """Undo an unconfirmed delivery, never a later request or a claimed turn."""
+        with self.exclusive():
+            node = self._read_node(outcome_id)
+            req = node.get("request") or {}
+            if req.get("id") != request_id or req.get("takenAt"):
+                return
+            for key in ("request", "autopilot", "autopilotWait"):
+                if key in prior:
+                    node[key] = prior[key]
+                else:
+                    node.pop(key, None)
+            self._write_node(outcome_id, node, f"outcome: withdraw unconfirmed request {outcome_id}", self.revision())
+
     def finish_request(self, outcome_id: str) -> None:
         """Mark a taken request as seen through (a wrap-up whose tab was closed or reopened)."""
         with self.exclusive():

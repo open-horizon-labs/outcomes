@@ -95,6 +95,10 @@ type Said = { entry: any, at: number, raw: string }
 -- One half of "Serves no step": the chats, or the issues, no step points at.
 type Loose = { entries: { any }, coverage: { any }, at: number, read: boolean, busy: boolean, raw: string, failed: string?, note: string? }
 
+-- A reference is not a workflow target. Only chat-links and a confirmed
+-- chat-workflow response supply the binding, never the saved pane or client.
+type OriginChat = { id: string, treeKey: string, boundStep: string?, busyStep: string?, requestSeq: number? }
+
 type State = {
 	cliPath: string,
 	folder: string, -- the folder whose tree this panel shows
@@ -172,7 +176,7 @@ type State = {
 	loose: { chat: Loose, issue: Loose },
 	linking: string?,
 	-- The wm³ chat this panel was opened from and the tree it asked for; nil when opened otherwise.
-	chat: { id: string, treeKey: string }?,
+	chat: OriginChat?,
 	companion: string?,
 	block: BlockCx,
 	reveal: string?, -- a step to select once the steps are read, if it still points at that chat
@@ -383,6 +387,20 @@ local function needsAttention(n: OutcomeNode): boolean
 		or n.status == "needs_judgment"
 		or (n.decisionPrompt ~= nil and n.decisionPrompt ~= "")
 		or (cp.openBlocker ~= nil and cp.openBlocker ~= "")
+end
+
+local function chatEligible(state: State, node: OutcomeNode): boolean
+	local step: OutcomeNode? = node
+	while step do
+		-- A finished parent can still have active work below it.
+		if (step == node and (step.status or "active") ~= "active")
+			or hasHold(step) or needsAttention(step) or step.disposition == "candidate"
+			or step.disposition == "deferred" or step.disposition == "rejected" then
+			return false
+		end
+		step = if step.parentId then state.byId[step.parentId] else nil
+	end
+	return true
 end
 
 local function isBuilding(n: OutcomeNode): boolean
@@ -895,6 +913,8 @@ local function serializeNode(state: State, n: OutcomeNode, includeChildren: bool
 		runningOn = runningOn(state, n),
 		linked = state.linked[n.id] or tern.json.array(),
 		linkedBelow = if not isExp then state.linkedBelow[n.id] or tern.json.array() else tern.json.array(),
+		chatEligible = if state.chat and (state.zoomId == n.id or state.chat.boundStep == n.id)
+			then chatEligible(state, n) else nil,
 		requestNote = requestNote(n),
 		updateAsked = type(n.request) == "table" and n.request.kind == "update"
 			and (n.request.takenAt == nil or n.request.takenAt == ""),
@@ -1007,19 +1027,27 @@ local function looseModel(state: State): any
 	return out
 end
 
-local function chatModel(state: State, chatId: string): any
+-- Invalidate a second click from the same view even if the CLI has already replied.
+local function workflowKey(chat: OriginChat): string
+	return chat.treeKey .. "-" .. tostring(chat.requestSeq or 0)
+end
+
+local function chatModel(state: State, chat: OriginChat): any
 	local linked = false
 	for _, n in state.nodes do
-		if pointsAtChat(n, chatId) then
+		if pointsAtChat(n, chat.id) then
 			linked = true
 			break
 		end
 	end
-	return { id = chatId, linked = linked, notice = state.chatNotice or "" }
+	return {
+		id = chat.id, workflowKey = workflowKey(chat), linked = linked, notice = state.chatNotice or "",
+		boundStep = chat.boundStep or "", busyStep = chat.busyStep or "",
+	}
 end
 
 local function buildModel(state: State): any
-	if state.linkChoices then return { loaded = true, linkChoices = state.linkChoices } end
+	if state.linkChoices then return { loaded = true, linkChoices = state.linkChoices.model } end
 	local roots = getChildren(state, nil)
 	local focused = state.zoomId and state.byId[state.zoomId] or nil
 
@@ -1111,7 +1139,7 @@ local function buildModel(state: State): any
 		refs = refsModel(state, focused),
 		loose = looseModel(state),
 		linking = state.linking or "",
-		chat = if state.chat then chatModel(state, state.chat.id) else nil,
+		chat = if state.chat then chatModel(state, state.chat) else nil,
 	}
 end
 
@@ -1625,6 +1653,50 @@ local function askMachines(state: State, node: OutcomeNode, cx: BlockCx)
 				}
 			end)
 		end
+	end)
+end
+
+-- Chat-origin controls carry the tree key as well as the step. An event
+-- from an old view must never become a native agent request or change trees.
+local function chatWorkflow(state: State, cx: BlockCx, value: string)
+	local chat = state.chat
+	if not chat or chat.busyStep or state.linking then return end
+	local key, id, action, stage = string.match(value, "^([^:]+):([^:]+):(%a+):([%a-]*)$")
+	if key ~= workflowKey(chat) or not id or not action or not stage then return end
+	local node = state.byId[id]
+	if not node or state.busyId == id then return end
+	if action == "bind" then
+		if state.zoomId ~= id or chat.boundStep == id then return end
+	elseif chat.boundStep ~= id then
+		return
+	elseif action == "pause" then
+		if not node.autopilot then return end
+	elseif action == "play" then
+		if node.autopilot or nodeStage(node) == "ship" then return end
+	elseif action ~= "next" then
+		return
+	end
+	if action ~= "pause" and (not chatEligible(state, node) or requestNote(node) ~= "") then return end
+	local args = { "python3", "-B", state.cliPath, "--store", state.storePath, "--json", "chat-workflow", chat.id, action, id }
+	if stage ~= "" then
+		if action ~= "next" or not STAGE_ALIAS[stage] then return end
+		table.insert(args, "--stage")
+		table.insert(args, stage)
+	end
+	chat.requestSeq = (chat.requestSeq or 0) + 1
+	chat.busyStep = id
+	cx:render()
+	tern.process.run(args, { timeout_ms = 60000 }, function(res)
+		if state.unmounted then return end
+		chat.busyStep = nil
+		local ok, answer = pcall(tern.json.decode, res.stdout)
+		if res.status == 0 and ok and type(answer) == "table" and answer.boundStep == id and type(answer.message) == "string" then
+			chat.boundStep = id
+			cx:toast("info", answer.message, node.title)
+		else
+			cx:toast("error", "wm³ workflow", friendlyError(res.stderr, "Check this chat before trying again."))
+		end
+		refresh(state, cx, state.zoomId)
 	end)
 end
 
@@ -2187,7 +2259,7 @@ end
 -- Point the step the pane is showing at a chat or issue listed under "Serves no step".
 local function linkRef(state: State, cx: BlockCx, id: string, ref: string)
 	local node = state.byId[id]
-	if not node or state.linking then
+	if not node or state.linking or (state.chat and state.chat.busyStep) then
 		return
 	end
 	state.linking = ref
@@ -2272,21 +2344,34 @@ end
 -- A panel opened from a chat shows only the tree that chat asked for, never one guessed
 -- from a folder.
 local function chatChoices(trees: { any })
-	local links, other, closed, projects = tern.json.array(), {}, {}, tern.json.array()
+	-- An unlinked chat needs a way to choose its first tree. Once linked,
+	-- don't mix unrelated projects into the list, even for a single match.
+	local linked = false
 	for _, tree in trees do
-		table.insert(projects, { key = tree.key, title = tree.name })
-		for _, step in tree.steps do
-			local group = if step.status == "active" then links elseif step.status == "done" then closed else other
-			table.insert(group, { key = tree.key, project = tree.name, id = step.id,
-				title = step.title, status = step.status, stage = stageLabel(step.stage) })
+		if #tree.steps > 0 then
+			linked = true
+			break
 		end
 	end
-	for _, link in other do table.insert(links, link) end
-	for _, link in closed do table.insert(links, link) end
-	return { links = links, projects = projects }
+	local projects, other, byKey = tern.json.array(), tern.json.array(), {}
+	for _, tree in trees do
+		local count = #tree.steps
+		if linked and count == 0 then continue end
+		local group = if tree.repository then projects else other
+		table.insert(group, { key = tree.key, title = tree.name, count = count })
+		-- Only the host sees the path. Accept keys from this picker, not arbitrary stores.
+		byKey[tree.key] = tree
+	end
+	return { model = { linked = linked, projects = projects, other = other }, byKey = byKey }
 end
 
 local function loadTree(state: State, cx: BlockCx, tree: any)
+	if state.chat then
+		state.chat.boundStep = tree.boundStep
+		if not state.restored and not state.reveal and (tree.boundStep or "") ~= "" then
+			state.reveal = tree.boundStep
+		end
+	end
 	state.storePath = tree.path
 	state.folder = tree.folder
 	state.folderChosen = true
@@ -2297,8 +2382,11 @@ local function loadTree(state: State, cx: BlockCx, tree: any)
 	scheduleWatcher(state, cx)
 end
 
-local function openStore(state: State, cx: BlockCx, choose: boolean?)
+-- A companion can reopen the picker ("") or a specific step. Both need
+-- fresh bindings, but neither should start another watcher for the same tree.
+local function openStore(state: State, cx: BlockCx, reopenStep: string?)
 	local chat = state.chat
+	local requestSeq = chat and chat.requestSeq
 	local argv: { string }
 	if chat then
 		if not (isChatId(chat.id) and (chat.treeKey == "" or (#chat.treeKey == 64 and string.match(chat.treeKey, "^[0-9a-f]+$")))
@@ -2320,10 +2408,11 @@ local function openStore(state: State, cx: BlockCx, choose: boolean?)
 		end
 	end
 	tern.process.run(argv, { timeout_ms = if chat then 15000 else 6000 }, function(res)
-		if state.unmounted or (state.storePath ~= "" and not choose) then
+		if state.unmounted or (state.storePath ~= "" and not reopenStep)
+			or (chat and (chat.busyStep or chat.requestSeq ~= requestSeq)) then
 			return
 		end
-		if state.watcher and not choose then
+		if state.watcher and not reopenStep then
 			state.watcher:cancel()
 		end
 		local ok, answer = pcall(tern.json.decode, res.stdout)
@@ -2336,21 +2425,11 @@ local function openStore(state: State, cx: BlockCx, choose: boolean?)
 				if not state.restored then state.zoomId = tree.outcomeId end
 				state.sourceSession = nil
 			elseif type(answer.trees) == "table" then
-				if choose or chat.treeKey == "" then
-					local choices = chatChoices(answer.trees)
-					local single = if #choices.links == 1 then choices.links[1] else nil
-					if not single or (choose and single.key ~= chat.treeKey) then
-						state.linkChoices = choices
-						state.loading = false
-						cx:render()
-						return
-					end
-					chat.treeKey, state.reveal = single.key, single.id
-					if choose then
-						state.linkChoices = nil
-						refresh(state, cx, state.zoomId)
-						return
-					end
+				if reopenStep == "" or chat.treeKey == "" then
+					state.linkChoices = chatChoices(answer.trees)
+					state.loading = false
+					cx:render()
+					return
 				end
 				for _, t in answer.trees do
 					if t.key == chat.treeKey then
@@ -2361,10 +2440,16 @@ local function openStore(state: State, cx: BlockCx, choose: boolean?)
 			end
 		end
 		if type(tree) == "table" and type(tree.path) == "string" then
-			loadTree(state, cx, tree)
+			if chat and reopenStep then
+				chat.boundStep = tree.boundStep
+				state.reveal = reopenStep
+				refresh(state, cx, state.zoomId)
+			else
+				loadTree(state, cx, tree)
+			end
 			return
 		end
-		if choose then
+		if reopenStep then
 			cx:toast("warning", "Could not load linked outcomes", problem)
 			return
 		end
@@ -2383,20 +2468,27 @@ local function openStore(state: State, cx: BlockCx, choose: boolean?)
 end
 
 revealLink = function(state: State, step: string)
-	if step == "" and state.storePath ~= "" then
-		openStore(state, state.block, true)
-	elseif state.chat and isStepId(step) then
-		state.reveal = step
-		if state.storePath ~= "" then refresh(state, state.block, state.zoomId) end
+	if not state.chat then return end
+	if step == "" and not state.loading then
+		openStore(state, state.block, "")
+	elseif isStepId(step) then
+		if state.storePath == "" then
+			state.reveal = step
+		else
+			openStore(state, state.block, step)
+		end
 	end
 end
 
-tern.block.define("tree", {
-	init = function(cx, args, saved): State
+-- A pane can change projects. Give callbacks and timers their own tree state
+-- so replies from the previous project cannot update the new one.
+type Panel = { current: State }
+local treeLifecycle = {
+	init = function(cx, args, saved, selected: any?): State
 		local cli = resolvePaths()
 		-- A wm³ chat opens `{ "wm3-chat", chatId, treeKey, stepId or "" }`; a restored panel
 		-- keeps the chat and tree but not the first step, so later navigation holds.
-		local chat: { id: string, treeKey: string }? = nil
+		local chat: OriginChat? = nil
 		local reveal: string? = nil
 		if type(saved) == "table" then
 			if type(saved.chat) == "table" then
@@ -2481,7 +2573,9 @@ tern.block.define("tree", {
 		ensureInstalled()
 		-- A conversation may have moved since the user chose this view. Its
 		-- folder may never have belonged to the selected tree in the first place.
-		if not chat and state.restored and saved.tree and readStoreRevision(saved.tree.path) then
+		if selected then
+			loadTree(state, cx, selected)
+		elseif not chat and state.restored and saved.tree and readStoreRevision(saved.tree.path) then
 			loadTree(state, cx, saved.tree)
 		else
 			openStore(state, cx)
@@ -2522,8 +2616,24 @@ tern.block.define("tree", {
 		end
 	end,
 
-	title = function(state: State): string
-		if state.linkChoices then return "Linked outcomes" end
+}
+
+tern.block.define("tree", {
+	init = function(cx, args, saved): Panel
+		return { current = treeLifecycle.init(cx, args, saved, nil) }
+	end,
+
+	save = function(panel: Panel)
+		return treeLifecycle.save(panel.current)
+	end,
+
+	unmount = function(panel: Panel)
+		treeLifecycle.unmount(panel.current)
+	end,
+
+	title = function(panel: Panel): string
+		local state = panel.current
+		if state.linkChoices then return "Outcomes · Choose a tree" end
 		local focused = state.zoomId and state.byId[state.zoomId] or nil
 		if focused then
 			return "Outcomes · " .. focused.title
@@ -2531,11 +2641,12 @@ tern.block.define("tree", {
 		return if state.storeName ~= "" then "Outcomes: " .. state.storeName else "Outcomes"
 	end,
 
-	model = function(state: State, _cx: BlockCx): any
-		return buildModel(state)
+	model = function(panel: Panel, _cx: BlockCx): any
+		return buildModel(panel.current)
 	end,
 
-	event = function(state: State, ev: any, cx: BlockCx)
+	event = function(panel: Panel, ev: any, cx: BlockCx)
+		local state = panel.current
 		local action = ev.ev or ev.act or ""
 		local val = type(ev.value) == "string" and ev.value or ""
 		local windowKey: string? = if type(ev.window) == "string" then ev.window else nil
@@ -2543,26 +2654,25 @@ tern.block.define("tree", {
 			state.windowKey = windowKey
 		end
 
-		if action == "choose_chat_link" and state.linkChoices and state.chat then
-			local key, step = val:match("^([a-f0-9]+)/([%w_-]*)$")
-			local choices = if step == "" then state.linkChoices.projects else state.linkChoices.links
-			for _, choice in choices do
-				if choice.key ~= key or (choice.id or "") ~= step then continue end
-				state.linkChoices = nil
-				if state.storePath == "" then
-					state.chat.treeKey = key
-					state.reveal = if step ~= "" then step else nil
-					state.loading = true
-					openStore(state, cx)
-				elseif state.chat.treeKey == key then
-					if step ~= "" then revealLink(state, step) end
-				else
-					-- Keep the old project's edits and watchers in its own block.
-					cx:open("wm3://outcomes/" .. state.chat.id .. "/" .. val)
-				end
-				cx:render()
-				return
+		if state.linkChoices and state.chat then
+			local tree = state.linkChoices.byKey[val]
+			if action ~= "choose_chat_tree" or not tree then return end
+			state.linkChoices = nil
+			if state.storePath == "" then
+				state.chat.treeKey = val
+				state.loading = true
+				loadTree(state, cx, tree)
+			elseif state.chat.treeKey ~= val then
+				local args = { "wm3-chat", state.chat.id, val, "", state.companion }
+				treeLifecycle.unmount(state)
+				panel.current = treeLifecycle.init(cx, args, nil, tree)
+				panel.current.windowKey = windowKey
+			else
+				state.chat.boundStep = tree.boundStep
 			end
+			cx:render()
+		elseif action == "chat_workflow" then
+			chatWorkflow(state, cx, val)
 		elseif action == "focus_worker" then
 			local oid, pane, sid = string.match(val, "^([^:]+):(%d+):([^:]+)$")
 			if oid and pane and sid then
@@ -2682,13 +2792,13 @@ tern.block.define("tree", {
 			if n and disposition then
 				decideStep(state, n, disposition, cx)
 			end
-		elseif action == "run_stage" then
+		elseif action == "run_stage" and not state.chat then
 			local id, stage = string.match(val, "^([^:]+):(.+)$")
 			local n = id and state.byId[id] or nil
 			if n and stage then
 				askAgentToRun(state, n, "next", cx, stage)
 			end
-		elseif action == "advance_stage" then
+		elseif action == "advance_stage" and not state.chat then
 			local n = state.byId[val]
 			if n then
 				askAgentToRun(state, n, "next", cx)
@@ -2706,7 +2816,7 @@ tern.block.define("tree", {
 			if n and text then
 				recordDecision(state, n, text, cx)
 			end
-		elseif action == "play" or action == "pause_autopilot" then
+		elseif (action == "play" or action == "pause_autopilot") and not state.chat then
 			local n = state.byId[val]
 			if n then
 				setAutopilot(state, n, if action == "play" then "play" else "off", cx)

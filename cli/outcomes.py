@@ -44,6 +44,7 @@ from outcomes_core.hydration import (  # noqa: E402
     inspect_tern_activity,
     is_omp_plugin_linked,
 )
+from outcomes_core import chat_workflow  # noqa: E402
 from outcomes_core import flow  # noqa: E402
 from outcomes_core import machines  # noqa: E402
 from outcomes_core import readers  # noqa: E402
@@ -134,6 +135,7 @@ def _chat_links(chat_id: str, named: Optional[str]) -> Dict[str, Any]:
     `--store`, else OUTCOMES_STORE, names the only tree to ask. A tree that cannot be
     read fails the lookup, which would otherwise pass for one with no link."""
     ref = step_refs.normalise(f"chat:{chat_id}")
+    bound_tree, bound_step, _ = chat_workflow.binding(SessionRegistry(default_sessions_path()), chat_id)
     if named is None:
         named = os.environ.get("OUTCOMES_STORE") or None
     if named is None:
@@ -154,7 +156,8 @@ def _chat_links(chat_id: str, named: Optional[str]) -> Dict[str, Any]:
         computer = _is_computer_tree(path)
         name = "this computer" if computer and path.parent.name != "projects" else path.name
         trees.append({"key": hashlib.sha256(str(path).encode()).hexdigest(), "name": name, "path": str(path),
-                      "folder": _folder_of(path), "computer": computer, "steps": steps})
+                      "folder": _folder_of(path), "computer": computer, "repository": path.parent.name == "projects",
+                      "boundStep": bound_step if str(path) == bound_tree else "", "steps": steps})
     return {"trees": trees}
 
 
@@ -1683,6 +1686,11 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     p_links = sub.add_parser("chat-links", help="Find the steps that point at a chat, in every tree known here; changes nothing")
     p_links.add_argument("chat_id", help="The chat's 12-character Tether id")
+    p_chat = sub.add_parser("chat-workflow", help="Run an Outcomes stage in an existing local wm³ conversation")
+    p_chat.add_argument("chat_id")
+    p_chat.add_argument("action", choices=("bind", "next", "play", "pause"))
+    p_chat.add_argument("id", metavar="STEP")
+    p_chat.add_argument("--stage", choices=OH_STAGE_ORDER, default=None, help="Explicit stage for next")
 
     _add_ref_parsers(sub)
     _add_machine_parsers(sub, p_launch)
@@ -1695,7 +1703,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.cmd == "chat-links":
         try:
             links = _chat_links(args.chat_id, args.store)
-        except OutcomeError as e:
+        except (OutcomeError, HydrationError) as e:
             print(f"error: {e}", file=sys.stderr)
             return 1
         if args.json:
@@ -1736,6 +1744,19 @@ def main(argv: Optional[List[str]] = None) -> int:
         # A pane whose folder has no tree. "" would otherwise mean the current directory.
         print("error: This folder has no outcomes tree.", file=sys.stderr)
         return 1
+    if args.cmd == "chat-workflow":
+        if args.stage and args.action != "next":
+            parser.error("--stage requires chat-workflow CHAT next STEP")
+        try:
+            workflow = chat_workflow.ChatWorkflow(OutcomeStore(args.store, initialize=False),
+                                                   SessionRegistry(default_sessions_path()), args.chat_id,
+                                                   args.id, TetherClient(timeout=6))
+            result = workflow.run(args.action, args.stage or "")
+            print(json.dumps(result) if args.json else result["message"])
+            return 0
+        except (OutcomeError, HydrationError) as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
     if args.cmd == "board":
         return _run_board(args)
     if args.cmd == "workers":

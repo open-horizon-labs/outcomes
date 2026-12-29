@@ -228,6 +228,8 @@ class SessionRegistry:
                         e = {**e, "paneId": None}
                     if sid_str and e.get("sessionId") == sid_str:
                         e = {**e, "sessionId": None}
+                    if chat_str and e.get("tetherChatId") == chat_str:
+                        e = {**e, "tetherChatId": None}
                     if e.get("paneId") or e.get("sessionId") or e.get("tetherChatId"):
                         kept.append(e)
                 if kept:

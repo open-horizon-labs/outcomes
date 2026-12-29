@@ -945,6 +945,7 @@ local function renderComposer(parent: any, ui: PaneUI)
 end
 
 local function canRunWorkflow(n: any): boolean
+	if model.chat then return model.chat.boundStep == n.id and n.chatEligible end
 	return not n.isClosed and not isProposed(n) and n.disposition ~= "deferred"
 		and (#n.remote == 0 or #n.workers > 0)
 end
@@ -954,19 +955,42 @@ local function renderWorkflow(parent: any, n: any, inline: boolean)
 	local curIdx = n.stageIndex or 1
 	local canRun = canRunWorkflow(n)
 	local waiting = (n.requestNote or "") ~= ""
-	local busy = model.busyId == n.id
+	local chat = model.chat
+	local bound = chat ~= nil and chat.boundStep == n.id
+	local busy = model.busyId == n.id or (chat ~= nil and (chat.busyStep ~= "" or model.linking ~= ""))
+	local function sendChat(u: PaneUI, action: string, stage: string?)
+		u.send("svc", "chat_workflow", chat.workflowKey .. ":" .. n.id .. ":" .. action .. ":" .. (stage or ""))
+	end
+	if bound then
+		kit.el(parent, "target", "div", {
+			class = "oc-chat-bound", text = "Workflow: wm³ session " .. chat.id,
+		})
+	elseif chat and not inline and n.chatEligible then
+		kit.el(parent, "use-chat", "button", {
+			class = "oc-btn oc-btn-primary oc-use-chat",
+			text = if chat.busyStep == n.id then "Binding…" else "Use this wm³ session",
+			title = "Run this step’s workflow in chat " .. chat.id .. " without starting another agent.",
+			disabled = busy or waiting,
+			on = { click = function(u) sendChat(u, "bind") end },
+		})
+	end
 	local pipeRow = kit.el(parent, "pipe-row", "div", { class = "oc-pipe-row" })
 	local track = kit.el(pipeRow, "track", "div", { class = "oc-pipeline" })
-	if canRun and (#n.workers > 0 or n.autopilot) then
+	local showAutopilot = if bound then canRun or n.autopilot else canRun and (#n.workers > 0 or n.autopilot)
+	if showAutopilot then
 		local playing = n.autopilot == true
 		local hint = if playing then "Pause Autopilot" else "Autopilot"
 		local play = kit.el(track, "play", "button", {
 			class = "oc-btn oc-btn-icon " .. (if playing then "oc-btn-auto-on oc-pause" else "oc-btn-primary oc-play"),
-			disabled = busy or (not playing and waiting),
+			disabled = busy or (not playing and (waiting or (bound and n.stageId == "ship"))),
 			["aria-label"] = hint .. ": " .. n.title,
 			on = {
 				click = function(u)
-					u.send("svc", if playing then "pause_autopilot" else "play", n.id)
+					if chat then
+						sendChat(u, if playing then "pause" else "play")
+					else
+						u.send("svc", if playing then "pause_autopilot" else "play", n.id)
+					end
 				end,
 			},
 		})
@@ -982,11 +1006,11 @@ local function renderWorkflow(parent: any, n: any, inline: boolean)
 		end
 		local stepBtn = kit.el(track, "st-" .. s.id, "button", {
 			class = cls,
-			disabled = not canRun or busy or (waiting and not n.countdown),
+			disabled = not canRun or busy or (waiting and (bound or not n.countdown)),
 			["aria-label"] = s.label .. ": " .. n.title,
 			on = {
 				click = function(u)
-					u.send("svc", "run_stage", n.id .. ":" .. s.id)
+					if chat then sendChat(u, "next", s.id) else u.send("svc", "run_stage", n.id .. ":" .. s.id) end
 				end,
 			},
 		})
@@ -1003,7 +1027,7 @@ local function renderWorkflow(parent: any, n: any, inline: boolean)
 			disabled = busy or waiting,
 			on = {
 				click = function(u)
-					u.send("svc", "advance_stage", n.id)
+					if chat then sendChat(u, "next") else u.send("svc", "advance_stage", n.id) end
 				end,
 			},
 		})
@@ -1091,7 +1115,7 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 	local hasHelpers = not n.isClosed and (#n.helpers > 0 or #n.helpersBelow > 0)
 	local hasRemote = not n.isClosed and (#n.remote > 0 or #n.remoteBelow > 0)
 	local hasChat = not n.isClosed and (#n.linked > 0 or #n.linkedBelow > 0)
-	local showWorkflow = hasWorker and canRunWorkflow(n)
+	local showWorkflow = (hasWorker or model.chat ~= nil) and canRunWorkflow(n)
 
 	-- One state per node. The marker's colour carries it; its shape carries
 	-- structure (a chevron means the step has sub-steps).
@@ -1276,7 +1300,8 @@ renderBranch = function(scope: any, parent: any, n: any, depth: number, isLast: 
 		})
 	end
 
-	if not hasWorker and not hasWorkersBelow and not hasRemote and not hasHelpers and not n.isClosed and not isProposed(n) then
+	if not hasWorker and not hasWorkersBelow and not hasRemote and not hasHelpers and not n.isClosed and not isProposed(n)
+		and not (model.chat and model.chat.boundStep == n.id) then
 		kit.el(row, "qagent", "button", {
 			class = "oc-icon-btn oc-qagent",
 			svg = SVG_TERM,
@@ -1571,9 +1596,10 @@ local function renderFocusCard(parent: any, n: any, ui: PaneUI)
 	if not n.isClosed and (#n.workers > 0 or #n.helpers > 0 or #n.remote > 0 or #n.linked > 0) then
 		renderWorkers(actions, n, false)
 	end
-	if (n.isClosed or #n.workers == 0) and n.disposition ~= "rejected" and not asked then
+	if (n.isClosed or #n.workers == 0) and n.disposition ~= "rejected" and not asked
+		and not (model.chat and model.chat.boundStep == n.id) then
 		local primaryBtn = kit.el(actions, "agent", "button", {
-			class = "oc-btn oc-btn-primary",
+			class = if model.chat then "oc-btn oc-btn-subtle" else "oc-btn oc-btn-primary",
 			disabled = isBusy,
 			on = {
 				click = function(u, _ev, btnNode)
@@ -1763,33 +1789,37 @@ local function renderTree(ui: PaneUI)
 		})
 
 		if model and model.linkChoices then
-			local links = model.linkChoices.links
+			local choices = model.linkChoices
 			local body = kit.el(shell, "links", "main", { class = "oc-body oc-chat-links" })
-			kit.el(body, "title", "h2", { class = "oc-card-title", text = "Linked outcomes" })
-			if #links == 0 then
-				local words = if #model.linkChoices.projects > 0 then "No linked steps. Choose a tree to link this chat."
+			local hasProjects = #choices.projects > 0
+			local title = if not choices.linked then "Link this chat"
+				elseif hasProjects then "Linked repositories" else "Linked trees"
+			kit.el(body, "title", "h2", { class = "oc-card-title", text = title })
+			if not choices.linked then
+				local words = if hasProjects or #choices.other > 0 then "No linked outcomes yet. Choose a tree to link this chat."
 					else "No Outcomes trees on this Tern machine."
 				kit.el(body, "empty", "p", { class = "oc-loose-note", text = words })
 			end
-			local function row(choice: any)
-				local target = choice.key .. "/" .. (choice.id or "")
-				local btn = kit.el(body, sk(target), "button", {
-					class = if choice.id then "oc-chat-step" else "oc-chat-project",
-					on = { click = function(u) u.send("svc", "choose_chat_link", target) end },
-				})
-				kit.el(btn, "label", "span", { text = choice.title })
-				if choice.id then
-					local status = string.gsub(choice.status, "^%l", string.upper)
-					kit.el(btn, "detail", "span", {
-						class = "oc-chat-detail", text = choice.project .. " · " .. status .. " · " .. choice.stage,
+			local function group(key: string, rows: { any })
+				if #rows == 0 then return end
+				local list = kit.el(body, key, "div", { class = "oc-chat-group" })
+				for _, tree in rows do
+					local btn = kit.el(list, sk(tree.key), "button", {
+						class = "oc-chat-project",
+						on = { click = function(u) u.send("svc", "choose_chat_tree", tree.key) end },
 					})
+					kit.el(btn, "name", "span", { class = "oc-chat-name", text = tree.title, title = tree.title })
+					if tree.count > 0 then
+						local label = if tree.count == 1 then "1 linked outcome" else tostring(tree.count) .. " linked outcomes"
+						kit.el(btn, "count", "span", { class = "oc-chat-count", text = label })
+					end
 				end
 			end
-			for _, link in links do row(link) end
-			if #links > 0 then
-				kit.el(body, "browse", "h3", { class = "oc-brand", text = "Browse trees" })
+			group("projects", choices.projects)
+			if hasProjects and #choices.other > 0 then
+				kit.el(body, "other-heading", "h3", { class = "oc-brand", text = "Other trees" })
 			end
-			for _, tree in model.linkChoices.projects do row(tree) end
+			group("other", choices.other)
 			return
 		end
 
@@ -1922,9 +1952,9 @@ local function renderTree(ui: PaneUI)
 			if step and not chat.linked then
 				kit.el(bar, "link", "button", {
 					class = "oc-btn oc-btn-subtle oc-btn-sm",
-					text = if model.linking == "chat:" .. chat.id then "Linking…" else "Link to this step",
-					title = "Link chat " .. chat.id .. " to “" .. step.title .. "”",
-					disabled = model.linking ~= "",
+					text = if model.linking == "chat:" .. chat.id then "Linking…" else "Link only",
+					title = "Link chat " .. chat.id .. " to “" .. step.title .. "” as a reference only.",
+					disabled = model.linking ~= "" or chat.busyStep ~= "",
 					on = {
 						click = function(u)
 							u.send("svc", "link_ref", step.id .. ":chat:" .. chat.id)

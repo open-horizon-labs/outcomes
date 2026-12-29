@@ -133,20 +133,26 @@
   gap: 14px;
 }
 
-/* -------------------------------------------------------- Ancestor Spine */
+/* ---------------------------------------------------- Chat repositories */
 
 .oc-chat-links {
-  gap: 2px;
+  gap: 6px;
 }
 .oc-chat-links > h2, .oc-chat-links > h3 {
-  margin: 8px 8px 6px;
+  margin: 8px 8px 4px;
 }
-.oc-chat-step, .oc-chat-project {
+.oc-chat-group {
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: 3px;
-  padding: 8px;
+}
+.oc-chat-project {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 10px 8px;
   border: none;
   border-radius: 6px;
   background: transparent;
@@ -155,13 +161,21 @@
   text-align: left;
   cursor: pointer;
 }
-.oc-chat-step:hover, .oc-chat-project:hover {
+.oc-chat-project:hover, .oc-chat-project:focus-visible {
   background: var(--l1);
 }
-.oc-chat-detail {
+.oc-chat-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+.oc-chat-count {
   color: var(--t2);
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
+
+/* -------------------------------------------------------- Ancestor Spine */
 
 .oc-spine {
   display: flex;
@@ -820,6 +834,21 @@
 .oc-from-chat-text {
   flex: 1;
   min-width: 0;
+}
+
+.oc-use-chat {
+  align-self: flex-start;
+}
+
+.oc-chat-bound {
+  color: var(--t2);
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.oc-workflow .oc-chat-bound {
+  margin-bottom: 4px;
 }
 
 .oc-loose {

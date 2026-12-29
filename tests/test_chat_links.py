@@ -66,6 +66,7 @@ class ChatLinks(unittest.TestCase):
         self.assertEqual({name: (t["steps"], t["computer"]) for name, t in found.items()},
                          {"app": ([], False), "this computer": ([], True)})
         self.assertEqual(found["this computer"]["path"], str(machine.root))
+        self.assertFalse(found["this computer"]["repository"])
 
     def test_every_open_or_finished_step_is_offered_and_archived_ones_are_not(self) -> None:
         _, app = self.project("app")
@@ -90,6 +91,7 @@ class ChatLinks(unittest.TestCase):
         self.assertEqual(sorted(found), ["app", "lib"])
         for name, (repo, store, step) in wanted.items():
             tree = found[name]
+            self.assertTrue(tree["repository"])
             self.assertEqual([s["id"] for s in tree["steps"]], [step])
             self.assertEqual((tree["path"], tree["folder"], tree["computer"]),
                              (str(store.root), str(repo), name == "app"))

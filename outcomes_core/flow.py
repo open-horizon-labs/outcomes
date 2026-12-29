@@ -21,7 +21,7 @@ UPDATE = "update"
 AUTOPILOT_DELAY = 5
 
 # Why autopilot waits when the next stage is ship.
-READY_TO_SHIP = "Ready to ship. Autopilot never ships by itself: press Next when you want to."
+READY_TO_SHIP = "Ready to ship. Autopilot never ships by itself. Choose Ship when you’re ready."
 
 NO_AGENT = "No agent is working on this step. Open one first, then ask again."
 
