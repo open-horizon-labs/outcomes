@@ -135,6 +135,34 @@
 
 /* -------------------------------------------------------- Ancestor Spine */
 
+.oc-chat-links {
+  gap: 2px;
+}
+.oc-chat-links > h2, .oc-chat-links > h3 {
+  margin: 8px 8px 6px;
+}
+.oc-chat-step, .oc-chat-project {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  color: var(--t1);
+  text-align: left;
+  cursor: pointer;
+}
+.oc-chat-step:hover, .oc-chat-project:hover {
+  background: var(--l1);
+}
+.oc-chat-detail {
+  color: var(--t2);
+  font-size: 12px;
+}
+
 .oc-spine {
   display: flex;
   flex-direction: column;
@@ -776,6 +804,22 @@
 
 .oc-ref-unknown {
   color: var(--warn);
+}
+
+.oc-open-chat {
+  align-self: flex-start;
+  margin-top: 2px;
+}
+
+.oc-from-chat {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.oc-from-chat-text {
+  flex: 1;
+  min-width: 0;
 }
 
 .oc-loose {

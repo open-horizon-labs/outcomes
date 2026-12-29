@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from outcomes_core.copies import saved_copy  # noqa: E402
 from outcomes_core import public  # noqa: E402
 from outcomes_core.project import TREE_REF, ProjectError, adopt_machine_store, preview, project_store, share, start  # noqa: E402
-from outcomes_core.hydration import default_host_id  # noqa: E402
+from outcomes_core.hydration import SessionRegistry, default_host_id  # noqa: E402
 from outcomes_core.store import OutcomeStore  # noqa: E402
 
 GIT_ENV = {
@@ -171,6 +171,63 @@ class ProjectStoreTests(unittest.TestCase):
             shown = json.loads(result.stdout)
             self.assertEqual(shown["store"], str(path.resolve()))
             self.assertEqual([step["id"] for step in shown["steps"]], [expected["id"]])
+
+    def bound_elsewhere(self) -> tuple:
+        """The focused folder's tree, and a step in another project's tree with the sessions registry."""
+        _, here = start(self.repo, home=self.home)
+        repo = self.root / "other"
+        subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True, env=GIT_ENV)
+        git(repo, "commit", "-q", "--allow-empty", "-m", "first")
+        _, other = start(repo, home=self.home)
+        step = OutcomeStore(other).create_outcome("Served step")["outcome"]["id"]
+        return here, other, step, SessionRegistry(self.home / ".outcomes" / "sessions.json")
+
+    def where(self, *args: str, **extra: str) -> dict:
+        extra = {"OUTCOMES_HOST_ID": default_host_id(), "TERN_WINDOW_KEY": "", **extra}
+        result = self.cli(self.root, "--json", "project", "where", *args, **extra)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_a_conversations_binding_opens_its_step_unless_stale_or_unrelated(self) -> None:
+        here, other, step, registry = self.bound_elsewhere()
+        store = OutcomeStore(other)
+        archived = store.create_outcome("Retired step")["outcome"]["id"]
+        store.archive_outcome(archived)
+        for session, bound in (("live", step), ("retired", archived), ("gone", "missing-step-000000")):
+            registry.record(bound, session_id=session, store=other)
+
+        answer = self.where(str(self.repo), "--session-id", "live")
+        self.assertEqual((answer["path"], answer.get("outcomeId")), (str(other.resolve()), step))
+        for session in ("retired", "gone", "unrelated"):
+            with self.subTest(session=session):
+                answer = self.where(str(self.repo), "--session-id", session)
+                self.assertEqual((answer["path"], answer.get("outcomeId")), (str(here.resolve()), None))
+
+    def test_a_pane_beside_one_agent_opens_its_step_and_never_guesses_between_two(self) -> None:
+        here, other, step, registry = self.bound_elsewhere()
+        twin = OutcomeStore(here).create_outcome("Second agent's step")["outcome"]["id"]
+        first, second, away = (f"00000000-0000-0000-0000-00000000000{n}" for n in (1, 2, 3))
+        registry.record(step, session_id=first, store=other)
+        registry.record(twin, session_id=second, store=here)
+        registry.record(twin, session_id=away, store=here)
+
+        def agent(pane: int, session: str) -> dict:
+            return {"pane": pane, "program": "omp", "cwd": str(self.repo), "omp_session_file": f"/s/x_{session}.jsonl"}
+
+        inspector = self.root / "tern"
+
+        def beside(*agents: dict) -> tuple:
+            panes = [{"pane": 1, "program": "outcomes.tree", "cwd": str(self.root)}, *agents, agent(9, away)]
+            tabs = [{"number": 1, "blocks": [{"id": p["pane"]} for p in panes[:-1]]},
+                    {"number": 2, "blocks": [{"id": 9}]}]
+            payload = {"panes": panes, "sessions": [{"id": "local", "tabs": tabs}]}
+            inspector.write_text("#!/bin/sh\ncat <<'EOF'\n" + json.dumps(payload) + "\nEOF\n")
+            inspector.chmod(0o700)
+            answer = self.where(str(self.root), "--beside", "1", TERN_BIN=str(inspector))
+            return answer["path"], answer.get("outcomeId")
+
+        self.assertEqual(beside(agent(2, first)), (str(other.resolve()), step))
+        self.assertEqual(beside(agent(2, first), agent(3, second)), (str(here.resolve()), None))
 
     def test_a_deleted_checkout_gets_its_unpublished_steps_back(self) -> None:
         self.assertEqual(self.cli(self.repo, "project", "init").returncode, 0)

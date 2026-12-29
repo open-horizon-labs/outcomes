@@ -7,6 +7,7 @@ Interactive UI lives natively in Tern (`tern-plugin/`, Luau block) and inside `o
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -107,21 +108,93 @@ def store_for(folder: Path) -> Path:
     return private_store_dir().resolve()
 
 
-def folder_beside(pane_id: str) -> Optional[Path]:
-    """The folder of the agent that shares a tab with this Outcomes pane, else of the
-    shells there. None when they are in different repositories: then nothing is meant."""
+def _is_computer_tree(path: Path) -> bool:
+    """Whether the resolved tree at `path` is the one this computer's workers report to."""
+    return path == Path(os.environ.get("OUTCOMES_STORE") or machine_store_dir()).expanduser().resolve()
+
+
+def _folder_of(store: Path) -> str:
+    """A folder from which `store_for` finds `store` again: the main checkout of its
+    repository, else the tree itself, else the home folder, which finds the private tree.
+    The tree's own path when none does, as for one only `--store` names."""
+    common = Path(repository_id(store))
+    checkout = [common.parent] if common.name == ".git" else []
+    for folder in (*checkout, store, Path.home()):
+        try:
+            if store_for(folder) == store:
+                return str(folder)
+        except ProjectError:
+            pass
+    return str(store)
+
+
+def _chat_links(chat_id: str, named: Optional[str]) -> Dict[str, Any]:
+    """Every tree known here with its steps that point at a chat; changes nothing.
+
+    `--store`, else OUTCOMES_STORE, names the only tree to ask. A tree that cannot be
+    read fails the lookup, which would otherwise pass for one with no link."""
+    ref = step_refs.normalise(f"chat:{chat_id}")
+    if named is None:
+        named = os.environ.get("OUTCOMES_STORE") or None
+    if named is None:
+        known = [*sorted(Path("~/.outcomes/projects").expanduser().glob("*")), machine_store_dir(), private_store_dir()]
+        paths = [p for p in dict.fromkeys(k.resolve() for k in known) if (p / ".revision").is_file()]
+    elif named:
+        paths = [Path(named).expanduser().resolve()]
+    else:
+        raise ValidationError("This folder has no outcomes tree.")
+    trees = []
+    for path in paths:
+        try:
+            steps = step_refs.steps_for(OutcomeStore(path, initialize=False), ref)
+            steps = [{"id": n["id"], "title": n.get("title", ""), "status": n.get("status", ""),
+                      "stage": n.get("ohStage") or ""} for n in steps]
+        except (OutcomeError, OSError, ValueError) as e:
+            raise OutcomeError(f"Could not read the outcomes in {path}: {e}") from e
+        computer = _is_computer_tree(path)
+        name = "this computer" if computer and path.parent.name != "projects" else path.name
+        trees.append({"key": hashlib.sha256(str(path).encode()).hexdigest(), "name": name, "path": str(path),
+                      "folder": _folder_of(path), "computer": computer, "steps": steps})
+    return {"trees": trees}
+
+
+def _beside(pane_id: str) -> Tuple[Optional[Path], str]:
+    """A plain block has no launch context. Use only a unique same-tab conversation."""
     panes = inspect_tern_panes()
     mine = panes.get(pane_id)
     if not mine or mine.get("tabNumber") is None:
-        return None
+        return None, ""
     place = ("windowKey", "ternSession", "tabNumber")
     near = [p for p in panes.values() if p is not mine and p.get("live") and p.get("cwd")
             and p.get("program") != OUTCOMES_PANE_PROGRAM and all(p.get(k) == mine.get(k) for k in place)]
-    for group in ([p for p in near if p.get("sessionId")], near):
-        folders = {repository_id(Path(p["cwd"])) or p["cwd"]: Path(p["cwd"]) for p in group}
-        if group:
-            return next(iter(folders.values())) if len(folders) == 1 else None
-    return None
+    agents = [p for p in near if p.get("sessionId")]
+    folders = {repository_id(Path(p["cwd"])) or p["cwd"]: Path(p["cwd"]) for p in agents or near}
+    folder = next(iter(folders.values())) if len(folders) == 1 else None
+    return folder, agents[0]["sessionId"] if len(agents) == 1 else ""
+
+
+def _bound_step(session: str) -> Tuple[Optional[Path], Optional[str]]:
+    # Window pane IDs can be host-tagged or reused. The host's session registry
+    # identifies the actual conversation, including after it changes worktrees.
+    if not session:
+        return None, None
+    step, tree = SessionRegistry(default_sessions_path()).conversation_step("", session)
+    if not step:
+        return None, None
+    tree = tree or _match_step(step, None)
+    if not tree or not Path(tree).is_absolute():
+        return None, None
+    path = Path(tree).resolve()
+    override = os.environ.get("OUTCOMES_STORE")
+    if override and path != Path(override).expanduser().resolve():
+        return None, None
+    try:
+        node = OutcomeStore(path, initialize=False).get_node(step)
+    except OutcomeError:
+        return None, None
+    if node.get("id") != step or node.get("status") == "archived":
+        return None, None
+    return path, step
 
 
 def _project_cmd(args: argparse.Namespace) -> int:
@@ -129,12 +202,17 @@ def _project_cmd(args: argparse.Namespace) -> int:
     here = Path.cwd()
     action = args.project_cmd or "status"
     if action == "where":
-        folder = (args.beside and folder_beside(args.beside)) or Path(args.path).expanduser().resolve()
-        path = store_for(folder)
+        nearby, session = _beside(args.beside) if args.beside else (None, args.session_id)
+        folder = nearby or Path(args.path).expanduser().resolve()
+        bound, step = _bound_step(session)
+        path = bound or store_for(folder)
         if args.json:
-            machine = Path(os.environ.get("OUTCOMES_STORE") or machine_store_dir()).expanduser().resolve()
-            print(json.dumps({"path": str(path), "folder": str(folder), "computer": path == machine,
-                              "name": path.name if path.parent.name == "projects" or path.name == "private" else ""}))
+            result = {"path": str(path), "folder": _folder_of(path) if bound else str(folder),
+                      "computer": _is_computer_tree(path),
+                      "name": path.name if path.parent.name == "projects" or path.name == "private" else ""}
+            if step:
+                result["outcomeId"] = step
+            print(json.dumps(result))
         else:
             print(path)
         return 0
@@ -1333,7 +1411,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_pinit.add_argument("--adopt", action="store_true", help="Move this computer's own tree into this repository, history included")
     p_pwhere = project_sub.add_parser("where", help="Print the path of the tree that work in a folder uses")
     p_pwhere.add_argument("path", nargs="?", default=".")
-    p_pwhere.add_argument("--beside", default="", metavar="PANE", help="Prefer the folder of the agent sharing a tab with this Tern pane")
+    source = p_pwhere.add_mutually_exclusive_group()
+    source.add_argument("--beside", default="", metavar="PANE", help="Use a unique agent sharing this Tern tab, then its folder")
+    source.add_argument("--session-id", default="", help="Prefer this conversation’s bound tree and step over its folder")
     p_ppush = project_sub.add_parser("push", help="Merge in what the repository's remote has of the outcomes, then push them")
     p_ppush.add_argument("--preview", action="store_true", help="Print the text a push would newly show to readers, and push nothing")
     p_ppush.add_argument("--publish", action="store_true", help="Allow the first push to a remote that has no outcomes yet")
@@ -1601,6 +1681,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_match = sub.add_parser("match-cwd", help="Resolve bound outcome id for a cwd (orphan detection)")
     p_match.add_argument("cwd", nargs="?", default=os.getcwd())
 
+    p_links = sub.add_parser("chat-links", help="Find the steps that point at a chat, in every tree known here; changes nothing")
+    p_links.add_argument("chat_id", help="The chat's 12-character Tether id")
+
     _add_ref_parsers(sub)
     _add_machine_parsers(sub, p_launch)
 
@@ -1608,6 +1691,19 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.cmd == "match-step":
         tree = _match_step(args.id, args.store)
         print(json.dumps({"outcomeId": args.id if tree else None, "store": tree}) if args.json else tree)
+        return 0
+    if args.cmd == "chat-links":
+        try:
+            links = _chat_links(args.chat_id, args.store)
+        except OutcomeError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 1
+        if args.json:
+            print(json.dumps(links))
+        else:
+            for tree in links["trees"]:
+                for step in tree["steps"]:
+                    print(f"{tree['name']}\t{step['id']}\t{step['status']}\t{step['title']}")
         return 0
     if args.cmd == "machines":
         return _machines_cmd(args)  # about computers, not about any tree

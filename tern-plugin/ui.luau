@@ -1351,11 +1351,24 @@ local function renderRefLines(parent: any, r: any)
 	end
 end
 
-local function renderRefs(parent: any, refs: { any })
+local function renderRefs(parent: any, refs: { any }, stepId: string)
 	for i, r in ipairs(refs) do
 		local row = kit.el(parent, "ref-" .. tostring(i), "div", { class = "oc-kv oc-ref" })
 		kit.el(row, "k", "span", { class = "oc-kv-k", text = if r.pull then "Pull request" else REF_KINDS[r.kind] or r.kind })
-		renderRefLines(kit.el(row, "v", "div", { class = "oc-kv-v oc-ref-v" }), r)
+		local words = kit.el(row, "v", "div", { class = "oc-kv-v oc-ref-v" })
+		renderRefLines(words, r)
+		local chatId = string.match(r.ref, "^chat:([0-9a-f]+)$")
+		if chatId and #chatId == 12 then
+			kit.el(words, "open", "button", {
+				class = "oc-btn oc-btn-subtle oc-btn-sm oc-open-chat",
+				text = "Open chat",
+				on = {
+					click = function(u)
+						u.send("svc", "open_chat", stepId .. ":" .. chatId)
+					end,
+				},
+			})
+		end
 	end
 end
 
@@ -1629,7 +1642,7 @@ local function renderFocusCard(parent: any, n: any, ui: PaneUI)
 				kit.el(dl, "k", "span", { class = "oc-kv-k", text = item.k })
 				kit.el(dl, "v", "span", { class = "oc-kv-v", text = item.v })
 			end
-			renderRefs(det, refs)
+			renderRefs(det, refs, n.id)
 		end
 
 		local notesBtn = kit.el(det, "open-notes", "button", {
@@ -1749,6 +1762,37 @@ local function renderTree(ui: PaneUI)
 			},
 		})
 
+		if model and model.linkChoices then
+			local links = model.linkChoices.links
+			local body = kit.el(shell, "links", "main", { class = "oc-body oc-chat-links" })
+			kit.el(body, "title", "h2", { class = "oc-card-title", text = "Linked outcomes" })
+			if #links == 0 then
+				local words = if #model.linkChoices.projects > 0 then "No linked steps. Choose a tree to link this chat."
+					else "No Outcomes trees on this Tern machine."
+				kit.el(body, "empty", "p", { class = "oc-loose-note", text = words })
+			end
+			local function row(choice: any)
+				local target = choice.key .. "/" .. (choice.id or "")
+				local btn = kit.el(body, sk(target), "button", {
+					class = if choice.id then "oc-chat-step" else "oc-chat-project",
+					on = { click = function(u) u.send("svc", "choose_chat_link", target) end },
+				})
+				kit.el(btn, "label", "span", { text = choice.title })
+				if choice.id then
+					local status = string.gsub(choice.status, "^%l", string.upper)
+					kit.el(btn, "detail", "span", {
+						class = "oc-chat-detail", text = choice.project .. " · " .. status .. " · " .. choice.stage,
+					})
+				end
+			end
+			for _, link in links do row(link) end
+			if #links > 0 then
+				kit.el(body, "browse", "h3", { class = "oc-brand", text = "Browse trees" })
+			end
+			for _, tree in model.linkChoices.projects do row(tree) end
+			return
+		end
+
 		if not model or (not model.loaded and model.loading) then
 			kit.el(shell, "loading", "div", { class = "oc-empty", text = "Loading outcomes…" })
 			return
@@ -1864,6 +1908,41 @@ local function renderTree(ui: PaneUI)
 				text = "The second copy of these outcomes is not up to date. Run `outcomes project` here to see why.",
 				title = model.copyProblem,
 			})
+		end
+
+		-- Opened from a chat: say what could not be selected, and offer to link a chat no step serves.
+		local chat = model.chat
+		if chat and (chat.notice ~= "" or not chat.linked) then
+			local bar = kit.el(shell, "from-chat", "div", { class = "oc-coverage oc-from-chat" })
+			local step = model.focused
+			local words = if chat.notice ~= "" then chat.notice
+				elseif step then "No step here links chat " .. chat.id .. "."
+				else "No step here links chat " .. chat.id .. ". Open a step to link it."
+			kit.el(bar, "t", "span", { class = "oc-from-chat-text", text = words })
+			if step and not chat.linked then
+				kit.el(bar, "link", "button", {
+					class = "oc-btn oc-btn-subtle oc-btn-sm",
+					text = if model.linking == "chat:" .. chat.id then "Linking…" else "Link to this step",
+					title = "Link chat " .. chat.id .. " to “" .. step.title .. "”",
+					disabled = model.linking ~= "",
+					on = {
+						click = function(u)
+							u.send("svc", "link_ref", step.id .. ":chat:" .. chat.id)
+						end,
+					},
+				})
+			end
+			if chat.notice ~= "" then
+				kit.el(bar, "x", "button", {
+					class = "oc-btn oc-btn-ghost oc-btn-sm",
+					text = "Dismiss",
+					on = {
+						click = function(u)
+							u.send("svc", "dismiss_chat_notice", "")
+						end,
+					},
+				})
+			end
 		end
 
 		for i, title in model.preparing or {} do

@@ -23,14 +23,70 @@ local function focusedFolder(cx): string
 	return if pane and pane.cwd and pane.cwd ~= "" then pane.cwd else (tern.getenv("HOME") or "/")
 end
 
+-- Capture focus before splitting the tab. Window pane IDs may be tagged for
+-- another host, but the omp session ID is the same on that host.
+local function openTree(cx)
+	local source = cx.session:focused()
+	local args = { focusedFolder(cx) }
+	for _, agent in cx.agents:list() do
+		if agent.pane == source and agent.state ~= "exited" and agent.omp_session_file then
+			args[2] = agent.omp_session_file:match("_([%x%-]+)%.jsonl$")
+			break
+		end
+	end
+	return cx:new_block("outcomes.tree", args, "beside")
+end
+
 tern.command({
 	id = "open",
 	title = "Open Outcomes S&T Tree",
 	icon = "outcomes",
 	run = function(cx)
-		cx:new_block("outcomes.tree", { focusedFolder(cx) }, "beside")
+		openTree(cx)
 	end,
 })
+
+-- Only reuse the split we opened for this particular chat. Host pane IDs can
+-- differ from a window's tagged IDs, so give the pair its own address.
+local companions = {}
+tern.on("pane_closed", function(ev)
+	companions[ev.pane] = nil
+end)
+
+tern.route.link(function(link, cx)
+	if link.url:match("^wm3://chat/%x+/outcome/") then
+		for _, block in cx.session:block_types() do
+			if block.kind == "wm3.chat" then return nil end -- the wm³ window handles it
+		end
+		cx:toast("error", "Enable wm³ on this Tern machine to open chats.")
+		return { handled = true }
+	end
+	local chat, project, step = link.url:match("^wm3://outcomes/([a-f0-9]+)/([a-f0-9]+)/([%w_-]*)$")
+	if not chat then chat, project, step = link.url:match("^wm3://outcomes/([a-f0-9]+)$"), "", "" end
+	if not chat or #chat ~= 12 or (project ~= "" and #project ~= 64) then return nil end
+	local source = cx.session:focused()
+	if not source then return nil end
+	local pair = companions[source]
+	local tree = pair and cx.session:pane(pair.pane)
+	if tree and tree.block == "outcomes.tree" and tree.tab == cx.session:tab_of(source)
+		and pair.project == project and pair.chat == chat then
+		cx.layout:focus(pair.pane)
+		if step ~= "" or project == "" then
+			cx.hosts:send(nil, { op = "reveal_link", token = pair.token, step = step }):next(function(ok, err, here)
+				if not ok then here:toast("warning", "Could not select the linked step", err or "Reopen the Outcomes pane.") end
+			end)
+		end
+	else
+		local token = string.format("%d-%d-%d", source, tern.now(), math.random(1, 0x7fffffff))
+		local pane = cx:new_block("outcomes.tree", { "wm3-chat", chat, project, step, token }, "beside")
+		if not pane then
+			cx:toast("error", "Enable Outcomes on this Tern machine.")
+		else
+			companions[source] = { pane = pane, project = project, chat = chat, token = token }
+		end
+	end
+	return { handled = true }
+end)
 
 -- Desktop tabs name only their focused pane, so icon.css cannot tell which of a tab's icons
 -- are ours. The window can: it gives the panes that show Outcomes the icon by their ids.
@@ -465,7 +521,6 @@ if tern.carly then
 		sig = "() -> {opened: boolean}",
 		doc = "Open the Outcomes S&T Tree pane beside the active pane.",
 	}, function(cx, _call)
-		cx:new_block("outcomes.tree", { focusedFolder(cx) }, "beside")
-		return { opened = true }
+		return { opened = openTree(cx) ~= nil }
 	end)
 end

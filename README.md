@@ -36,6 +36,8 @@ Then start `omp` and ask it to add a goal:
 
 Every step pairs a **strategy** (what changes for the user) with a **tactic** (your current approach). From the Tern pane, click **+ New** for a top-level goal or **Add sub-step** to break work down, then switch to **Map** to zoom through branches.
 
+Open **Outcomes S&T Tree** from an `omp` conversation to start at its bound step, even when the agent is working in another project’s folder. Without a valid binding, the folder chooses the tree. Restoring an existing pane keeps your last view.
+
 ![Map view connecting the shared-link goal to three child steps, then splitting URL restoration into reading filters and ignoring invalid prices.](docs/tern-map.png)
 
 To sketch ideas without starting them, ask the agent to propose a step:
@@ -121,6 +123,8 @@ outcomes project pull
 When the computer holding a linked Tether chat confirms it’s working or waiting for an answer, its name and **Working** or **Needs you** appear on the step. A chat link doesn’t add a second worker to the count. Open **Details** for the reference and its latest status.
 
 In the Outcomes pane, a step's **Details** show each reference with what its owner says now; one that could not be asked reads “not known”. **Serves no step**, at the foot of the tree, lists the chats on your Tether machines and the open issues of the steps' GitHub repositories that no step points at, each with a **Link** button for the step you are showing. It is work nothing on the tree asks for yet. Archived chats are left out, and chats appear only on a computer set up for Tether.
+
+With both Tern plugins installed, **Outcomes** in a wm³ chat opens the Outcomes pane beside it. One linked step opens directly. For several, choose a step in **Linked outcomes**. With no links, choose a tree, open a step and click **Link to this step**. **Open chat** in a step’s details returns to the conversation. Neither direction assigns an agent. `outcomes --json chat-links CHAT_ID` lists these links (including completed steps) and trees available for linking; `--store` or `OUTCOMES_STORE` restricts it to one tree.
 
 **Another machine.** The tree travels with the repository: `outcomes project push` on one machine, `outcomes project init` on the other. Outcomes does not set machines up, and chats do not move between them. Work travels only when it is committed and pushed and the tree is pushed. Before you leave a step, commit and push its branch, say where it stands, and push the tree:
 
