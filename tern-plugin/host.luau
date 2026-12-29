@@ -1686,7 +1686,8 @@ local function chatWorkflow(state: State, cx: BlockCx, value: string)
 	chat.requestSeq = (chat.requestSeq or 0) + 1
 	chat.busyStep = id
 	cx:render()
-	tern.process.run(args, { timeout_ms = 60000 }, function(res)
+	-- Allow the owner check and a cold session resume to report their own result.
+	tern.process.run(args, { timeout_ms = 190000 }, function(res)
 		if state.unmounted then return end
 		chat.busyStep = nil
 		local ok, answer = pcall(tern.json.decode, res.stdout)

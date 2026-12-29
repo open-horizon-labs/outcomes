@@ -489,9 +489,11 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 	function requestWaiting(outcomeId: string): boolean {
 		try {
 			const node = JSON.parse(fs.readFileSync(path.join(storeDir, "nodes", `${outcomeId}.json`), "utf8"));
-			const assignment = node.assignment;
+			const { assignment, request } = node;
+			// A cold Tether session starts while its caller holds the tree lock.
+			// Don't call `due` for a request addressed to a different pane.
 			return Boolean((assignment?.paneId === ternPane && !assignment.takenAt) ||
-				(node.request && !node.request.takenAt));
+				(request && !request.takenAt && (!request.targetPane || request.targetPane === ternPane)));
 		} catch {
 			return false;
 		}

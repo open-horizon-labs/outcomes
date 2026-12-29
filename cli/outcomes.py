@@ -1748,9 +1748,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.stage and args.action != "next":
             parser.error("--stage requires chat-workflow CHAT next STEP")
         try:
+            # A stage can resume a saved runtime (60s launch plus RPC).
+            timeout = 90 if args.action in ("next", "play") else 6
             workflow = chat_workflow.ChatWorkflow(OutcomeStore(args.store, initialize=False),
                                                    SessionRegistry(default_sessions_path()), args.chat_id,
-                                                   args.id, TetherClient(timeout=6))
+                                                   args.id, TetherClient(timeout=timeout))
             result = workflow.run(args.action, args.stage or "")
             print(json.dumps(result) if args.json else result["message"])
             return 0

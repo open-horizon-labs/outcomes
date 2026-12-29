@@ -25,8 +25,14 @@ class Owner:
         if path != '/outcomes/chats/' + CHAT:
             raise AssertionError('unexpected chat or launch: ' + path)
         if data is not None:
-            if not self.row['ready'] or data['expectedN'] != self.row['n'] or data['sessionId'] != self.row['sessionId']:
+            if data['expectedN'] != self.row['n'] or data['sessionId'] != self.row['sessionId']:
                 raise TetherError('changed')
+            if self.row.get('resumable'):
+                if data.get('resume') is not True:
+                    raise TetherError('sleeping')
+                self.row.pop('resumable')
+            elif not self.row['ready'] or 'resume' in data:
+                raise TetherError('not resumable')
             self.sent.append(data['text'].split()[2])
             self.row.update(requestId=data['id'], result='running', n=self.row['n'] + 1, ready=False)
         elif self.complete and self.row.get('result') == 'running':
@@ -68,6 +74,39 @@ class ChatWorkflowTests(unittest.TestCase):
         with self.assertRaisesRegex(OutcomeError, 'not assigned'):
             self.flow.run('next', 'execute')
         self.assertFalse(self.owner.sent)
+
+    def test_sleeping_bind_is_passive_and_next_resumes_only_the_bound_session(self):
+        self.store.set_oh_stage(self.step, 'aim')
+        self.owner.row.update(ready=False, resumable=True)
+        self.flow.run('bind')
+        self.assertEqual(self.registry.conversation_step('', SID), (self.step, str(self.store.root)))
+        self.assertTrue(self.owner.row['resumable'])
+        self.assertFalse(self.owner.sent)
+        self.assertFalse(self.node().get('request'))
+        with patch.dict(self.owner.row, sessionId='changed'):
+            with self.assertRaisesRegex(OutcomeError, 'not assigned'):
+                self.flow.run('next')
+        self.flow.run('next')
+        self.assertEqual(self.owner.sent, ['problem-space'])
+
+    def test_a_hold_or_unverified_sleep_is_not_a_resumable_session(self):
+        for hold in (dict(reason='Sleep'), dict(resumable='yes'), dict(state='question', resumable=True)):
+            with self.subTest(hold=hold), patch.dict(self.owner.row, ready=False, **hold):
+                with self.assertRaises(OutcomeError):
+                    self.flow.run('bind')
+        self.assertFalse(self.node().get('refs'))
+        self.assertFalse(binding(self.registry, CHAT)[0])
+
+    def test_play_can_resume_but_a_countdown_cannot_reopen_the_session(self):
+        self.owner.row.update(ready=False, resumable=True)
+        token = self.start()
+        def sleep_again(_):
+            self.owner.row.update(ready=False, resumable=True)
+        with patch('outcomes_core.chat_workflow.time.sleep', side_effect=sleep_again):
+            self.flow.monitor(token)
+        self.assertEqual(self.owner.sent, ['aim'])
+        self.assertTrue(self.owner.row['resumable'])
+        self.assertIn('did not confirm', self.node()['autopilotWait'])
 
     def test_another_session_or_busy_owner_is_never_steered(self):
         self.flow.run('bind')

@@ -65,11 +65,14 @@ class ChatWorkflow:
                 binding(self.registry, self.chat) != (str(self.store.root), self.step, sid)):
             raise ValidationError('This wm³ session is not assigned to this step. Choose Use this wm³ session again.')
 
-    def _send(self, owner: dict, request: dict) -> None:
+    def _send(self, owner: dict, request: dict, *, resume: bool = False) -> None:
         sid = owner['sessionId']
         token = request['id']
-        reply = self._owner({'sessionId': sid, 'expectedN': owner['n'], 'id': token,
-                             'text': request['text'] + '\nOutcomes step: ' + self.step})
+        body = {'sessionId': sid, 'expectedN': owner['n'], 'id': token,
+                'text': request['text'] + '\nOutcomes step: ' + self.step}
+        if resume:
+            body['resume'] = True
+        reply = self._owner(body)
         if (reply['sessionId'] != sid or reply.get('requestId') != token or
                 reply.get('result') not in ('running', 'completed')):
             raise OutcomeError('The selected wm³ session did not confirm this request. Check the chat before retrying.')
@@ -90,7 +93,12 @@ class ChatWorkflow:
             return {'boundStep': step, 'message': 'Autopilot paused. The current turn is not interrupted.'}
 
         owner = self._owner()
-        self._ready(owner)
+        # Only an explicit stage, Next or Play can opt in to resuming this
+        # saved journal. A hold (including an older owner) is not permission.
+        resume = (owner.get('resumable') is True and owner.get('ready') is False
+                  and owner.get('state') == 'ended')
+        if not resume:
+            self._ready(owner)
         sid = owner['sessionId']
         with store.exclusive():
             node = store.get_node(step)
@@ -117,7 +125,7 @@ class ChatWorkflow:
             else:
                 raise ValidationError('Unknown chat workflow action.')
             try:
-                self._send(owner, store.get_node(step)['request'])
+                self._send(owner, store.get_node(step)['request'], resume=resume)
             except OutcomeError:
                 store.withdraw_request(step, run['requestId'], node)
                 raise
