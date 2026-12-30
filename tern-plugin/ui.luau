@@ -1482,6 +1482,13 @@ local function renderFocusCard(parent: any, n: any, ui: PaneUI)
 	-- Card Head: Title + optional non-default status pill
 	local head = kit.el(card, "head", "div", { class = "oc-card-head" })
 	kit.el(head, "title", "h2", { class = "oc-card-title" .. activityClass(n), text = n.title })
+	if n.chatLinked and model.chat.boundStep ~= n.id then
+		kit.el(head, "chat-link", "span", {
+			class = "oc-pill oc-pill-muted oc-chat-link",
+			text = "Linked to this chat",
+			title = "Reference only. This step’s workflow is not bound to this chat.",
+		})
+	end
 	local chipLabel, chipTone = statusChipInfo(n)
 	if chipLabel then
 		kit.el(head, "status", "span", {

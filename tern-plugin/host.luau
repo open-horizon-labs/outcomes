@@ -913,6 +913,7 @@ local function serializeNode(state: State, n: OutcomeNode, includeChildren: bool
 		runningOn = runningOn(state, n),
 		linked = state.linked[n.id] or tern.json.array(),
 		linkedBelow = if not isExp then state.linkedBelow[n.id] or tern.json.array() else tern.json.array(),
+		chatLinked = if state.chat and state.zoomId == n.id then pointsAtChat(n, state.chat.id) else nil,
 		chatEligible = if state.chat and (state.zoomId == n.id or state.chat.boundStep == n.id)
 			then chatEligible(state, n) else nil,
 		requestNote = requestNote(n),
@@ -2276,7 +2277,10 @@ local function linkRef(state: State, cx: BlockCx, id: string, ref: string)
 			cx:render()
 			return
 		end
-		cx:toast("info", "Linked", ref .. " → " .. node.title)
+		-- The refreshed card confirms this link without covering the chat's toolbar.
+		if not state.chat or state.zoomId ~= id or ref ~= "chat:" .. state.chat.id then
+			cx:toast("info", "Linked", ref .. " → " .. node.title)
+		end
 		refresh(state, cx, state.zoomId)
 	end)
 end
