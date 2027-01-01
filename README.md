@@ -34,7 +34,9 @@ Then start `omp` and ask it to add a goal:
 /outcomes Add a goal to keep search filters when sharing a link, storing the filters in the URL.
 ```
 
-Every step pairs a **strategy** (what changes for the user) with a **tactic** (your current approach). From the Tern pane, click **+ New** for a top-level goal or **Add sub-step** to break work down, then switch to **Map** to zoom through branches.
+Every step pairs a **strategy** (what changes for the user) with a **tactic** (your current approach). “People opening a shared link see the same filters” is an outcome. “Add a URL parser” and “run the tests” are tasks, even if different people do them. Keep those in the work plan. A session can end without adding anything to the tree.
+
+From the Tern pane, click **+ New** for a top-level goal or **Add sub-step** for a distinct result that contributes to it. Switch to **Map** to zoom through branches.
 
 Open **Outcomes S&T Tree** from an `omp` conversation to start at its bound step, even when the agent is working in another project’s folder. Without a valid binding, the folder chooses the tree. Restoring an existing pane keeps your last view.
 
@@ -54,6 +56,7 @@ To sketch ideas without starting them, ask the agent to propose a step:
 
 - **Launch or attach:** Click **Open agent** to start an `omp` tab in its own worktree with the step’s context pack, or pick an existing tab from **Use …** in the agent menu. Click any agent’s name in the tree to jump to its tab.
 - **Run the workflow:** Click **Solution**, **Build**, or **Next** to advance stages, or **Play** for autopilot (pauses whenever the agent needs you, and always stops before **Ship**). Run **Dissent**, **Review**, or **Salvage** at any stage: beside a step’s agent to ask that agent, or from **Check in new session…** in the step’s **···** menu to get a fresh one.
+- **Consult a skill:** An agent can read a skill without starting a stage. Stage reminders come from explicit stage commands or workflow requests, not from reading a skill during a task.
 - **Catch the tree up:** Agents forget to record stages, decisions and finished work. **Update tree**, beside a step's agent and in the step's **···** menu, has that agent write down what its session did, in its own chat after its current turn, without you typing there. From a terminal that is `outcomes update STEP_ID`.
 - **Close it out:** Click **Wrap up** in the step’s **···** menu, where it shows once the step has an agent, to have that agent record what it learned, commit and push its changes, update the shared tree if you have published it, and mark the step done.
 

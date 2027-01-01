@@ -1,14 +1,25 @@
 ---
 name: outcomes
-description: Track work on the Outcomes Strategy & Tactics tree. Use for setup, binding, /outcomes, assigning helpers, reconciling the panel with live work across projects, updating the tree from a session, moving a step or swarm to another machine, or running /aim, /problem-space, /problem-statement, /problem-weave, /solution-space, /execute, /ship, /dissent, /review or /salvage in a repo on the tree.
+description: Manage the Outcomes Strategy & Tactics tree. Use for /outcomes, setup, binding, assigning helpers to steps, reconciling or updating the tree, moving a step or swarm, or running a workflow stage for an outcome. Not for standalone tasks or merely consulting a workflow skill.
 ---
 
 # /outcomes
 
-The Outcomes tree records *why* a piece of work exists: every step pairs a
-Strategy (what and why) with a Tactic (how), under the step it serves. The Open
-Horizons skills produce exactly those answers. This skill tells you where to
-write them, so the tree stays true while you work.
+**A task is not an outcome.** Before touching the tree, ask: who needs what
+to change, and how would they tell it worked beyond seeing the task completed?
+Use the user's actual goal. Do not invent a benefit to turn a task into a goal.
+
+- A standalone request like “install wm³ on my tablet” ends with the install
+  and verification. Do it without listing, creating, binding, staging or closing
+  steps, asking where it belongs, or reporting tree status. This also applies
+  to complex tasks. Effort, duration and number of helpers are not criteria.
+- If a task serves a tracked outcome, keep it in the work plan. Record only
+  decisions, blockers or evidence that matter to that outcome, on its existing
+  step. Finishing the task does not by itself close or advance the outcome.
+- A distinct result like “I can continue the same chat across devices without
+  losing drafts” can fail even after a successful install. If that is the goal,
+  track it once. Its Strategy says what changes and why; its Tactic says how.
+  Add a child only for a result worth pursuing and evaluating separately.
 
 ## The CLI
 
@@ -83,9 +94,10 @@ Decide where the work belongs before creating anything:
   ```sh
   outcomes edit STEP_ID --repo "NAME:ORIGIN:primary:/absolute/path/to/checkout"
   ```
-- The work serves an existing step: nest a new step under it.
-- Nothing on the tree fits: ask the user what outcome this work serves, then
-  create a top-level step from their answer. Do not invent a top-level outcome.
+- Same outcome: reuse the step. A new tactic, task or session is not a new goal.
+- A distinct outcome contributes to a broader one: nest it under that parent.
+- A new outcome has no parent: confirm the top-level goal with the user first.
+  If there is no outcome to track, stop without asking.
 
 ```sh
 outcomes --json add "Short outcome title" \
@@ -139,22 +151,20 @@ step points at. Nothing is written to GitHub.
 
 **Serves no step** is that list, also at the foot of the tree in the Outcomes
 pane: chats on any machine of the Tether swarm, and open issues of the GitHub
-repositories the steps name, that no step points at. It is work nothing on the
-tree asks for yet, so point the step it belongs to at it, or ask the user which
-outcome it serves. Archived chats are left out. Where it says something did not
-answer, the list is not complete.
+repositories the steps name, that no step points at. Link a clear match;
+standalone tasks can stay unlinked. Archived chats are left out. Where it
+says something did not answer, the list is not complete.
 
 The context pack holds the path from the root down to this step, its sub-steps,
-its stage, earlier challenges and the latest checkpoints. Work that does not
-serve the step's Strategy does not belong in this session: nest a new step or
-say so.
+its stage, earlier challenges and the latest checkpoints. Leave the step
+untouched when a request does not serve its Strategy.
 
 ## 4. Run the workflow and write each answer where it lives
 
 Run the Open Horizons skill for the stage you are in, then record its result on
-the step. In omp with the outcomes extension, running a stage skill adds a note
-to that turn saying what the stage owes the step; the table below is the same
-thing in full. Set the stage as you enter it: `outcomes stage STEP_ID STAGE`
+the step. In omp, a stage command or a stage requested through Outcomes
+adds a reminder. Reading a skill for guidance does not run a stage.
+Set the stage as you enter it: `outcomes stage STEP_ID STAGE`
 (`stage STEP_ID next` advances one). A stage records progress. It does not
 assign a tab, start work or prove someone is running. In a bound omp session
 the stage also follows the newest `.oh/*.md` session file at turn end.
@@ -290,9 +300,9 @@ hold on the step before acting; no board reply releases it.
 | `/aim` | `aim` | `edit --strategy` (the behaviour change and why), `edit --invalidation` (what would show the aim was wrong) |
 | `/problem-space` | `problem-space` | constraints and open questions: `steer STEP_ID note "…"` |
 | `/problem-statement` | `problem-statement` | sharpen `edit --strategy` to the chosen framing |
-| `/problem-weave` | `problem-weave` | one nested step per candidate tactic (`add --parent STEP_ID --disposition candidate …`), then the group that covers the parent (below) |
+| `/problem-weave` | `problem-weave` | propose distinct outcomes as children (`add --parent STEP_ID --disposition candidate …`); keep alternative ways to achieve the same result on its step |
 | `/solution-space` | `solution-space` | `edit --tactic` and `edit --pa` (why this way and not the alternatives); mark each candidate `selected`, `rejected` or `deferred` |
-| `/execute` | `execute` | decisions as they are made: `steer STEP_ID steer "…"`; nest a step when the work forks |
+| `/execute` | `execute` | decisions as they are made: `steer STEP_ID steer "…"`; keep tasks in the work plan |
 | `/ship` | `ship` | `archive STEP_ID --status done` once it is delivered and checked: closing the step is the last act of shipping, not a question for the user |
 
 Make each proposal understandable **before** the user decides. On the parent
@@ -448,15 +458,14 @@ The same request can reach you from the Outcomes pane (**Update tree** on a
 step, or `outcomes update STEP_ID`) without the user typing it. Treat
 it as if they had: change only the tree, then show them what you wrote.
 
-1. Use the requested step and its tree (section 1). Without an explicit target,
+1. Review the conversation, including earlier summaries, for changes the user
+   actually sought and evidence about existing goals. A session of any length
+   can have zero new outcomes. If it contains only standalone tasks, say there
+   is nothing to update and stop. Do not turn parked or completed tasks into steps.
+2. Use the requested step and its tree (section 1). Without an explicit target,
    separate independent projects before writing. Reconcile assignments and
    results (section 4); never move a conversation to make history look live.
-   With none bound, use the step whose Strategy the work serves; ask only
-   when nothing on the tree is related (section 2).
-2. Go through the whole conversation, summaries of its earlier parts included,
-   and list the outcomes it pursued: what was meant to change, for whom. One
-   step per outcome, not per task, commit or command; a long session usually
-   has three to eight. Work that was parked or dropped is a step too.
+   Apply section 2 only to distinct outcomes, including any parked or dropped.
 3. Read what is there with `outcomes --json list --all`. Where a step for an
    outcome already exists, edit it; never add a twin.
 4. Write each one under the step it serves, with a Strategy (what changes and
@@ -482,8 +491,8 @@ it as if they had: change only the tree, then show them what you wrote.
 - A step in the wrong place is moved, never archived and recreated:
   `outcomes edit STEP_ID --parent OTHER_ID` takes everything below it along
   (`--parent ""` makes it top-level). In omp: `outcome_tree` `edit` with `parentId`.
-- One step per piece of work that could be finished or dropped on its own.
-  Tasks and to-dos are not steps.
+- One step per distinct outcome. A task can be finished, assigned or dropped
+  independently without being an outcome.
 - A step you suggest and the user has not said yes to is added with
   `--disposition candidate`. The pane shows it as **Proposed** with Accept, For
   later and No, and leaves it out of progress. Do not build it until it is

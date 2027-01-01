@@ -19,39 +19,34 @@ export const STAGES = [
 export type Stage = (typeof STAGES)[number];
 
 const NAMES = STAGES.join("|");
-// omp opens a user-invoked skill with `User invoked the "aim" skill`; the raw forms
-// cover a prompt seen before that expansion.
-const INVOKED = new RegExp(`User invoked the "(${NAMES})" skill|^\\s*/(?:skill:)?(${NAMES})(?=\\s|$)`, "m");
-const SKILL_PATH = new RegExp(`^skill://(${NAMES})(?:/SKILL\\.md)?(?::[^/]*)?$`);
+// User commands (raw or expanded by omp), and the request sent by
+// flow.stage_request_text for Next, Autopilot and the pane. Tether appends a step id.
+const INVOKED = new RegExp(`^(?:(?:\\[IMPORTANT: )?User invoked the "(${NAMES})" skill\\b|/(?:skill:)?(${NAMES})(?=\\s|$))`);
+const REQUEST = new RegExp(`^Run the (${NAMES}) skill for this step \\(read skill://\\1 first\\)\\.(?:\\nOutcomes step: \\S+)?$`);
 
 /** The stage skill a prompt runs, or "". */
 export function invokedStage(prompt: string): Stage | "" {
-	const m = INVOKED.exec(prompt);
-	return ((m && (m[1] || m[2])) || "") as Stage | "";
-}
-
-/** The stage skill a `read` of this path loads, when the agent picks one up itself, or "". */
-export function stageOfSkillPath(target: string): Stage | "" {
-	const m = SKILL_PATH.exec(target.trim());
-	return (m ? m[1] : "") as Stage | "";
+	const text = prompt.trim();
+	const m = INVOKED.exec(text);
+	return (m?.[1] || m?.[2] || REQUEST.exec(text)?.[1] || "") as Stage | "";
 }
 
 /** What to write to the step during each stage, said to an agent that has the `outcome_tree` tool. */
 const OWES: Record<Stage, (step: string) => string> = {
 	aim: step =>
 		`When the aim is settled, write it to the step: outcome_tree edit ${step} with strategy (the change in behaviour and why it matters) and invalidation (what would show the aim was wrong), then outcome_tree stage aim. ` +
-		`If the aim turns out to be a different piece of work from this step, do not rewrite the step: nest a new one under the step it serves (outcome_tree add with parentId) and bind this session to it (outcome_tree bind).`,
+		`If the aim is a different outcome, leave this step intact and find the step for that outcome before creating one.`,
 	"problem-space": step =>
 		`Record the constraints and open questions you settle on as notes on the step (outcome_tree steer ${step}, stance note), then outcome_tree stage problem-space.`,
 	"problem-statement": step =>
 		`Rewrite the step's Strategy to the framing that was chosen (outcome_tree edit ${step}, strategy), keeping the user's words where they chose them, then outcome_tree stage problem-statement.`,
 	"problem-weave": step =>
-		`Give each candidate tactic its own nested step (outcome_tree add, parentId ${step}, disposition candidate, with strategy and tactic), then outcome_tree stage problem-weave. The group that says which of them cover the parent is made with the CLI: see skill://outcomes, section 4.`,
+		`Only propose children for distinct results worth evaluating in their own right (outcome_tree add, parentId ${step}, disposition candidate, with strategy and tactic). Keep implementation choices on the parent. Then outcome_tree stage problem-weave. For groups see skill://outcomes, section 4.`,
 	"solution-space": step =>
-		`Lay the options out as a tree: one nested step per candidate (outcome_tree add, parentId ${step}, disposition candidate, tactic = the option, justification = why it might be right). ` +
+		`Compare approaches on this step. Only propose a child for a distinct outcome, not for each way to achieve the same result. ` +
 		`When one is chosen, set the step's own tactic and justification (outcome_tree edit ${step}) and mark every candidate: outcome_tree edit with disposition selected, rejected or deferred. Selecting is never refused; say why the chosen one is needed and why this way when you know. Then outcome_tree stage solution-space.`,
 	execute: step =>
-		`Record the user's decisions in their words (outcome_tree steer ${step}). Nest independently finishable work under the step it serves. Record progress with outcome_tree stage execute; this does not assign a worker. ` +
+		`Record the user's decisions in their words (outcome_tree steer ${step}). Keep tasks in the work plan, not in child steps. Record progress with outcome_tree stage execute; this does not assign a worker. ` +
 		`For a named helper building a step, put [outcome-build:STEP_ID] alone on the first line of that item's task text, using its exact step id. Check \`outcomes --json workers\` in the owning project and reconcile with the task result (skill://outcomes, section 4). ` +
 		`Before stopping unfinished work, read \`outcomes state ${step}\` there and record \`outcomes state ${step} --stands "…" --next "…"\`, including --blocker while blocked. For a handoff, follow section 7: verify each pushed revision and preview the tree before any authorized publication or launch.`,
 	ship: step =>
@@ -70,15 +65,17 @@ const POINTS_AT =
  * the session is on ("" when it has none) and `title` its title.
  */
 export function stageNote(stage: Stage, step: string, title: string): string {
-	const head = `[Outcomes tree: this turn runs the ${stage} stage.`;
+	const head = `[Outcomes tree: ${stage}. A task is not an outcome, regardless of effort. An outcome is a change someone wants and can judge independently of whether the work was done. ` +
+		`For a standalone task (install an app, run checks, restart a service), skip the tree entirely: no step, binding, tracking question or status report. ` +
+		`If a task advances an existing outcome, keep any meaningful evidence there; completing the task alone does not complete the outcome. Apply the following only to the outcome itself.`;
 	const tail = `${POINTS_AT.replaceAll("STEP_ID", step || "STEP_ID")} Commands and rules: skill://outcomes.]`;
 	if (step) {
 		const on = title ? `This session is on step ${step} (“${title}”).` : `This session is on step ${step}.`;
 		return `${head} ${on} ${OWES[stage](step)} ${tail}`;
 	}
 	const open =
-		`This session has no known step. In the owning project, find the step this work serves (outcome_tree list). Reuse it or nest distinct work under it (outcome_tree add with title, strategy and parentId). ` +
-		`Bind this session only to the step it will work on (outcome_tree bind). If nothing on the tree fits, ask the user which outcome this serves before making a top-level step.`;
+		`For a distinct outcome, look for an existing step in the owning project (outcome_tree list). Reuse it. Only add a child for a separately valuable change (outcome_tree add with title, strategy and parentId). ` +
+		`Bind only when taking responsibility for that outcome (outcome_tree bind). Ask before creating a new top-level goal.`;
 	if (stage === "aim") {
 		return `${head} ${open} Its strategy is the aim once that is settled: the change in behaviour and why it matters. ${tail}`;
 	}

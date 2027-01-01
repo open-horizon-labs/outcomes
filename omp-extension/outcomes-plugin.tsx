@@ -24,7 +24,7 @@ import * as path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { computed, signal } from "@oh-my-pi/pi-tui";
-import { invokedStage, stageNote, stageOfSkillPath, type Stage } from "./stage-notes";
+import { invokedStage, stageNote } from "./stage-notes";
 import { runLaunch, type LaunchResult } from "./launch";
 import { cliTimeout, HOOK_BUDGET_MS, TAKE_WAIT_MS, TakeUp } from "./take-up";
 import { observeHelperActivity } from "./helper-activity";
@@ -331,7 +331,7 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		useStore("");
 	}
 
-	function enterConversation(ctx: ExtensionContext): string {
+	function enterConversation(ctx: ExtensionContext) {
 		lastCtx = ctx;
 		// Nothing is recorded on a tab while an earlier conversation still holds it. A helper
 		// can report a UI, but the tab stays its parent's.
@@ -340,7 +340,6 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		sessionsStamp = -1;
 		const oid = resolveOutcomeForCwd(ctx.cwd);
 		if (oid) recordLiveSession(oid, ctx);
-		return oid;
 	}
 
 	function sessionRecordArgs(outcomeId: string, ctx: ExtensionContext): string[] {
@@ -1003,12 +1002,9 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 	pi.on("session_start", async (_event, ctx) => {
 		if (ctx.agent.kind === "sub") return;
 		if (ternPane) fs.watchFile(sessionsPath, watchOptions, onStoreChange);
-		const oid = enterConversation(ctx);
+		enterConversation(ctx);
 		updateWidget(ctx);
 		deliverDue(ctx, false);
-		if (!oid && ctx.mode === "tui") {
-			ctx.ui.notify("Unbound session. Press Alt+O or run /outcomes to bind an S&T step.", "info");
-		}
 	});
 
 	// The step's context pack as the agent is given it, "" when there is none to read.
@@ -1131,37 +1127,20 @@ export default function outcomesPlugin(pi: ExtensionAPI) {
 		const content = boardNotice(ctx);
 		if (content) return { message: { customType: "outcome-board", content, display: false } };
 	});
-	// The stage skills are stock and know nothing of the tree. When one is run, or the agent
-	// reads one by itself, that turn gets a note saying what the stage owes the step.
-	let notedStage = "";
-
-	function noteFor(stage: Stage, cwd: string): string {
-		const oid = resolveOutcomeForCwd(cwd);
-		const title = oid ? loadSnapshot(false)?.nodes.find(n => n.id === oid)?.title || "" : "";
-		return stageNote(stage, oid, title);
-	}
-
-	pi.on("before_agent_start", async (event, ctx) => {
+	// Reading a skill for guidance is not a request to run a workflow stage.
+	pi.on("before_agent_start", (event, ctx) => {
 		if (ctx.agent.kind === "sub") return;
 		const stage = invokedStage(event.prompt);
-		notedStage = stage;
 		if (!stage) return;
+		const oid = resolveOutcomeForCwd(ctx.cwd);
+		const title = oid ? loadSnapshot(false)?.nodes.find(n => n.id === oid)?.title || "" : "";
 		return {
-			message: { customType: "outcome-stage-note", content: noteFor(stage, ctx.cwd), display: false },
+			message: { customType: "outcome-stage-note", content: stageNote(stage, oid, title), display: false },
 		};
 	});
 
-	pi.on("tool_call", async (event: unknown, ctx) => {
-		let context = boardNotice(ctx);
-		if (ctx.agent.kind !== "sub" && event && typeof event === "object" && "toolName" in event && event.toolName === "read") {
-			const input = "input" in event && event.input && typeof event.input === "object" ? event.input : {};
-			const target = "path" in input && typeof input.path === "string" ? input.path : "";
-			const stage = stageOfSkillPath(target);
-			if (stage && stage !== notedStage) {
-				notedStage = stage;
-				context = [noteFor(stage, ctx.cwd), context].filter(Boolean).join("\n\n");
-			}
-		}
+	pi.on("tool_call", (_event, ctx) => {
+		const context = boardNotice(ctx);
 		if (context) return { additionalContext: context };
 	});
 
