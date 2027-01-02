@@ -709,7 +709,7 @@ class OutcomeCoreTests(unittest.TestCase):
         self.assertEqual(fake.with_name("commands").read_text(encoding="utf-8").splitlines(),
                          ["focus", "--window", "2", "201"])
 
-        for stage, kind in (("aim", "dissent"), ("problem-weave", "salvage"), ("ship", "review")):
+        for stage, kind in (("aim", "dissent"), ("problem-weave", "salvage"), ("solution-space", "simulate"), ("ship", "review")):
             with self.subTest(stage=stage, kind=kind):
                 self.store.set_oh_stage(a, stage)
                 self.store.set_autopilot(a, True)
@@ -1343,32 +1343,40 @@ class OutcomeCoreTests(unittest.TestCase):
 
         r2 = self.store.set_oh_stage(oid, "execute")
         self.assertEqual(r2["ohStage"], "execute")
-        self.assertIn("solution-space", r2["outcome"]["completedStages"])
+        # Jumping past solution-space records what actually ran, never fabricating skipped stages.
+        self.assertIn("problem-space", r2["outcome"]["completedStages"])
+        self.assertNotIn("solution-space", r2["outcome"]["completedStages"])
 
-        # Adversarial dissent & alignment review at any stage
-        self.store.record_adversarial_check(oid, "dissent", verdict="PROCEED (ADJUSTED)", summary="Added cross-tree lenses")
+        # Checks & simulations at any stage (simulate, dissent, review, salvage)
+        self.store.record_adversarial_check(oid, "simulate", verdict="risk-found", summary="Retry collides with edit")
+        self.store.record_adversarial_check(oid, "dissent", verdict="adjust", summary="Added cross-tree lenses")
         self.store.record_adversarial_check(oid, "review", verdict="aligned", summary="Matches root aim")
         pack = self.store.read_pack(oid)
-        self.assertIn("Open Horizons Workflow Stage", pack)
+        self.assertIn("Open Horizons Position", pack)
         self.assertIn("[*execute*]", pack)
-        self.assertIn("Adversarial Checks", pack)
+        self.assertIn("not a required sequence", pack)
+        self.assertIn("Checks & Simulations", pack)
+        self.assertIn("simulate", pack)
         self.assertIn("dissent", pack)
         self.assertIn("review", pack)
 
-        # CLI stage + adversarial --dry-run
+        # CLI stage + adversarial --dry-run (v2 intent prompts, including simulate)
         cli = Path(__file__).resolve().parents[1] / "cli" / "outcomes.py"
         env = {**os.environ, "OUTCOMES_STORE": str(self.store.root), "OUTCOMES_REPOS_ROOT": str(self.root)}
-        adv = subprocess.run(
-            ["python3", str(cli), "adversarial", oid, "dissent", "--dry-run"],
-            capture_output=True,
-            text=True,
-            env=env,
-            check=True,
-        )
-        adv_info = json.loads(adv.stdout)
-        self.assertEqual(adv_info["kind"], "dissent")
-        self.assertEqual(adv_info["ohStage"], "execute")
-        self.assertIn("/skill:dissent", adv_info["prompt"])
+        for kind in ("dissent", "simulate"):
+            adv = subprocess.run(
+                ["python3", str(cli), "adversarial", oid, kind, "--dry-run"],
+                capture_output=True,
+                text=True,
+                env=env,
+                check=True,
+            )
+            adv_info = json.loads(adv.stdout)
+            self.assertEqual(adv_info["kind"], kind)
+            self.assertEqual(adv_info["ohStage"], "execute")
+            self.assertIn(f"/skill:{kind}", adv_info["prompt"])
+            self.assertNotIn("PROCEED / ADJUST / RECONSIDER", adv_info["prompt"])
+            self.assertNotIn("Steel-man", adv_info["prompt"])
 
         salv = subprocess.run(
             ["python3", str(cli), "--json", "adversarial", oid, "salvage", "--dry-run"],

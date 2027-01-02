@@ -55,9 +55,12 @@ WORKFLOW_SKILLS = (
     "solution-space",
     "execute",
     "ship",
+    "simulate",
     "dissent",
     "review",
     "salvage",
+    "distill",
+    "teach-oh",
 )
 WORKFLOW_SKILLS_REPO = "https://github.com/open-horizon-labs/skills.git"
 Step = Tuple[str, str, str]  # name, done|skipped|failed, detail
@@ -155,14 +158,18 @@ def _workflow_skills_step(home: Path, *, run: Runner, skills_repo: str = WORKFLO
     if not missing:
         return "workflow-skills", "skipped", f"already in {fmt_folders(folders)}"
 
-    checkout = skills_dir or (home / ".local" / "share" / "outcomes-skills")
+    # Keep the prior checkout intact: existing skill links may still point into it.
+    official = skills_repo == WORKFLOW_SKILLS_REPO
+    cache = "outcomes-skills-v2" if official else "outcomes-skills"
+    checkout = skills_dir or (home / ".local" / "share" / cache)
     if any(not (checkout / skill).is_dir() for skill in missing):
         if checkout.exists() and not (checkout / ".git").exists():
             return ("workflow-skills", "failed",
                     f"expected Open Horizons skills checkout at {checkout}, but it is missing: {', '.join(missing)}")
         if not checkout.exists():
             checkout.parent.mkdir(parents=True, exist_ok=True)
-            res = run(["git", "clone", "--depth", "1", skills_repo, str(checkout)], 120)
+            branch = ["--branch", "v2"] if official else []
+            res = run(["git", "clone", "--depth", "1", *branch, skills_repo, str(checkout)], 120)
             if not res.ok:
                 return ("workflow-skills", "failed",
                         f"could not clone Open Horizons workflow skills from {skills_repo}: {res.error}")

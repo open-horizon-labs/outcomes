@@ -78,7 +78,7 @@ says .toast "$id"
 ctl click .oc-btn-icon > /dev/null
 await is "$step"
 pick 'Check in new session…'
-await is '["Dissent","Review","Salvage","Back"]'
+await is '["Simulate","Dissent","Review","Salvage","Back"]'
 shot step-menu-checks
 pick 'Back'
 await is "$step"

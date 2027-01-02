@@ -122,7 +122,7 @@ class ChatWorkflowTests(unittest.TestCase):
         self.flow.run('next', 'problem-statement')
         self.assertFalse(flow.due(self.store, self.step, taken_by=SID, turn_end=True)['due'])
         self.flow.run('next')
-        self.assertEqual(self.owner.sent, ['problem-statement', 'problem-weave'])
+        self.assertEqual(self.owner.sent, ['problem-statement', 'solution-space'])
 
     def test_unconfirmed_post_is_not_a_receipt_or_an_automatic_retry(self):
         self.flow.run('bind')
@@ -143,7 +143,7 @@ class ChatWorkflowTests(unittest.TestCase):
     def test_autopilot_follows_recorded_stages_and_only_explicit_ship_sends(self):
         token = self.start()
         self.flow.monitor(token)
-        self.assertEqual(self.owner.sent, list(flow.OH_STAGE_ORDER[:-1]))
+        self.assertEqual(self.owner.sent, list(flow.AUTOPILOT_STAGE_ORDER[:-1]))
         self.assertIn('ship', self.node()['autopilotWait'].lower())
         with self.assertRaisesRegex(OutcomeError, 'Ship'):
             self.flow.run('next')

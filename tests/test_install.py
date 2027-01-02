@@ -44,13 +44,16 @@ class InstallTests(unittest.TestCase):
         self.assertIn(["omp", "plugin", "link", str(REPO_ROOT / "omp-extension")], self.calls)
         self.assertIn(["tern", "plugin", "link", str(REPO_ROOT.resolve())], self.calls)
         self.assertIn(
-            ["git", "clone", "--depth", "1", WORKFLOW_SKILLS_REPO,
-             str(self.home / ".local" / "share" / "outcomes-skills")],
+            ["git", "clone", "--depth", "1", "--branch", "v2", WORKFLOW_SKILLS_REPO,
+             str(self.home / ".local" / "share" / "outcomes-skills-v2")],
             self.calls,
         )
         self.assertEqual((self.home / ".local" / "bin" / "outcomes").resolve(), (REPO_ROOT / "cli" / "outcomes.py").resolve())
         self.assertEqual((self.home / ".agents" / "skills" / "outcomes").resolve(), self.skill)
         self.assertEqual(steps["skill"][1], "linked the skill into ~/.agents/skills")
+        self.assertEqual(len(WORKFLOW_SKILLS), 13)
+        for required in ("simulate", "distill", "teach-oh"):
+            self.assertIn(required, WORKFLOW_SKILLS)
         for skill in WORKFLOW_SKILLS:
             linked = self.home / ".agents" / "skills" / skill
             self.assertTrue((linked / "SKILL.md").is_file())
@@ -61,6 +64,23 @@ class InstallTests(unittest.TestCase):
         self.assertEqual((self.home / ".claude" / "skills" / "outcomes").resolve(), self.skill)
         for skill in WORKFLOW_SKILLS:
             self.assertTrue((self.home / ".claude" / "skills" / skill / "SKILL.md").is_file())
+
+    def test_upgrade_adds_simulate_without_repointing_existing_workflow_skills(self):
+        old = self.home / ".local" / "share" / "outcomes-skills"
+        (old / ".git").mkdir(parents=True)
+        (old / "aim").mkdir()
+        (old / "aim" / "SKILL.md").write_text("local aim")
+        for client in (".agents", ".claude"):
+            skills = self.home / client / "skills"
+            skills.mkdir(parents=True)
+            (skills / "aim").symlink_to(old / "aim")
+
+        self.install()
+        for client in (".agents", ".claude"):
+            skills = self.home / client / "skills"
+            self.assertEqual((skills / "aim").resolve(), old / "aim")
+            self.assertEqual((skills / "aim" / "SKILL.md").read_text(), "local aim")
+            self.assertTrue((skills / "simulate" / "SKILL.md").is_file())
 
     def test_running_again_changes_nothing(self):
         self.install()

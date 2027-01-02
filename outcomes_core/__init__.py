@@ -5,6 +5,7 @@ from .store import (
     OutcomeError,
     OutcomeStore,
     ValidationError,
+    AUTOPILOT_STAGE_ORDER,
     OH_ADVERSARIAL_KINDS,
     OH_STAGE_ORDER,
     VALID_DISPOSITIONS,
@@ -33,6 +34,7 @@ from .tether_client import (
 )
 
 __all__ = [
+    "AUTOPILOT_STAGE_ORDER",
     "ConflictError",
     "DEFAULT_TETHER_PORT",
     "DirtyWorktreeError",

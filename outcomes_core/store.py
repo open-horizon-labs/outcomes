@@ -43,7 +43,16 @@ OH_STAGE_ORDER = (
     "execute",
     "ship",
 )
-OH_ADVERSARIAL_KINDS = ("dissent", "review", "salvage")
+# Milestones Autopilot and `next` step through by default. `problem-statement` and
+# `problem-weave` remain first-class skills and stages when needed, not forced turns.
+AUTOPILOT_STAGE_ORDER = (
+    "aim",
+    "problem-space",
+    "solution-space",
+    "execute",
+    "ship",
+)
+OH_ADVERSARIAL_KINDS = ("simulate", "dissent", "review", "salvage")
 
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 _SLUG_CLEAN = re.compile(r"[^a-z0-9]+")
@@ -980,11 +989,13 @@ class OutcomeStore:
             cur_stage = (node.get("ohStage") or "aim").strip()
             target = (stage or "").strip().lower()
             if target == "next":
-                if cur_stage in OH_STAGE_ORDER:
-                    idx = OH_STAGE_ORDER.index(cur_stage)
-                    target = OH_STAGE_ORDER[min(idx + 1, len(OH_STAGE_ORDER) - 1)]
+                if cur_stage in ("problem-space", "problem-statement", "problem-weave"):
+                    target = "solution-space"
+                elif cur_stage in AUTOPILOT_STAGE_ORDER:
+                    idx = AUTOPILOT_STAGE_ORDER.index(cur_stage)
+                    target = AUTOPILOT_STAGE_ORDER[min(idx + 1, len(AUTOPILOT_STAGE_ORDER) - 1)]
                 else:
-                    target = OH_STAGE_ORDER[0]
+                    target = AUTOPILOT_STAGE_ORDER[0]
             if target not in OH_STAGE_ORDER:
                 raise ValidationError(
                     f"Invalid OH stage '{stage}'. Choose one of: {', '.join(OH_STAGE_ORDER)} (or 'next')."
@@ -993,10 +1004,8 @@ class OutcomeStore:
             if cur_stage in OH_STAGE_ORDER and target in OH_STAGE_ORDER:
                 cur_idx = OH_STAGE_ORDER.index(cur_stage)
                 tgt_idx = OH_STAGE_ORDER.index(target)
-                if tgt_idx > cur_idx:
-                    for st in OH_STAGE_ORDER[:tgt_idx]:
-                        if st not in completed:
-                            completed.append(st)
+                if tgt_idx > cur_idx and cur_stage not in completed:
+                    completed.append(cur_stage)
             node["ohStage"] = target
             node["completedStages"] = completed
             node["updatedAt"] = utc_now()
@@ -1140,6 +1149,8 @@ class OutcomeStore:
                 "source": source,
                 "at": now,
             }
+            if kind == "next":
+                req["fromStage"] = (node.get("ohStage") or "aim").strip()
             if pane_id:
                 req["targetPane"] = pane_id
             if session_id:
@@ -1573,22 +1584,21 @@ class OutcomeStore:
                 )
 
         cur_stage = node.get("ohStage") or "aim"
-        completed_stages = set(node.get("completedStages") or [])
-        stage_tokens = []
-        for st in OH_STAGE_ORDER:
-            if st == cur_stage:
-                stage_tokens.append(f"[*{st}*]")
-            elif st in completed_stages:
-                stage_tokens.append(f"✓ {st}")
-            else:
-                stage_tokens.append(st)
+        recorded_stages = [st for st in OH_STAGE_ORDER if st in set(node.get("completedStages") or []) and st != cur_stage]
         lines.append("")
-        lines.append("## Open Horizons Workflow Stage")
-        lines.append(" -> ".join(stage_tokens))
+        lines.append("## Open Horizons Position")
+        position = f"Current stage: [*{cur_stage}*]"
+        if recorded_stages:
+            position += " · Recorded earlier: " + ", ".join(f"✓ {st}" for st in recorded_stages)
+        lines.append(position)
+        lines.append(
+            "Stages mark where this outcome stands, not a required sequence. Use whichever Open Horizons skill "
+            "changes the next decision, and reopen an earlier stage if evidence breaks the framing."
+        )
         adv_checks = node.get("adversarialChecks") or []
         if adv_checks:
             lines.append("")
-            lines.append("## Adversarial Checks (Dissent / Alignment Review)")
+            lines.append("## Checks & Simulations (Simulate / Dissent / Review / Salvage)")
             for chk in adv_checks[-5:]:
                 summ = f" — {chk['summary']}" if chk.get("summary") else ""
                 lines.append(f"- **{chk.get('kind')}** @ `{chk.get('stage')}` ({chk.get('verdict')}): {chk.get('at', '')}{summ}")

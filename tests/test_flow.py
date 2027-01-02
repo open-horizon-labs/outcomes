@@ -31,15 +31,16 @@ class FlowTests(unittest.TestCase):
     def test_next_asks_for_the_stage_after_the_current_one_and_is_taken_once(self) -> None:
         self.store.set_oh_stage(self.step, "problem-statement")
         res = flow.request_next(self.store, self.step, source="test")
-        self.assertEqual(res["stage"], "problem-weave")
+        self.assertEqual(res["stage"], "solution-space")
         # A second click while it waits does not skip a stage.
         again = flow.request_next(self.store, self.step, source="test")
         self.assertFalse(again["created"])
-        self.assertEqual(flow.pending_request(self.node())["stage"], "problem-weave")
+        self.assertEqual(flow.pending_request(self.node())["stage"], "solution-space")
 
         first = flow.due(self.store, self.step, taken_by="a")
         self.assertTrue(first["due"])
-        self.assertEqual(first["text"], "Run the problem-weave skill for this step (read skill://problem-weave first).")
+        self.assertEqual(first["text"], flow.stage_request_text("solution-space"))
+        self.assertIn("skill://simulate", first["text"])
         self.assertEqual(flow.due(self.store, self.step, taken_by="b"), {"due": False})
         self.assertIsNone(flow.pending_request(self.node()))
 
@@ -78,7 +79,7 @@ class FlowTests(unittest.TestCase):
                 delivery = flow.due(self.store, self.step, pane_id="p", taken_by="s")
                 self.assertEqual(delivery["kind"], "next")
                 self.assertEqual(delivery["requestId"], res["requestId"])
-                self.assertEqual(delivery["text"], f"Run the {stage} skill for this step (read skill://{stage} first).")
+                self.assertEqual(delivery["text"], flow.stage_request_text(stage))
                 self.assertEqual(self.node()["ohStage"], "solution-space")
 
     def test_invalid_stage_and_competing_pending_requests_do_not_displace_work(self) -> None:
@@ -250,7 +251,7 @@ class FlowTests(unittest.TestCase):
         self.store.set_oh_stage(self.step, "problem-space")
         self.store.set_autopilot(self.step, False)
         self.assertFalse(self.claim(turn_end=True)["due"])
-        self.assertEqual(flow.play(self.store, self.step, pane_id="p", session_id="s")["stage"], "problem-statement")
+        self.assertEqual(flow.play(self.store, self.step, pane_id="p", session_id="s")["stage"], "solution-space")
 
     def test_pause_before_pickup_leaves_only_the_assignment(self) -> None:
         self.store.request_assignment(self.step, pane_id="p", session_id="s")
@@ -306,18 +307,36 @@ class FlowTests(unittest.TestCase):
         self.store.set_oh_stage(self.step, "problem-space")
         with patch("time.time", return_value=100):
             res = flow.due(self.store, self.step, turn_end=True, taken_by="agent")
-        self.assertEqual(res, {"due": False, "stage": "problem-statement", "wakeAt": 105})
+        self.assertEqual(res, {"due": False, "stage": "solution-space", "wakeAt": 105})
         with patch("time.time", return_value=104.999):
             self.assertFalse(flow.due(self.store, self.step, turn_end=True, taken_by="agent")["due"])
             self.assertIsNone(self.store.take_request(self.step, "agent"))
         with patch("time.time", return_value=105):
             self.assertFalse(flow.due(self.store, self.step, taken_by="other")["due"])
             delivery = flow.due(self.store, self.step, taken_by="agent")
-            self.assertEqual(delivery["text"], "Run the problem-statement skill for this step (read skill://problem-statement first).")
+            self.assertEqual(delivery["text"], flow.stage_request_text("solution-space"))
             self.assertFalse(flow.due(self.store, self.step, taken_by="agent")["due"])
-            self.store.set_oh_stage(self.step, "problem-statement")
+            self.store.set_oh_stage(self.step, "solution-space")
             second = flow.due(self.store, self.step, turn_end=True, taken_by="agent")
-            self.assertEqual(second, {"due": False, "stage": "problem-weave", "wakeAt": 110})
+            self.assertEqual(second, {"due": False, "stage": "execute", "wakeAt": 110})
+
+    def test_autopilot_follows_forward_skip_and_pauses_when_framing_reopens(self) -> None:
+        # Skipping ahead past an already-crisp problem milestone advances from where the agent landed.
+        self.start_autopilot("aim")  # requested problem-space
+        self.store.set_oh_stage(self.step, "solution-space")
+        with patch("time.time", return_value=200):
+            skipped = flow.due(self.store, self.step, turn_end=True, taken_by="agent")
+        self.assertEqual(skipped, {"due": False, "stage": "execute", "wakeAt": 205})
+
+        # Taking execute and reopening an earlier stage pauses Autopilot with a framing notice.
+        with patch("time.time", return_value=205):
+            taken = flow.due(self.store, self.step, taken_by="agent")
+        self.assertEqual(taken["stage"], "execute")
+        self.store.set_oh_stage(self.step, "problem-statement")
+        reopened = flow.due(self.store, self.step, turn_end=True, taken_by="agent")
+        self.assertFalse(reopened["due"])
+        self.assertIn("Framing reopened", reopened["waiting"])
+        self.assertIn("problem statement", reopened["waiting"])
 
     def test_pause_during_countdown_cancels_wake_and_preserves_resume_point(self) -> None:
         self.start_autopilot("aim")
@@ -326,7 +345,7 @@ class FlowTests(unittest.TestCase):
         self.store.set_autopilot(self.step, False)
         with patch("time.time", return_value=scheduled["wakeAt"]):
             self.assertFalse(flow.due(self.store, self.step, taken_by="agent")["due"])
-        self.assertEqual(flow.play(self.store, self.step, pane_id="p", session_id="agent")["stage"], "problem-statement")
+        self.assertEqual(flow.play(self.store, self.step, pane_id="p", session_id="agent")["stage"], "solution-space")
 
     def test_autopilot_waits_for_a_replacement_state_without_local_checkpoints(self) -> None:
         registry = WorktreeRegistry(self.root / "worktrees.json")
@@ -343,7 +362,7 @@ class FlowTests(unittest.TestCase):
         stateofplay.record(self.store, self.step, stands="Route chosen", next_step="Build the route",
                            registry=registry, worktrees_root=self.root)
         scheduled = flow.due(self.store, self.step, turn_end=True, taken_by="agent")
-        self.assertEqual(scheduled["stage"], "problem-statement")
+        self.assertEqual(scheduled["stage"], "solution-space")
 
     def test_a_new_blocker_stops_pickup_and_manual_choice_replaces_countdown(self) -> None:
         self.start_autopilot("aim")
@@ -371,7 +390,7 @@ class FlowTests(unittest.TestCase):
         self.checkpoint()
         scheduled = flow.due(self.store, self.step, turn_end=True, taken_by="agent")
         self.assertFalse(scheduled["due"])
-        self.assertEqual(scheduled["stage"], "problem-statement")
+        self.assertEqual(scheduled["stage"], "solution-space")
         with patch("time.time", return_value=scheduled["wakeAt"]):
             self.assertTrue(flow.due(self.store, self.step, taken_by="agent")["due"])
 
@@ -458,7 +477,7 @@ class FlowTests(unittest.TestCase):
         self.store.set_oh_stage(self.step, "problem-space")
         with patch("time.time", return_value=100):
             res = flow.due(self.store, self.step, turn_end=True, taken_by="agent")
-        self.assertEqual(res, {"due": False, "stage": "problem-statement", "wakeAt": 105})
+        self.assertEqual(res, {"due": False, "stage": "solution-space", "wakeAt": 105})
 
     def test_an_update_during_a_wrap_up_does_not_keep_its_tab_open(self) -> None:
         flow.request_wrap_up(self.store, self.step, source="test")

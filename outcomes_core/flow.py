@@ -13,7 +13,15 @@ import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from .hydration import find_omp_session_file
-from .store import OH_STAGE_ORDER, OutcomeStore, ValidationError, can_receive_work, pending_assignment, request_matches
+from .store import (
+    AUTOPILOT_STAGE_ORDER,
+    OH_STAGE_ORDER,
+    OutcomeStore,
+    ValidationError,
+    can_receive_work,
+    pending_assignment,
+    request_matches,
+)
 
 NEXT = "next"
 WRAP_UP = "wrap-up"
@@ -34,16 +42,56 @@ def current_stage(node: Dict[str, Any]) -> str:
     return (node.get("ohStage") or "aim").strip()
 
 
+_STAGE_INTENT = {
+    "aim": (
+        "Clarify what counts as improvement and why, and what would show we are optimizing the wrong thing. "
+        "Skip ceremony if the aim is already crisp."
+    ),
+    "problem-space": (
+        "Discover what this decision turns on, separate real obligations from self-imposed rules, and pull in "
+        "skill://problem-statement or skill://problem-weave only if reframing, rival explanations, or colliding "
+        "perspectives actually change the choice."
+    ),
+    "problem-statement": (
+        "Reframe the problem, compare rival explanations, or design an informative test that separates them."
+    ),
+    "problem-weave": (
+        "Elicit independent accounts where perspectives or commitments collide, preserving dissent as evidence "
+        "rather than forcing consensus."
+    ),
+    "solution-space": (
+        "Find the smallest arrangement that meets the need, weigh which choices to keep open vs. commit now, "
+        "and use skill://simulate or skill://dissent if handoffs, timing, scale, or hard-to-reverse choices are in play."
+    ),
+    "execute": (
+        "Carry the authorized change through its real uses and verify it there. If late constraints or new rules "
+        "emerge while building, test them with skill://problem-space or skill://review before locking them in."
+    ),
+    "ship": (
+        "Audit the delivery path without changing it, or carry an explicitly authorized release to its named "
+        "destination and verify it there."
+    ),
+}
+
+
 def next_stage_after(stage: str) -> Optional[str]:
-    """The stage that follows `stage` (the first, when it is not one of them); None after the last."""
-    if stage in OH_STAGE_ORDER:
-        idx = OH_STAGE_ORDER.index(stage) + 1
-        return OH_STAGE_ORDER[idx] if idx < len(OH_STAGE_ORDER) else None
-    return OH_STAGE_ORDER[0]
+    """The next milestone after `stage` along `AUTOPILOT_STAGE_ORDER`; None after the last.
+
+    `problem-statement` and `problem-weave` lead to `solution-space` so Autopilot and `next`
+    do not force a mechanical three-step problem sequence on every step.
+    """
+    if stage in ("problem-space", "problem-statement", "problem-weave"):
+        return "solution-space"
+    if stage in AUTOPILOT_STAGE_ORDER:
+        idx = AUTOPILOT_STAGE_ORDER.index(stage) + 1
+        return AUTOPILOT_STAGE_ORDER[idx] if idx < len(AUTOPILOT_STAGE_ORDER) else None
+    return AUTOPILOT_STAGE_ORDER[0]
 
 
 def stage_request_text(stage: str) -> str:
-    return f"Run the {stage} skill for this step (read skill://{stage} first)."
+    head = f"Run the {stage} skill for this step (read skill://{stage} first)."
+    intent = _STAGE_INTENT.get(stage, "")
+    return f"{head} {intent}" if intent else head
 
 
 def wrap_up_text(outcome_id: str, title: str) -> str:
@@ -119,7 +167,27 @@ def autopilot_decision(node: Dict[str, Any], blocker: str = "") -> Dict[str, str
     if not req or req.get("kind") != NEXT or not req.get("takenAt") or not req.get("stage"):
         return {"action": "none"}
     requested = req["stage"]
-    if current_stage(node) != requested:
+    cur = current_stage(node)
+    if cur != requested:
+        req_idx = OH_STAGE_ORDER.index(requested) if requested in OH_STAGE_ORDER else -1
+        cur_idx = OH_STAGE_ORDER.index(cur) if cur in OH_STAGE_ORDER else -1
+        from_stage = (req.get("fromStage") or "").strip()
+        if cur_idx > req_idx >= 0:
+            # The agent intentionally skipped ahead past the requested milestone.
+            nxt = next_stage_after(cur)
+            if nxt is None:
+                return {"action": "stop", "reason": "Every stage has been run."}
+            if nxt == "ship":
+                return {"action": "stop", "reason": READY_TO_SHIP}
+            return {"action": "advance", "stage": nxt}
+        if from_stage and cur != from_stage and 0 <= cur_idx < req_idx:
+            return {
+                "action": "stop",
+                "reason": (
+                    f"Framing reopened (step moved to {stage_words(cur)}). "
+                    "Review the change before resuming Autopilot."
+                ),
+            }
         return {
             "action": "stop",
             "reason": f"The agent has not recorded the {stage_words(requested)} stage on the step yet.",

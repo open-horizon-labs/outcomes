@@ -50,7 +50,7 @@ _SOURCES = {
     "chat": ("chat", True),
     "cli": ("the command line", True),
 }
-_CHALLENGE_WORDS = {"dissent": "Dissent", "review": "Review", "salvage": "Salvage"}
+_CHALLENGE_WORDS = {"simulate": "Simulate", "dissent": "Dissent", "review": "Review", "salvage": "Salvage"}
 
 
 def _words(stage: str) -> str:

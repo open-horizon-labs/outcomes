@@ -398,26 +398,33 @@ def _build_omp_cmd(
     return cmd
 
 
+_CHECK_INTENT = {
+    "simulate": (
+        "Play out the current proposal or change through concrete handoffs, timing, partial knowledge, "
+        "retries, and scale to see what becomes possible or breaks before committing."
+    ),
+    "dissent": (
+        "Seek independent contrary evidence before this choice feels settled. Separate what holds from "
+        "what would make us reconsider, and name the evidence or test that decides."
+    ),
+    "review": (
+        "Check the actual change against the step's goal and ancestor lineage, including guarantees it "
+        "misses and legitimate choices its own rules rule out."
+    ),
+    "salvage": (
+        "Rescue useful work, evidence, and confirmed boundaries from this attempt without letting a "
+        "failed framing stay in charge, and separate what survives from what to drop or restart."
+    ),
+}
+
+
 def _adversarial_prompt(node: Dict[str, Any], kind: str, pack_path: Path) -> str:
     stage = node.get("ohStage") or "aim"
     title = node.get("title") or node["id"]
-    if kind == "dissent":
-        return (
-            f"/skill:dissent Run an adversarial dissent on S&T step '{title}' ({node['id']}) "
-            f"currently at OH stage '{stage}'. Read its Context Pack at {pack_path} first. "
-            "Steel-man the current Strategy & Tactic, seek contrary evidence, pre-mortem failure modes, "
-            "challenge Necessity / Tactic Justification / Sufficiency and hidden assumptions, and give a PROCEED / ADJUST / RECONSIDER verdict."
-        )
-    if kind == "review":
-        return (
-            f"/skill:review Run an adversarial alignment review on S&T step '{title}' ({node['id']}) "
-            f"currently at OH stage '{stage}'. Read its Context Pack at {pack_path} first. "
-            "Check alignment up the entire ancestor S&T spine back to root, detect aim/scope/constraint drift, "
-            "audit weak evidence or missing sufficiency links, and name concrete corrective moves."
-        )
+    intent = _CHECK_INTENT.get(kind, "Evaluate this step with the skill and report what changes the decision.")
     return (
-        f"/skill:salvage Evaluate whether S&T step '{title}' ({node['id']}) at OH stage '{stage}' "
-        f"should be salvaged. Read {pack_path} and extract learnings, frame shifts, and guardrails."
+        f"/skill:{kind} Run {kind} on S&T step '{title}' ({node['id']}) "
+        f"currently at stage '{stage}'. Read its Context Pack at {pack_path} first. {intent}"
     )
 
 
@@ -2083,8 +2090,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             res = store.set_autopilot(args.id, args.state == "on")
             title = res["outcome"]["title"]
             said = (
-                f"Autopilot is on for \u201c{title}\u201d. After each stage the agent records, it runs the next one, "
-                "and stops where you are needed. It never ships by itself."
+                f"Autopilot is on for \u201c{title}\u201d. It moves through Aim, Problem, Solution, and Build as the "
+                "agent records progress, pauses if framing reopens or you are needed, and never ships by itself."
                 if args.state == "on"
                 else f"Autopilot is off for \u201c{title}\u201d."
             )
@@ -2122,10 +2129,11 @@ def main(argv: Optional[List[str]] = None) -> int:
                 # Attached sessions need not have a CLI on PATH or run in this project.
                 record = shlex.join([sys.executable, str(Path(__file__).resolve()), "--store", str(store.root.resolve()),
                                      "adversarial", args.id, args.kind])
+                intent = _CHECK_INTENT.get(args.kind, "")
                 text = (
                     f"Read skill://{args.kind} and run it in this conversation for step {args.id} "
-                    f"at its current stage. Read the context pack at {pack_path}. "
-                    "Do not advance the stage or start other work. Record your verdict with this command, "
+                    f"at its current stage. Read the context pack at {pack_path}. {intent} "
+                    "Do not advance the stage or start other work. Record the result with this command, "
                     f"substituting your actual verdict and summary:\n{record} --verdict 'VERDICT' --summary 'SUMMARY'"
                 )
                 if args.dry_run:

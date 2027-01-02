@@ -161,13 +161,26 @@ untouched when a request does not serve its Strategy.
 
 ## 4. Run the workflow and write each answer where it lives
 
-Run the Open Horizons skill for the stage you are in, then record its result on
-the step. In omp, a stage command or a stage requested through Outcomes
-adds a reminder. Reading a skill for guidance does not run a stage.
-Set the stage as you enter it: `outcomes stage STEP_ID STAGE`
-(`stage STEP_ID next` advances one). A stage records progress. It does not
-assign a tab, start work or prove someone is running. In a bound omp session
-the stage also follows the newest `.oh/*.md` session file at turn end.
+Open Horizons v2 skills are non-linear reasoning moves, not a mandatory pipeline.
+Stages on a step mark where the outcome stands, not a fixed order every step must
+march through. Pick the skill that could change the current decision, skip
+ceremony when framing is already crisp, and reopen an earlier stage if evidence
+breaks the framing. In omp, an explicit stage command or a stage requested
+through Outcomes adds a tree reminder; merely reading a skill for guidance does
+not run a stage or require a separate report file.
+
+Set the stage as the outcome moves: `outcomes stage STEP_ID STAGE`
+(`stage STEP_ID next` moves to the next milestone along `aim → problem-space →
+solution-space → execute → ship`). Autopilot follows those milestones, follows
+forward skips when you advance past an unneeded milestone, pauses if you reopen
+an earlier stage or raise a blocker, and never ships by itself. A stage records
+progress; it does not assign a tab, start work or prove someone is running.
+
+Use `/simulate` at any stage when a decision depends on timing, a handoff,
+partial knowledge, retries or scale. If playing it out changes a tracked
+decision, record the verdict (`outcomes adversarial STEP_ID simulate --verdict …`)
+or note (`outcomes steer STEP_ID note "…"`), keeping predictions separate from
+observations. Simulation doesn't start work or advance the stage.
 
 ### Assign a build and check it in the pane
 
@@ -297,13 +310,13 @@ hold on the step before acting; no board reply releases it.
 
 | Skill | Stage | Record on the step |
 |---|---|---|
-| `/aim` | `aim` | `edit --strategy` (the behaviour change and why), `edit --invalidation` (what would show the aim was wrong) |
-| `/problem-space` | `problem-space` | constraints and open questions: `steer STEP_ID note "…"` |
-| `/problem-statement` | `problem-statement` | sharpen `edit --strategy` to the chosen framing |
-| `/problem-weave` | `problem-weave` | propose distinct outcomes as children (`add --parent STEP_ID --disposition candidate …`); keep alternative ways to achieve the same result on its step |
-| `/solution-space` | `solution-space` | `edit --tactic` and `edit --pa` (why this way and not the alternatives); mark each candidate `selected`, `rejected` or `deferred` |
-| `/execute` | `execute` | decisions as they are made: `steer STEP_ID steer "…"`; keep tasks in the work plan |
-| `/ship` | `ship` | `archive STEP_ID --status done` once it is delivered and checked: closing the step is the last act of shipping, not a question for the user |
+| `/aim` | `aim` | `edit --strategy` (what counts as improvement and why), `edit --invalidation` (what would show it is wrong or misled) |
+| `/problem-space` | `problem-space` | consequential distinctions, real obligations, and self-imposed rules uncovered or dropped: `steer STEP_ID note "…"` |
+| `/problem-statement` | `problem-statement` | updated framing (`edit --strategy`, `edit --invalidation`) and discriminating test when rival explanations change what we are solving |
+| `/problem-weave` | `problem-weave` | independent accounts and unresolved dissent (`steer STEP_ID note "…"`); propose distinct outcomes as children (`add --parent STEP_ID --disposition candidate …`) |
+| `/solution-space` | `solution-space` | smallest working arrangement (`edit --tactic`, `edit --pa`, `edit --invalidation`); mark candidates `selected`, `rejected` or `deferred` |
+| `/execute` | `execute` | decisions in the user's words (`steer STEP_ID steer "…"`); keep tasks in the work plan; test late constraints or new rules with `/problem-space` or `/review` before locking them in |
+| `/ship` | `ship` | leave open for a read-only delivery audit; for an authorized release, `archive STEP_ID --status done` once delivered and checked at the target |
 
 Make each proposal understandable **before** the user decides. On the parent
 and each child, write the intended change (`--strategy`), why it is needed
@@ -319,15 +332,19 @@ outcomes sufficiency PARENT_ID GROUP_ID CHILD_ID [CHILD_ID …] \
 outcomes promote CHILD_ID --disposition selected --group GROUP_ID
 ```
 
-## 5. Challenge, align, salvage: at any stage
+## 5. Simulate, challenge, align, salvage: at any stage
 
-After `/dissent`, `/review` or `/salvage`, record the verdict on the step it was
-about. It then shows in the step's details and in every later context pack.
+After `/simulate`, `/dissent`, `/review` or `/salvage`, record the result on the
+step it was about. It then shows in the step's details and in every later context
+pack. Use `/distill` when recurring lessons across sessions warrant updating
+project knowledge with human approval, and `/teach-oh` to explain Open Horizons
+intent on a project without prescribing a workflow.
 
 ```sh
-outcomes adversarial STEP_ID dissent --verdict ADJUST --summary "One sentence: what changed"
-outcomes adversarial STEP_ID review  --verdict aligned --summary "…"
-outcomes adversarial STEP_ID salvage --verdict restart --summary "…"
+outcomes adversarial STEP_ID simulate --verdict risk-found --summary "One sentence: what broke or held"
+outcomes adversarial STEP_ID dissent  --verdict adjust --summary "One sentence: what changed"
+outcomes adversarial STEP_ID review   --verdict aligned --summary "…"
+outcomes adversarial STEP_ID salvage  --verdict restart --summary "…"
 ```
 
 ## 6. When you need the user

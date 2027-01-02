@@ -770,7 +770,7 @@ local function requestNote(n: OutcomeNode): string
 		return "Asked the agent to wrap up. Waiting for it to pick that up."
 	elseif req.kind == "update" then
 		return "Asked the agent to bring the tree up to date. Waiting for it to pick that up."
-	elseif req.kind == "dissent" or req.kind == "review" or req.kind == "salvage" then
+	elseif req.kind == "simulate" or req.kind == "dissent" or req.kind == "review" or req.kind == "salvage" then
 		return "Queued " .. req.kind .. " in the selected session."
 	end
 	return ""
@@ -1885,7 +1885,7 @@ end
 local function runWorkflowCheck(
 	state: State,
 	node: OutcomeNode,
-	kind: "dissent" | "review" | "salvage",
+	kind: "simulate" | "dissent" | "review" | "salvage",
 	cx: BlockCx,
 	windowKey: string?,
 	pane: string?,
@@ -1900,7 +1900,7 @@ local function runWorkflowCheck(
 		state.preparing[node.id] = node.title
 	end
 	cx:render()
-	local labels = { dissent = "Dissent", review = "Review", salvage = "Salvage" }
+	local labels = { simulate = "Simulate", dissent = "Dissent", review = "Review", salvage = "Salvage" }
 	local argv = {
 		"python3",
 		state.cliPath,
@@ -2788,8 +2788,8 @@ tern.block.define("tree", {
 				end
 			end
 			local n = id and state.byId[id] or nil
-			if n and (kind == "dissent" or kind == "review" or kind == "salvage") then
-				runWorkflowCheck(state, n, kind :: "dissent" | "review" | "salvage", cx, windowKey, pane, sid)
+			if n and (kind == "simulate" or kind == "dissent" or kind == "review" or kind == "salvage") then
+				runWorkflowCheck(state, n, kind :: "simulate" | "dissent" | "review" | "salvage", cx, windowKey, pane, sid)
 			end
 		elseif action == "promote" then
 			local id, disposition = string.match(val, "^([^:]+):(%a+)$")

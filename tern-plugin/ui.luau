@@ -198,7 +198,7 @@ local function renderSessionChecks(parent: any, own: { any }, below: { any }?, s
 		kit.el(update, "ic", "span", { class = "oc-btn-ic", svg = SVG_ROBOT })
 		kit.el(update, "lb", "span", { text = "Update tree" })
 	end
-	for _, label in { "Dissent", "Review", "Salvage" } do
+	for _, label in { "Simulate", "Dissent", "Review", "Salvage" } do
 		local kind = string.lower(label)
 		local prefix = kind .. ":"
 		local only = if count == 1 then own[1] or (below and below[1]) else nil
@@ -404,6 +404,7 @@ end
 local function openCheckMenu(ui: PaneUI, anchorKey: string, n: any, coords: { x: number, y: number }?)
 	st.pendingMenuNode = n
 	ui.menu(anchorKey, {
+		{ id = "simulate", label = "Simulate" },
 		{ id = "dissent", label = "Dissent" },
 		{ id = "review", label = "Review" },
 		{ id = "salvage", label = "Salvage" },
@@ -560,7 +561,7 @@ local function handleMenuChoice(ui: PaneUI, choice: string)
 		ui.send("svc", "tether_help", n.id)
 	elseif string.sub(choice, 1, 4) == "use:" then
 		ui.send("svc", "attach", n.id .. ":" .. string.sub(choice, 5))
-	elseif choice == "dissent" or choice == "review" or choice == "salvage" then
+	elseif choice == "simulate" or choice == "dissent" or choice == "review" or choice == "salvage" then
 		ui.send("svc", "advisory", choice .. ":" .. n.id)
 	elseif choice == "nest" then
 		st.composer = { mode = "nest", targetId = n.id, title = n.title, draft = "" }
